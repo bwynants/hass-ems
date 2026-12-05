@@ -8,7 +8,7 @@ from ems_core.optimizer import (
 )
 from ems_core.const import (
     NOT_CONSUMING_GRACE_SECONDS, SOC_FULL_PERCENT, PEAK_GATE_SHED_CYCLES,
-    PEAK_CUT_HOLD_SECONDS, FIXED_AMPS_MAX_STEP_UP,
+    PEAK_CUT_HOLD_SECONDS, FIXED_AMPS_MAX_STEP_UP, PEAK_SHED_DEFER_SECONDS,
 )
 from ems_core.models import (
     ApplianceInput, ApplianceState, EnergyInput, SetFixedAmps, OptimizeResult,
@@ -19,6 +19,9 @@ from ems_core.const import (
 )
 
 T0 = datetime(2026, 7, 1, 8, 0, 0)
+# Past the early-quarter shed deferral (PEAK_SHED_DEFER_SECONDS): the gate
+# sheds on the debounce alone from here on.
+T_LATE = T0 + timedelta(seconds=PEAK_SHED_DEFER_SECONDS)
 
 
 def _app(**kw):
@@ -527,7 +530,7 @@ def test_peak_cap_off_goes_through_state_machine():
                has_fixed_amps=True, fixed_amps_value=16.0, hysteresis_seconds=60)
     states = {}
     r1 = optimize([app], states, excess_amps=0.0, peak_amps=20.0,
-                  energy=_energy(), now=T0)
+                  energy=_energy(), now=T_LATE)
     assert r1.active == ["a"]
     assert r1.fixed_amps_commands == [SetFixedAmps("a", 16.0)]
     # Headroom collapses below min. The running appliance is NOT shed on the
@@ -535,13 +538,13 @@ def test_peak_cap_off_goes_through_state_machine():
     # the 120 s fixed_amps window, see the throttle test below.
     low = dict(excess_amps=0.0, peak_amps=3.0, energy=_energy())
     for i in range(1, PEAK_GATE_SHED_CYCLES):
-        r = optimize([app], states, now=T0 + timedelta(seconds=10 * i), **low)
+        r = optimize([app], states, now=T_LATE + timedelta(seconds=10 * i), **low)
         assert r.active == ["a"], f"grace cycle {i} must keep it on"
         assert states["a"].is_on is True
         assert states["a"].peak_gate_low_cycles == i
     # The PEAK_GATE_SHED_CYCLES-th consecutive short cycle -> hard off, state
     # machine updated.
-    t_off = T0 + timedelta(seconds=10 * PEAK_GATE_SHED_CYCLES)
+    t_off = T_LATE + timedelta(seconds=10 * PEAK_GATE_SHED_CYCLES)
     r2 = optimize([app], states, now=t_off, **low)
     assert r2.active == []
     assert states["a"].is_on is False
@@ -574,13 +577,13 @@ def test_peak_gate_grace_resets_when_budget_recovers():
     app = _app(mode=MODE_FORCED, min_amps=6, max_amps=16,
                has_fixed_amps=True, fixed_amps_value=12.0, hysteresis_seconds=60,
                fixed_amps_hold_seconds=0)
-    states = {"a": ApplianceState(is_on=True, last_change=T0 - timedelta(hours=1),
-                                  last_fixed_amps=12.0, last_fixed_amps_change=T0)}
+    states = {"a": ApplianceState(is_on=True, last_change=T_LATE - timedelta(hours=1),
+                                  last_fixed_amps=12.0, last_fixed_amps_change=T_LATE)}
     energy = _energy()
     # Stale add-back: budget -10 + 15.5 = 5.5 A < 6 A min. Kept on, but
     # throttled to min meanwhile (a real overload is curbed at once).
     r1 = optimize([app], states, excess_amps=-10.0, peak_amps=15.5,
-                  energy=energy, now=T0)
+                  energy=energy, now=T_LATE)
     assert r1.active == ["a"]
     assert r1.fixed_amps_commands == [SetFixedAmps("a", 6.0)]
     assert states["a"].peak_gate_low_cycles == 1
@@ -589,16 +592,249 @@ def test_peak_gate_grace_resets_when_budget_recovers():
     # ramp-up hold), but the ramp cap applies: 6 -> 8 A on this write, the
     # rest on the following ones.
     r2 = optimize([app], states, excess_amps=-2.7, peak_amps=15.5,
-                  energy=energy, now=T0 + timedelta(seconds=10))
+                  energy=energy, now=T_LATE + timedelta(seconds=10))
     assert r2.active == ["a"]
     assert states["a"].peak_gate_low_cycles == 0
     assert states["a"].peak_cut_at is None
     assert r2.fixed_amps_commands == [SetFixedAmps("a", 8.0)]
     # Another isolated short cycle later starts counting from 1 again.
     r3 = optimize([app], states, excess_amps=-10.0, peak_amps=15.5,
-                  energy=energy, now=T0 + timedelta(seconds=20))
+                  energy=energy, now=T_LATE + timedelta(seconds=20))
     assert r3.active == ["a"]
     assert states["a"].peak_gate_low_cycles == 1
+
+
+def _running_plug(states, **kw):
+    """An on/off plug (no setpoint) started with ample budget, then reported
+    as running with the given measured draw."""
+    start = _app(mode=MODE_FORCED, min_amps=8, max_amps=16)
+    r = optimize([start], states, excess_amps=0.0, peak_amps=19.6,
+                 energy=_energy(), now=T0)
+    assert r.active == ["a"]
+    base = dict(mode=MODE_FORCED, min_amps=8, max_amps=16, entity_on=True)
+    base.update(kw)
+    return _app(**base)
+
+
+def test_peak_gate_judges_a_running_plug_on_its_measured_draw():
+    # 2026-12-05: a plug drawing 9 A on an 8 A minimum. Base load 11 A under a
+    # 19.6 A ceiling leaves 8.6 A: enough for min_amps, not for what the plug
+    # actually draws. It cannot be throttled, so it is shed after the debounce.
+    states = {}
+    app = _running_plug(states, measured_amps=9.0)
+    low = dict(excess_amps=-11.0, peak_amps=19.6, energy=_energy())
+    for i in range(1, PEAK_GATE_SHED_CYCLES):
+        r = optimize([app], states, now=T_LATE + timedelta(seconds=10 * i), **low)
+        assert r.active == ["a"], f"grace cycle {i} must keep it on"
+        assert r.peak_limited == ["a"]
+    r = optimize([app], states,
+                 now=T_LATE + timedelta(seconds=10 * PEAK_GATE_SHED_CYCLES), **low)
+    assert r.active == []
+    assert r.peak_limited == ["a"]
+    assert states["a"].peak_shed_quarter == quarter_id(T_LATE)
+
+
+def test_peak_gate_keeps_a_running_plug_whose_draw_fits():
+    states = {}
+    app = _running_plug(states, measured_amps=9.0)
+    for i in range(1, PEAK_GATE_SHED_CYCLES + 2):
+        r = optimize([app], states, excess_amps=-10.5, peak_amps=19.6,
+                     energy=_energy(), now=T0 + timedelta(seconds=10 * i))
+        assert r.active == ["a"]
+        assert r.peak_limited == []
+
+
+def test_peak_gate_never_judges_below_min_amps():
+    # A power sensor that lags (or a car tapering off) must not loosen the
+    # gate: the need is at least min_amps.
+    states = {}
+    app = _running_plug(states, measured_amps=2.0)
+    low = dict(excess_amps=-12.0, peak_amps=19.6, energy=_energy())  # 7.6 A
+    for i in range(1, PEAK_GATE_SHED_CYCLES + 1):
+        r = optimize([app], states, now=T_LATE + timedelta(seconds=10 * i), **low)
+    assert r.active == []
+
+
+def test_peak_gate_measured_draw_does_not_gate_a_throttleable_appliance():
+    # With a setpoint the appliance is cut to what fits, so min_amps stays the
+    # bar however much it draws right now.
+    app = _app(mode=MODE_FORCED, min_amps=6, max_amps=16,
+               has_fixed_amps=True, fixed_amps_value=16.0)
+    states = {}
+    optimize([app], states, excess_amps=0.0, peak_amps=20.0,
+             energy=_energy(), now=T0)
+    running = _app(mode=MODE_FORCED, min_amps=6, max_amps=16, has_fixed_amps=True,
+                   fixed_amps_value=16.0, entity_on=True, measured_amps=16.0)
+    for i in range(1, PEAK_GATE_SHED_CYCLES + 2):
+        r = optimize([running], states, excess_amps=-12.0, peak_amps=19.6,
+                     energy=_energy(), now=T0 + timedelta(seconds=10 * i))
+        assert r.active == ["a"]
+    assert states["a"].peak_gate_low_cycles == 0
+
+
+def test_keep_ceiling_holds_a_running_plug_while_the_quarter_has_room():
+    # 2026-12-05 13:43 at Ief: base load 12.2 A + a 9 A plug is over the
+    # 19.6 A High ceiling, but the quarter started quietly — the projected
+    # ceiling is 32.5 A (estimate 3.9 kW on a 4.3 kW shed limit). No shed.
+    states = {}
+    app = _running_plug(states, measured_amps=9.0)
+    for i in range(1, PEAK_GATE_SHED_CYCLES + 3):
+        r = optimize([app], states, excess_amps=-12.2, peak_amps=19.6,
+                     proj_amps=32.5, energy=_energy(),
+                     now=T0 + timedelta(seconds=10 * i))
+        assert r.active == ["a"]
+        assert r.peak_limited == ["a"]          # visible as peak-limited
+        assert states["a"].peak_gate_low_cycles == 0
+    assert states["a"].peak_shed_quarter is None
+
+
+def test_keep_ceiling_sheds_when_the_quarter_has_no_room_either():
+    # 14:32 the same day: the projection (18.3 A) is the tighter ceiling.
+    states = {}
+    app = _running_plug(states, measured_amps=9.0)
+    low = dict(excess_amps=-10.4, peak_amps=19.6, proj_amps=18.3, energy=_energy())
+    for i in range(1, PEAK_GATE_SHED_CYCLES + 1):
+        r = optimize([app], states, now=T_LATE + timedelta(seconds=10 * i), **low)
+    assert r.active == []
+    assert states["a"].peak_shed_quarter == quarter_id(T_LATE)
+
+
+def test_keep_ceiling_needs_a_projection():
+    # First minute of a quarter: no projection, the High limit decides alone.
+    states = {}
+    app = _running_plug(states, measured_amps=9.0)
+    low = dict(excess_amps=-12.2, peak_amps=19.6, proj_amps=None, energy=_energy())
+    for i in range(1, PEAK_GATE_SHED_CYCLES + 1):
+        r = optimize([app], states, now=T_LATE + timedelta(seconds=10 * i), **low)
+    assert r.active == []
+
+
+def test_keep_ceiling_off_while_the_grid_reading_is_stale():
+    states = {}
+    app = _running_plug(states, measured_amps=9.0)
+    low = dict(excess_amps=-12.2, peak_amps=19.6, proj_amps=32.5,
+               energy=_energy(), hold_ramp=True)
+    for i in range(1, PEAK_GATE_SHED_CYCLES + 1):
+        r = optimize([app], states, now=T0 + timedelta(seconds=10 * i), **low)
+    assert r.active == []
+
+
+def test_keep_ceiling_never_starts_an_appliance():
+    app = _app(mode=MODE_FORCED, min_amps=8, max_amps=16)
+    r = optimize([app], {}, excess_amps=-12.2, peak_amps=19.6, proj_amps=32.5,
+                 energy=_energy(), now=T0)
+    assert r.active == []
+    assert r.peak_limited == []
+
+
+def test_keep_ceiling_floors_a_setpoint_at_min():
+    # A throttleable charger is kept on at min_amps, not shed.
+    app = _app(mode=MODE_FORCED, min_amps=6, max_amps=16,
+               has_fixed_amps=True, fixed_amps_value=16.0)
+    states = {}
+    optimize([app], states, excess_amps=0.0, peak_amps=19.6,
+             energy=_energy(), now=T0)
+    running = _app(mode=MODE_FORCED, min_amps=6, max_amps=16, has_fixed_amps=True,
+                   fixed_amps_value=16.0, entity_on=True, measured_amps=16.0)
+    t = T0 + timedelta(seconds=300)             # past the setpoint hold window
+    for i in range(PEAK_GATE_SHED_CYCLES + 2):
+        r = optimize([running], states, excess_amps=-15.0, peak_amps=19.6,
+                     proj_amps=30.0, energy=_energy(),
+                     now=t + timedelta(seconds=10 * i))
+        assert r.active == ["a"]
+    assert states["a"].last_fixed_amps == 6.0
+
+
+def test_keep_ceiling_grants_no_extra_power():
+    # Room under the projection must not raise a setpoint past the High limit.
+    app = _app(mode=MODE_FORCED, min_amps=6, max_amps=16,
+               has_fixed_amps=True, fixed_amps_value=16.0)
+    states = {}
+    optimize([app], states, excess_amps=0.0, peak_amps=19.6,
+             energy=_energy(), now=T0)
+    running = _app(mode=MODE_FORCED, min_amps=6, max_amps=16, has_fixed_amps=True,
+                   fixed_amps_value=16.0, entity_on=True, measured_amps=16.0)
+    r = optimize([running], states, excess_amps=-9.6, peak_amps=19.6,
+                 proj_amps=30.0, energy=_energy(), now=T0 + timedelta(seconds=300))
+    assert r.active == ["a"]
+    assert r.fixed_amps_commands == [SetFixedAmps("a", 10.0)]
+    assert r.peak_limited == ["a"]              # a grid-ceiling cut, as before
+
+
+def test_kept_plug_rides_into_the_next_quarter_then_sheds_if_the_load_stays():
+    # Kept on to the end of a quiet quarter. The new quarter starts with the
+    # same load: no shed while the quarter can still absorb the plug until
+    # the deferral ends (9 A for 6 of 15 minutes = 3.6 A against 7.4 A of
+    # room). Past the deferral the projection has no room -> debounce, shed,
+    # locked out for the NEW quarter.
+    states = {}
+    app = _running_plug(states, measured_amps=9.0)
+    load = dict(excess_amps=-12.2, peak_amps=19.6, energy=_energy())
+    r = optimize([app], states, proj_amps=200.0,
+                 now=T0 + timedelta(seconds=890), **load)
+    assert r.active == ["a"]
+    t_next = T0 + timedelta(seconds=900)
+    for sec, proj in ((0, None), (30, None), (60, 18.6), (200, 17.5), (350, 15.5)):
+        r = optimize([app], states, proj_amps=proj,
+                     now=t_next + timedelta(seconds=sec), **load)
+        assert r.active == ["a"], f"{sec}s into the quarter"
+        assert r.peak_limited == ["a"]
+        assert states["a"].peak_gate_low_cycles == 0
+    for i in range(PEAK_GATE_SHED_CYCLES):
+        r = optimize([app], states, proj_amps=15.0,
+                     now=t_next + timedelta(seconds=PEAK_SHED_DEFER_SECONDS + 10 * i),
+                     **load)
+    assert r.active == []
+    assert states["a"].peak_shed_quarter == quarter_id(t_next)
+
+
+def test_shed_deferral_ends_when_the_peak_passes():
+    # The peak at the start of the quarter is over before the deferral ends:
+    # the plug was never switched off and is no longer peak-limited.
+    states = {}
+    app = _running_plug(states, measured_amps=9.0)
+    t = T0 + timedelta(seconds=900)
+    r = optimize([app], states, excess_amps=-12.2, peak_amps=19.6, proj_amps=18.6,
+                 energy=_energy(), now=t + timedelta(seconds=120))
+    assert r.active == ["a"] and r.peak_limited == ["a"]
+    r = optimize([app], states, excess_amps=-5.0, peak_amps=19.6, proj_amps=17.0,
+                 energy=_energy(), now=t + timedelta(seconds=240))
+    assert r.active == ["a"] and r.peak_limited == []
+    assert states["a"].peak_shed_quarter is None
+
+
+def test_shed_deferral_safety_check_sheds_a_heavy_appliance_at_once():
+    # A charger whose draw alone would sink the quarter within the deferral:
+    # 18 A for the 5 remaining minutes of deferral out of 14 = 6.4 A, against
+    # 19.6 - 15 = 4.6 A of room. Not deferred -> the normal debounce sheds.
+    states = {}
+    start = _app(mode=MODE_FORCED, min_amps=16, max_amps=32)
+    optimize([start], states, excess_amps=20.0, peak_amps=19.6,
+             energy=_energy(), now=T0)
+    app = _app(mode=MODE_FORCED, min_amps=16, max_amps=32, entity_on=True,
+               measured_amps=18.0)
+    low = dict(excess_amps=-15.0, peak_amps=19.6, proj_amps=19.6, energy=_energy())
+    for i in range(PEAK_GATE_SHED_CYCLES):
+        r = optimize([app], states, now=T0 + timedelta(seconds=60 + 10 * i), **low)
+    assert r.active == []
+    assert states["a"].peak_shed_quarter == quarter_id(T0)
+
+
+def test_shed_deferral_off_while_the_grid_reading_is_stale():
+    states = {}
+    app = _running_plug(states, measured_amps=9.0)
+    low = dict(excess_amps=-12.2, peak_amps=19.6, proj_amps=18.6,
+               energy=_energy(), hold_ramp=True)
+    for i in range(PEAK_GATE_SHED_CYCLES):
+        r = optimize([app], states, now=T0 + timedelta(seconds=60 + 10 * i), **low)
+    assert r.active == []
+
+
+def test_shed_deferral_never_starts_an_appliance():
+    app = _app(mode=MODE_FORCED, min_amps=8, max_amps=16)
+    r = optimize([app], {}, excess_amps=-12.2, peak_amps=19.6, proj_amps=18.6,
+                 energy=_energy(), now=T0 + timedelta(seconds=120))
+    assert r.active == []
 
 
 def test_peak_gate_blocks_start_without_grace():

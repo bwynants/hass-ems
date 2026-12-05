@@ -130,6 +130,13 @@ DEMAND_HYSTERESIS_KW = 0.2
 # rests on too little of the quarter to be trusted.
 DEMAND_HIGH_GATE_MINUTES = 6
 DEMAND_CRITICAL_GATE_MINUTES = 8
+# Seconds into the quarter before which a RUNNING appliance is not shed for
+# peak, as long as running it until then and switching it off at that point
+# still ends the quarter under the shed limit (see optimizer.optimize). Tied
+# to the High gate: the same "the projection is not yet trustworthy" window.
+# A load peak at the start of a quarter is often over within minutes; a shed
+# there costs the whole quarter because of the lockout.
+PEAK_SHED_DEFER_SECONDS = DEMAND_HIGH_GATE_MINUTES * 60
 # Minute in the quarter from which High / Critical may be ANNOUNCED (the
 # event entity). Later than the latch on purpose: the sensors may show the
 # situation early, but a spoken warning two minutes later is still in time

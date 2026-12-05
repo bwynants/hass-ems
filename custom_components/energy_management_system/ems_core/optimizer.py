@@ -16,6 +16,7 @@ from .const import (
     CONTROLLER_UPDATE_INTERVAL, DEMAND_QUARTER_SECONDS,
     SUNDOWN_SOLAR_W, ON_OFF_HYSTERESIS_AMPS,
     PEAK_GATE_SHED_CYCLES, FIXED_AMPS_MAX_STEP_UP, PEAK_CUT_HOLD_SECONDS,
+    PEAK_SHED_DEFER_SECONDS,
     NOT_CONSUMING_AMPS, NOT_CONSUMING_GRACE_SECONDS, SOC_FULL_PERCENT,
 )
 from .models import (
@@ -300,6 +301,17 @@ def optimize(
     resort the appliance shed — before the High limit itself is reached. With
     the demand feature on, an appliance shed for peak stays off for the rest
     of its quarter.
+
+    The projected ceiling alone decides whether a RUNNING appliance may stay
+    on (the keep ceiling, see ``_keep_ceiling``): a draw above the High limit
+    is not a reason to shed while the quarter still ends under the shed limit.
+    It never grants extra power — starting and ramping up stay bound by the
+    lower of the two. ``hold_ramp`` (grid reading stale) switches it off.
+
+    Early in a quarter (before PEAK_SHED_DEFER_SECONDS) the shed of a running
+    appliance is deferred as well, provided the quarter still ends under the
+    shed limit if it runs until then and is switched off at that point (see
+    ``_defer_fits``).
     """
     sorted_apps = sorted(appliances, key=lambda a: a.priority)
     active: list[str] = []          # appliance uids
@@ -321,7 +333,9 @@ def optimize(
     # than the High limit, and the minimum keeps the instantaneous bound as
     # the cap — the average so far is below High then, so drawing at High for
     # the rest still ends below it. Both are drawn down by the grid draw
-    # allocated below.
+    # allocated below. That minimum is what an appliance may START or RAMP UP
+    # against; whether a running one may STAY on is judged on the projection
+    # alone (`_keep_ceiling`).
     proj_remaining = proj_amps if peak_remaining is not None else None
     if proj_remaining is not None:
         _LOGGER.debug(
@@ -334,6 +348,53 @@ def optimize(
         if proj_remaining is None:
             return peak_remaining
         return min(peak_remaining, proj_remaining)
+
+    def _keep_ceiling() -> float | None:
+        """The ceiling a RUNNING appliance is kept on against, or None.
+
+        The projected ceiling by itself: it is the quarter estimate turned
+        into amps (drawing exactly this for the rest of the quarter ends it at
+        the shed limit), so late in a quarter that started quietly it sits
+        well above the High limit. Shedding on the instantaneous bound then
+        throws away room the quarter still has — a plug cut at an estimate of
+        3.9 kW on a 4.3 kW shed limit because the momentary draw passed the
+        4.5 kW High limit (2026-12-05 13:43). None when it does not loosen
+        anything: no projection (first minute of a quarter), a frozen grid
+        reading (``hold_ramp`` — the projection is only as good as the meter
+        behind it), or a projection at or under the instantaneous ceiling.
+        """
+        if proj_remaining is None or hold_ramp:
+            return None
+        if proj_remaining <= peak_remaining:
+            return None
+        return proj_remaining
+
+    # Position in the quarter, for the early-quarter shed deferral.
+    seconds_done = int(now.timestamp() % DEMAND_QUARTER_SECONDS)
+    defer_seconds = PEAK_SHED_DEFER_SECONDS - seconds_done
+
+    def _defer_fits(draw: float, base: float) -> bool:
+        """Whether a running appliance's shed can wait until the deferral ends.
+
+        The safety check: suppose it keeps drawing ``draw`` until
+        PEAK_SHED_DEFER_SECONDS into the quarter and is switched off then.
+        Averaged over the rest of the quarter that is ``draw`` times the share
+        of the remaining time it still runs, and it must fit what the quarter
+        has left: ``base`` (the signed surplus — negative while the house
+        imports) plus the projected ceiling. So a light plug rides out a short
+        peak at the start of a quarter, while a heavy charger whose minimum
+        alone would sink the quarter in those minutes is shed at once.
+
+        In the first minute there is no projection; the High limit stands in
+        for it (the quarter has barely started, so the two are within the shed
+        margin of each other and the error is that margin over one minute).
+        Off while the grid reading is stale, like the keep ceiling.
+        """
+        if defer_seconds <= 0 or hold_ramp:
+            return False
+        left = DEMAND_QUARTER_SECONDS - seconds_done
+        ceiling = proj_remaining if proj_remaining is not None else peak_remaining
+        return draw * defer_seconds / left <= base + ceiling
 
     # The quarter the shed lockout is keyed on; only meaningful with the
     # demand feature (an instantaneous ceiling) on.
@@ -445,22 +506,76 @@ def optimize(
         # and the quarter set a new monthly peak. The forced path has always
         # netted the import out (`forced_budget = remaining + headroom`); this
         # makes the two paths agree.
+        #
+        # What the budget must cover is min_amps — except for a RUNNING on/off
+        # appliance (no setpoint to throttle), which draws what it draws: there
+        # the measured draw is the need when it is above min_amps. Judged on
+        # min_amps alone, a plug drawing 9 A on an 8.2 A minimum passed the
+        # gate with 0.2 kW it did not have, and the quarter could end over the
+        # shed limit while the gate read "fits" (2026-12-05 14:06). Never below
+        # min_amps: a power sensor lagging after a start must not loosen the
+        # gate.
         if peak_remaining is not None:
             reachable = forced_budget if forced_additive else remaining + _ceiling()
-            if reachable >= min_a:
+            need = min_a
+            if (
+                not app.has_fixed_amps and state.is_on and app.entity_on
+                and app.measured_amps is not None
+            ):
+                need = max(min_a, app.measured_amps)
+            # The same budget against the keep ceiling: what a running
+            # appliance may be held on with (never used to start or ramp up).
+            keep = _keep_ceiling()
+            if keep is None:
+                keep_reachable = None
+            elif forced_additive:
+                keep_reachable = remaining + max(keep, 0.0)
+            else:
+                keep_reachable = remaining + keep
+            if reachable >= need:
                 state.peak_gate_low_cycles = 0
+            elif state.is_on and keep_reachable is not None and keep_reachable >= need:
+                # Over the instantaneous ceiling, but the quarter still ends
+                # under the shed limit with this appliance running: keep it.
+                # It falls through with a budget below min_amps, so a setpoint
+                # is floored at min (`scaled_amps`) and an on/off plug simply
+                # stays on. No shed debounce runs — that counts only cycles in
+                # which even the quarter has no room.
+                state.peak_gate_low_cycles = 0
+                peak_limited.append(app.uid)
+                _LOGGER.info(
+                    "%s: over the instantaneous ceiling (%.1f A available < %.1f A needed) "
+                    "but the quarter has room (%.1f A projected); kept on at min",
+                    name, reachable, need, keep_reachable,
+                )
+            elif state.is_on and _defer_fits(
+                # What it really draws: a setpoint on its way down to min may
+                # still be held by the write window.
+                max(need, app.measured_amps or 0.0) if app.entity_on else need,
+                remaining,
+            ):
+                # No room, but the quarter is young and can still absorb this
+                # appliance until the deferral ends: do not shed yet. Falls
+                # through like the keep branch (setpoint floored at min).
+                state.peak_gate_low_cycles = 0
+                peak_limited.append(app.uid)
+                _LOGGER.info(
+                    "%s: budget too low (%.1f A available < %.1f A needed), shed "
+                    "deferred for %d s — the quarter can still absorb it",
+                    name, reachable, need, defer_seconds,
+                )
             elif state.is_on and state.peak_gate_low_cycles + 1 < PEAK_GATE_SHED_CYCLES:
                 state.peak_gate_low_cycles += 1
                 peak_limited.append(app.uid)
                 _LOGGER.info(
-                    "%s: budget too low (%.1f A solar+grid available < %d A min) "
+                    "%s: budget too low (%.1f A solar+grid available < %.1f A needed) "
                     "for %d/%d cycles; throttling to min, not shedding yet",
-                    name, reachable, min_a, state.peak_gate_low_cycles, PEAK_GATE_SHED_CYCLES,
+                    name, reachable, need, state.peak_gate_low_cycles, PEAK_GATE_SHED_CYCLES,
                 )
             else:
                 _LOGGER.debug(
-                    "  - %s (mode=%s): OFF, budget too low (%.1f A solar+grid available < %d A min)",
-                    name, mode, reachable, min_a,
+                    "  - %s (mode=%s): OFF, budget too low (%.1f A solar+grid available < %.1f A needed)",
+                    name, mode, reachable, need,
                 )
                 if state.is_on:
                     state.is_on = False
@@ -468,8 +583,8 @@ def optimize(
                     peak_limited.append(app.uid)
                     state.peak_shed_quarter = this_quarter
                     _LOGGER.info(
-                        "%s: shed for the quarter-hour peak (%.1f A available < %d A min)%s",
-                        name, reachable, min_a,
+                        "%s: shed for the quarter-hour peak (%.1f A available < %.1f A needed)%s",
+                        name, reachable, need,
                         "; locked out until the next quarter" if this_quarter is not None else "",
                     )
                 state.forget_setpoint()
