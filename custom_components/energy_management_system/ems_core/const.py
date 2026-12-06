@@ -209,6 +209,14 @@ SETPOINT_UP_AVERAGING_SECONDS = 30
 # connection: the main fuse is not configured anywhere, so the momentary
 # draw is kept within a quarter above what the High limit already allows.
 PEAK_QUARTER_BUDGET_FACTOR = 1.25
+# A running appliance's setpoint does not aim the quarter at the shed limit
+# itself but this fraction of the High limit below it. Aiming at the limit
+# ends over it: the first minute of a quarter runs without a projection, and
+# the meter and the setpoint lag each other, so six full-charge quarters in a
+# row ended 0.05-0.07 kW over a 3.5 kW shed limit and set a new month peak
+# (hogeheide, 2026-12-06). The shed decisions keep judging on the shed limit
+# itself, so the margin also separates "throttle" from "shed".
+PEAK_SETPOINT_AIM_MARGIN = 0.05
 DEMAND_UPDATE_INTERVAL_SECONDS = 10
 # How long held (last-known) demand readings may bridge a source dropout
 # before the feature reports itself unavailable instead of acting on stale

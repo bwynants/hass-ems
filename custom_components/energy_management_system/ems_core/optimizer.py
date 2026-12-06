@@ -21,6 +21,7 @@ from .const import (
     FIXED_AMPS_RAMP_UP_SECONDS,
     SETPOINT_UP_AVERAGING_SECONDS,
     PEAK_QUARTER_BUDGET_FACTOR,
+    PEAK_SETPOINT_AIM_MARGIN,
     NOT_CONSUMING_AMPS, NOT_CONSUMING_GRACE_SECONDS, SOC_FULL_PERCENT,
 )
 from .models import (
@@ -392,25 +393,39 @@ def optimize(
         peak_amps * (PEAK_QUARTER_BUDGET_FACTOR - 1.0) if peak_amps is not None else 0.0
     )
 
+    # Position in the quarter, for the aim margin and for shedding as late
+    # as possible.
+    seconds_left = DEMAND_QUARTER_SECONDS - int(now.timestamp() % DEMAND_QUARTER_SECONDS)
+    guard_seconds = min(PEAK_SHED_GUARD_SECONDS, seconds_left)
+    # The aim margin as a draw over the rest of the quarter: ending the
+    # quarter `margin` lower takes that much less on average from now on,
+    # scaled up by the share of the quarter that is left to do it in.
+    aim_margin = (
+        peak_amps * PEAK_SETPOINT_AIM_MARGIN * DEMAND_QUARTER_SECONDS / seconds_left
+        if peak_amps is not None else 0.0
+    )
+
     def _ramp_ceiling() -> float:
         """Grid headroom a RUNNING appliance's setpoint is scaled against.
 
-        The projected ceiling where it is the looser one (the quarter started
-        quietly and has budget left that the High limit would leave unused),
-        but no further than PEAK_QUARTER_BUDGET_FACTOR times the High limit:
-        the connection's own limit is not known here. Otherwise the tighter
-        of the two, as for a start. At the quarter boundary there is no
-        projection, so the High limit applies again and the setpoint is cut
-        back in the first cycles of the new quarter.
+        The projected ceiling less the aim margin (PEAK_SETPOINT_AIM_MARGIN:
+        the setpoint steers the quarter to a little under the shed limit,
+        the shed decisions judge on the limit itself). Where the projection
+        is the looser of the two ceilings (the quarter started quietly and
+        has budget left that the High limit would leave unused) it may take
+        the setpoint past the High limit, but no further than
+        PEAK_QUARTER_BUDGET_FACTOR times it: the connection's own limit is
+        not known here. With a stale grid reading the High limit stays the
+        cap. At the quarter boundary there is no projection, so the High
+        limit applies and the setpoint is cut back in the first cycles of
+        the new quarter.
         """
-        keep = _keep_ceiling()
-        if keep is None:
-            return _ceiling()
-        return min(keep, peak_remaining + max(overdrive, 0.0))
-
-    # Position in the quarter, for shedding as late as possible.
-    seconds_left = DEMAND_QUARTER_SECONDS - int(now.timestamp() % DEMAND_QUARTER_SECONDS)
-    guard_seconds = min(PEAK_SHED_GUARD_SECONDS, seconds_left)
+        if proj_remaining is None:
+            return peak_remaining
+        aim = proj_remaining - aim_margin
+        if hold_ramp:
+            return min(aim, peak_remaining)
+        return min(aim, peak_remaining + max(overdrive, 0.0))
 
     def _shed_can_wait(draw: float, base: float) -> bool:
         """Whether a running appliance's shed can wait another guard period.
@@ -584,9 +599,16 @@ def optimize(
                 state.last_fixed_amps if state.last_fixed_amps is not None
                 else app.fixed_amps_value
             )
+            # "Above the minimum" means the cut to min will really be written:
+            # the setpoint quantiser holds a value within half a step of the
+            # target (its deadband), so a setpoint that close to min_amps is
+            # AT the minimum for this purpose. Judged on `> min_a` alone, a
+            # 9.1 A setpoint on a 9 A minimum stayed "being throttled" for
+            # ever and was never shed (Ief, 2026-12-06 13:16).
             above_min = (
                 app.has_fixed_amps and state.is_on
-                and setpoint is not None and setpoint > min_a
+                and setpoint is not None
+                and setpoint - min_a > app.fixed_amps_step / 2
             )
             if (
                 not app.has_fixed_amps and state.is_on and app.entity_on
@@ -755,7 +777,12 @@ def optimize(
                 # throttle is floored at min and so never counts (the stale
                 # add-back after a start must recover at once); a solar-mode
                 # setpoint follows the sun, not the ceiling, and never counts.
-                ceiling_bound = forced_additive and min_a < ramp_budget < app.max_amps
+                # (judged on the gate's budget, so a setpoint the aim margin
+                # floors at min while the gate still passes counts as a cut.)
+                ceiling_bound = (
+                    forced_additive and forced_budget > min_a
+                    and ramp_budget < app.max_amps
+                )
                 wrote_down = (
                     decision.write_value is not None
                     and state.last_fixed_amps is not None

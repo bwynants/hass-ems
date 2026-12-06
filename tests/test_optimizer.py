@@ -9,7 +9,7 @@ from ems_core.optimizer import (
 from ems_core.const import (
     NOT_CONSUMING_GRACE_SECONDS, SOC_FULL_PERCENT, PEAK_GATE_SHED_CYCLES,
     PEAK_CUT_HOLD_SECONDS, FIXED_AMPS_MAX_STEP_UP, PEAK_SHED_GUARD_SECONDS,
-    PEAK_CUT_SETTLE_SECONDS,
+    PEAK_CUT_SETTLE_SECONDS, PEAK_SETPOINT_AIM_MARGIN,
     DEMAND_QUARTER_SECONDS,
 )
 from ems_core.models import (
@@ -1560,8 +1560,9 @@ def test_steady_forced_quarter_stays_under_high_without_a_reserve():
     # Closed loop over one quarter, 10 s cycles: a forced charger on a steady
     # 0.7 kW base load, the demand side projecting toward a shed limit 0.2 kW
     # under High. With no reserve on the instantaneous ceiling the estimate
-    # must still stay under High all quarter, and the quarter end near the
-    # shed limit rather than far below it.
+    # must still stay under High all quarter, and the quarter end at the aim
+    # margin under the shed limit (PEAK_SETPOINT_AIM_MARGIN of High), not on
+    # the limit itself and not far below it.
     from ems_core.demand import compute_demand
     base_kw, volt, shed_safety = 0.7, 230.0, 0.2
     month_max = HIGH_KW + 0.3
@@ -1589,7 +1590,9 @@ def test_steady_forced_quarter_stays_under_high_without_a_reserve():
         energy_kws += (base_kw + setpoint * volt / 1000) * 10
     final = energy_kws / 900
     assert worst < HIGH_KW
-    assert abs(final - (HIGH_KW - shed_safety)) < 0.05
+    aim = HIGH_KW - shed_safety - PEAK_SETPOINT_AIM_MARGIN * HIGH_KW
+    assert abs(final - aim) < 0.05
+    assert final < HIGH_KW - shed_safety
 
 
 def test_projected_shed_locks_out_until_next_quarter():
@@ -1685,6 +1688,21 @@ def test_charger_above_min_is_throttled_not_shed():
                        energy=_energy(), now=T_LATE + timedelta(seconds=10 * i))
         assert res.active == ["a"]
     assert states["a"].peak_shed_quarter is None
+
+
+def test_setpoint_within_the_deadband_of_min_is_shed_normally():
+    # Ief, 2026-12-06 13:16: a 9.1 A setpoint on a 9 A minimum. The quantiser
+    # holds it (within half a step of min), so "throttle to min first" would
+    # never finish and the charger was never shed. It counts as at min: the
+    # debounce runs and the shed follows.
+    app = _charger(min_amps=9, max_amps=16, fixed_amps_value=9.1, fixed_amps_step=0.5,
+                   fixed_amps_hold_seconds=120, entity_on=True, measured_amps=9.0)
+    states = _running(last=9.1)
+    for i in range(PEAK_GATE_SHED_CYCLES):
+        res = optimize([app], states, excess_amps=-14.0, peak_amps=PEAK_A,
+                       energy=_energy(), now=T_LATE + timedelta(seconds=10 * i))
+    assert res.active == []
+    assert states["a"].peak_shed_quarter == quarter_id(T_LATE)
 
 
 def test_grid_cut_holds_ramp_up_then_ramps_in_steps():
