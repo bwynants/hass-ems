@@ -659,4 +659,8 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             # (or no longer) running anything there, so High and Critical
             # must stay able to fire.
             "peak_sheddable": result.decided_amps > NOT_CONSUMING_AMPS,
+            # What that load draws on the meter (measured at the start of the
+            # cycle): the demand side's Critical hold-back only times out
+            # once the quarter is lost even without it.
+            "peak_sheddable_kw": _kw(managed_amps),
         }

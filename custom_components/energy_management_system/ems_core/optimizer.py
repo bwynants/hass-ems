@@ -16,7 +16,7 @@ from .const import (
     CONTROLLER_UPDATE_INTERVAL, DEMAND_QUARTER_SECONDS,
     SUNDOWN_SOLAR_W, ON_OFF_HYSTERESIS_AMPS,
     PEAK_GATE_SHED_CYCLES, FIXED_AMPS_MAX_STEP_UP, PEAK_CUT_HOLD_SECONDS,
-    PEAK_SHED_DEFER_SECONDS,
+    PEAK_SHED_GUARD_SECONDS,
     NOT_CONSUMING_AMPS, NOT_CONSUMING_GRACE_SECONDS, SOC_FULL_PERCENT,
 )
 from .models import (
@@ -308,10 +308,10 @@ def optimize(
     It never grants extra power — starting and ramping up stay bound by the
     lower of the two. ``hold_ramp`` (grid reading stale) switches it off.
 
-    Early in a quarter (before PEAK_SHED_DEFER_SECONDS) the shed of a running
-    appliance is deferred as well, provided the quarter still ends under the
-    shed limit if it runs until then and is switched off at that point (see
-    ``_defer_fits``).
+    When even the projection has no room for a running appliance, its shed
+    still waits as long as it can: until running it PEAK_SHED_GUARD_SECONDS
+    more and switching it off then would no longer end the quarter under the
+    shed limit (see ``_shed_can_wait``).
     """
     sorted_apps = sorted(appliances, key=lambda a: a.priority)
     active: list[str] = []          # appliance uids
@@ -369,32 +369,37 @@ def optimize(
             return None
         return proj_remaining
 
-    # Position in the quarter, for the early-quarter shed deferral.
-    seconds_done = int(now.timestamp() % DEMAND_QUARTER_SECONDS)
-    defer_seconds = PEAK_SHED_DEFER_SECONDS - seconds_done
+    # Position in the quarter, for shedding as late as possible.
+    seconds_left = DEMAND_QUARTER_SECONDS - int(now.timestamp() % DEMAND_QUARTER_SECONDS)
+    guard_seconds = min(PEAK_SHED_GUARD_SECONDS, seconds_left)
 
-    def _defer_fits(draw: float, base: float) -> bool:
-        """Whether a running appliance's shed can wait until the deferral ends.
+    def _shed_can_wait(draw: float, base: float) -> bool:
+        """Whether a running appliance's shed can wait another guard period.
 
-        The safety check: suppose it keeps drawing ``draw`` until
-        PEAK_SHED_DEFER_SECONDS into the quarter and is switched off then.
-        Averaged over the rest of the quarter that is ``draw`` times the share
-        of the remaining time it still runs, and it must fit what the quarter
-        has left: ``base`` (the signed surplus — negative while the house
-        imports) plus the projected ceiling. So a light plug rides out a short
-        peak at the start of a quarter, while a heavy charger whose minimum
-        alone would sink the quarter in those minutes is shed at once.
+        The safety check: suppose it keeps drawing ``draw`` for
+        PEAK_SHED_GUARD_SECONDS more and is switched off then, while the rest
+        of the house keeps drawing what it draws now. Averaged over the rest
+        of the quarter that is ``draw`` times the share of the remaining time
+        it still runs, and it must fit what the quarter has left: ``base``
+        (the signed surplus — negative while the house imports) plus the
+        projected ceiling. As long as it fits, switching off now gains
+        nothing that switching off a guard period from now does not, and the
+        peak may well have passed by then: a 30 s burst six minutes into a
+        quarter cost a plug the remaining 8.5 minutes of a quarter that ended
+        at 2.7 kW on a 4.3 kW shed limit (2026-12-06 16:51). The room shrinks
+        every cycle the house stays high, so the shed comes exactly when the
+        house alone is about to fill the quarter; near the end of the quarter
+        the guard covers all that is left and this is the plain budget check.
 
         In the first minute there is no projection; the High limit stands in
         for it (the quarter has barely started, so the two are within the shed
         margin of each other and the error is that margin over one minute).
         Off while the grid reading is stale, like the keep ceiling.
         """
-        if defer_seconds <= 0 or hold_ramp:
+        if hold_ramp:
             return False
-        left = DEMAND_QUARTER_SECONDS - seconds_done
         ceiling = proj_remaining if proj_remaining is not None else peak_remaining
-        return draw * defer_seconds / left <= base + ceiling
+        return draw * guard_seconds / seconds_left <= base + ceiling
 
     # The quarter the shed lockout is keyed on; only meaningful with the
     # demand feature (an instantaneous ceiling) on.
@@ -548,21 +553,21 @@ def optimize(
                     "but the quarter has room (%.1f A projected); kept on at min",
                     name, reachable, need, keep_reachable,
                 )
-            elif state.is_on and _defer_fits(
+            elif state.is_on and _shed_can_wait(
                 # What it really draws: a setpoint on its way down to min may
                 # still be held by the write window.
                 max(need, app.measured_amps or 0.0) if app.entity_on else need,
                 remaining,
             ):
-                # No room, but the quarter is young and can still absorb this
-                # appliance until the deferral ends: do not shed yet. Falls
+                # No room for it to the end of the quarter, but the house
+                # alone still leaves some: shed as late as possible. Falls
                 # through like the keep branch (setpoint floored at min).
                 state.peak_gate_low_cycles = 0
                 peak_limited.append(app.uid)
                 _LOGGER.info(
                     "%s: budget too low (%.1f A available < %.1f A needed), shed "
-                    "deferred for %d s — the quarter can still absorb it",
-                    name, reachable, need, defer_seconds,
+                    "deferred — %d s left and the house alone still fits the quarter",
+                    name, reachable, need, seconds_left,
                 )
             elif state.is_on and state.peak_gate_low_cycles + 1 < PEAK_GATE_SHED_CYCLES:
                 state.peak_gate_low_cycles += 1

@@ -177,6 +177,33 @@ def test_critical_hold_back_lapses_after_the_time_limit():
     assert r.critical_held is True
 
 
+def test_hold_back_does_not_time_out_while_shedding_can_still_wait():
+    # The optimizer sheds as late as possible: the estimate is over Critical
+    # (5.0 on 4.8) but with the 2 kW appliance off now the quarter ends at
+    # 3 + 4 * 300/900 = 4.33, under the High limit (4.6). Nothing is overdue:
+    # the clock does not run and the gate holds however long it lasts.
+    kw = dict(current_so_far=3.0, power_consumed=6.0, seconds_done=600,
+              minute_in_quarter=10, sheddable_on=True, sheddable_kw=2.0)
+    r = _demand(held_seconds=600.0, **kw)
+    assert r.estimate >= r.critical_limit
+    assert r.critical_held is False
+    assert r.high is False and r.critical is False
+
+
+def test_hold_back_times_out_once_shedding_no_longer_saves_the_quarter():
+    # Shedding the 0.5 kW still leaves 3 + 5.5 * 300/900 = 4.83 >= High: a
+    # working optimizer would have shed before this. The clock runs and the
+    # backstop takes over after the limit.
+    from ems_core.const import CRITICAL_HOLD_BACK_SECONDS
+    kw = dict(current_so_far=3.0, power_consumed=6.0, seconds_done=600,
+              minute_in_quarter=10, sheddable_on=True, sheddable_kw=0.5)
+    r = _demand(held_seconds=0.0, **kw)
+    assert r.critical_held is True
+    assert r.high is False and r.critical is False
+    r = _demand(held_seconds=CRITICAL_HOLD_BACK_SECONDS, **kw)
+    assert r.high is True and r.critical is True
+
+
 def test_high_alone_is_held_back_without_a_time_limit():
     # Over High but under Critical with an appliance running: nothing is
     # pending behind the gate, the timer never starts, High stays off.

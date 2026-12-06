@@ -253,6 +253,7 @@ class QuarterlyDemandCoordinator(DataUpdateCoordinator):
             critical_on=self._critical_on,
             shed_safety=shed_safety,
             sheddable_on=sheddable_on,
+            sheddable_kw=float(control_data.get("peak_sheddable_kw") or 0.0),
             held_seconds=(
                 (now - self._critical_held_since).total_seconds()
                 if self._critical_held_since is not None else 0.0

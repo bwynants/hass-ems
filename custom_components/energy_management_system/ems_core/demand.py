@@ -35,6 +35,7 @@ def compute_demand(
     shed_safety: float = 0.0,
     sheddable_on: bool = False,
     held_seconds: float = 0.0,
+    sheddable_kw: float = 0.0,
 ) -> DemandResult:
     """Project quarter-hour demand and derive High/Critical state.
 
@@ -63,6 +64,15 @@ def compute_demand(
     the optimizer evidently is not shedding — its grid reading disagrees with
     the demand side — so the gate lapses: High and Critical latch together
     and the backstop sheds.
+
+    ``sheddable_kw`` is what those running appliances draw. The optimizer
+    sheds as late as possible: it keeps an appliance on over an estimate far
+    above the limits for as long as the house alone still ends the quarter
+    under the shed limit. That is not "failing to shed", so the hold-back
+    clock only runs once the quarter would end at or over the High limit even
+    with that load switched off now — a point a working optimizer never
+    reaches, since it sheds at the shed limit below it. With the default of 0
+    the clock runs whenever the estimate is over the Critical limit.
     """
     seconds_remaining = max(DEMAND_QUARTER_SECONDS - seconds_done, 1)
 
@@ -107,8 +117,12 @@ def compute_demand(
     # The appliance gate: while the controller still has load to shed, both
     # flags are held back — unless Critical has been pending behind the gate
     # for too long, which means the controller is not shedding.
-    critical_held = sheddable_on and critical
-    if sheddable_on and not (critical and held_seconds >= CRITICAL_HOLD_BACK_SECONDS):
+    shed_now_estimate = current_so_far + (
+        max(power_consumed - max(sheddable_kw, 0.0), 0.0)
+        * seconds_remaining / DEMAND_QUARTER_SECONDS
+    )
+    critical_held = sheddable_on and critical and shed_now_estimate >= high_limit
+    if sheddable_on and not (critical_held and held_seconds >= CRITICAL_HOLD_BACK_SECONDS):
         high = False
         critical = False
 
