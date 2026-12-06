@@ -183,6 +183,32 @@ DEMAND_PROJECTION_SKIP_SECONDS = 60
 # meter and the projection chase each other.
 FIXED_AMPS_MAX_STEP_UP = 2.0
 PEAK_CUT_HOLD_SECONDS = 60
+# A setpoint REDUCTION the quarter-hour peak asks for does not wait for the
+# appliance's write window (fixed_amps_hold_seconds, 120 s by default): that
+# window is there to stop the setpoint sawing after the sun, and two minutes
+# at the old current is exactly what the peak cannot afford. Only this short
+# settle time after the previous write is kept: the appliance's own power
+# sensor lags the grid meter by a cycle, so right after a start or a ramp-up
+# the budget reads short for a moment without anything being wrong.
+PEAK_CUT_SETTLE_SECONDS = 20
+# Ramping UP on grid power (forced mode, off-peak at night) does not wait for
+# the full write window either. That window damps a setpoint following the
+# sun; a grid budget is no noisy signal, and at FIXED_AMPS_MAX_STEP_UP per
+# write a 120 s window took ten minutes from 6 to 16 A — most of a quarter.
+# The post-cut hold (PEAK_CUT_HOLD_SECONDS) stays the brake after a cut.
+FIXED_AMPS_RAMP_UP_SECONDS = 30
+# A setpoint goes UP on the lower of the current budget and its average over
+# this many seconds, and DOWN on the current budget alone: room has to last a
+# few cycles before the setpoint follows it (an airco cycling, a passing gap
+# in the clouds), while a shortage is answered at once.
+SETPOINT_UP_AVERAGING_SECONDS = 30
+# Using the quarter's budget. Late in a quarter that started quietly the
+# projected ceiling allows far more than the High limit; a RUNNING appliance
+# on grid power may then ramp up past the High limit, up to this factor times
+# it. The cap is there because the projection knows the tariff, not the
+# connection: the main fuse is not configured anywhere, so the momentary
+# draw is kept within a quarter above what the High limit already allows.
+PEAK_QUARTER_BUDGET_FACTOR = 1.25
 DEMAND_UPDATE_INTERVAL_SECONDS = 10
 # How long held (last-known) demand readings may bridge a source dropout
 # before the feature reports itself unavailable instead of acting on stale

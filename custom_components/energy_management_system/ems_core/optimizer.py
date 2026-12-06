@@ -17,6 +17,10 @@ from .const import (
     SUNDOWN_SOLAR_W, ON_OFF_HYSTERESIS_AMPS,
     PEAK_GATE_SHED_CYCLES, FIXED_AMPS_MAX_STEP_UP, PEAK_CUT_HOLD_SECONDS,
     PEAK_SHED_GUARD_SECONDS,
+    PEAK_CUT_SETTLE_SECONDS,
+    FIXED_AMPS_RAMP_UP_SECONDS,
+    SETPOINT_UP_AVERAGING_SECONDS,
+    PEAK_QUARTER_BUDGET_FACTOR,
     NOT_CONSUMING_AMPS, NOT_CONSUMING_GRACE_SECONDS, SOC_FULL_PERCENT,
 )
 from .models import (
@@ -59,6 +63,16 @@ def _averaged_excess(app: ApplianceInput, state: ApplianceState, fallback: float
     samples = max(1, int(window / CONTROLLER_UPDATE_INTERVAL))
     recent = list(state.excess_history)[-samples:]
     return sum(recent) / len(recent) if recent else fallback
+
+
+def _recent_excess(state: ApplianceState, fallback: float) -> float:
+    """Average excess over the last SETPOINT_UP_AVERAGING_SECONDS (the current
+    cycle included — ``record_excess`` runs first), for the ramp-up damping."""
+    if not state.excess_history:
+        return fallback
+    samples = max(1, int(SETPOINT_UP_AVERAGING_SECONDS / CONTROLLER_UPDATE_INTERVAL))
+    recent = list(state.excess_history)[-samples:]
+    return sum(recent) / len(recent)
 
 
 def force_charge_active(app: ApplianceInput) -> bool:
@@ -305,8 +319,10 @@ def optimize(
     The projected ceiling alone decides whether a RUNNING appliance may stay
     on (the keep ceiling, see ``_keep_ceiling``): a draw above the High limit
     is not a reason to shed while the quarter still ends under the shed limit.
-    It never grants extra power — starting and ramping up stay bound by the
-    lower of the two. ``hold_ramp`` (grid reading stale) switches it off.
+    A running appliance on grid power may also ramp up against it, capped at
+    PEAK_QUARTER_BUDGET_FACTOR times the High limit (``_ramp_ceiling``);
+    STARTING stays bound by the lower of the two. ``hold_ramp`` (grid reading
+    stale) switches both off.
 
     When even the projection has no room for a running appliance, its shed
     still waits as long as it can: until running it PEAK_SHED_GUARD_SECONDS
@@ -368,6 +384,29 @@ def optimize(
         if proj_remaining <= peak_remaining:
             return None
         return proj_remaining
+
+    # What a running appliance may ramp up to on grid power beyond the High
+    # limit, when the projection allows it. Drawn down with the allocations
+    # through `peak_remaining`.
+    overdrive = (
+        peak_amps * (PEAK_QUARTER_BUDGET_FACTOR - 1.0) if peak_amps is not None else 0.0
+    )
+
+    def _ramp_ceiling() -> float:
+        """Grid headroom a RUNNING appliance's setpoint is scaled against.
+
+        The projected ceiling where it is the looser one (the quarter started
+        quietly and has budget left that the High limit would leave unused),
+        but no further than PEAK_QUARTER_BUDGET_FACTOR times the High limit:
+        the connection's own limit is not known here. Otherwise the tighter
+        of the two, as for a start. At the quarter boundary there is no
+        projection, so the High limit applies again and the setpoint is cut
+        back in the first cycles of the new quarter.
+        """
+        keep = _keep_ceiling()
+        if keep is None:
+            return _ceiling()
+        return min(keep, peak_remaining + max(overdrive, 0.0))
 
     # Position in the quarter, for shedding as late as possible.
     seconds_left = DEMAND_QUARTER_SECONDS - int(now.timestamp() % DEMAND_QUARTER_SECONDS)
@@ -459,8 +498,17 @@ def optimize(
             # quarter under the High limit by the shed margin.
             grid_headroom = max(_ceiling(), 0.0)
             forced_budget = remaining + grid_headroom
+            # What a RUNNING appliance's setpoint is scaled against: the
+            # quarter's budget beyond the High limit where the projection
+            # allows it (see _ramp_ceiling). The gate below keeps judging on
+            # `forced_budget`, so a start is never granted the extra and a
+            # draw over the High limit stays visible as peak-limited.
+            ramp_budget = (
+                remaining + max(_ramp_ceiling(), 0.0) if state.is_on else forced_budget
+            )
         else:
             forced_budget = None
+            ramp_budget = None
 
         # Shed for peak earlier this quarter: stay off until the next one. A
         # restart would meet the same tight projection and be shed again a
@@ -520,9 +568,26 @@ def optimize(
         # shed limit while the gate read "fits" (2026-12-05 14:06). Never below
         # min_amps: a power sensor lagging after a start must not loosen the
         # gate.
+        #
+        # A RUNNING appliance with a setpoint is throttled to min_amps before
+        # it is shed: while its setpoint is still above the minimum the short
+        # budget is answered with that write (at once — see `peak_cut` below),
+        # the debounce does not count, and whether the shed can wait is
+        # judged on min_amps, the draw it is being brought down to, not on
+        # the current it still draws this cycle. Only a setpoint already at
+        # the minimum leaves the shed as the last resort.
+        peak_cut = False    # a reduction the peak asks for: skips the write window
         if peak_remaining is not None:
             reachable = forced_budget if forced_additive else remaining + _ceiling()
             need = min_a
+            setpoint = (
+                state.last_fixed_amps if state.last_fixed_amps is not None
+                else app.fixed_amps_value
+            )
+            above_min = (
+                app.has_fixed_amps and state.is_on
+                and setpoint is not None and setpoint > min_a
+            )
             if (
                 not app.has_fixed_amps and state.is_on and app.entity_on
                 and app.measured_amps is not None
@@ -542,20 +607,33 @@ def optimize(
             elif state.is_on and keep_reachable is not None and keep_reachable >= need:
                 # Over the instantaneous ceiling, but the quarter still ends
                 # under the shed limit with this appliance running: keep it.
-                # It falls through with a budget below min_amps, so a setpoint
-                # is floored at min (`scaled_amps`) and an on/off plug simply
+                # It falls through: a setpoint is scaled to what the quarter
+                # allows (`ramp_budget`, at least min) and an on/off plug simply
                 # stays on. No shed debounce runs — that counts only cycles in
                 # which even the quarter has no room.
                 state.peak_gate_low_cycles = 0
+                peak_cut = True
                 peak_limited.append(app.uid)
                 _LOGGER.info(
                     "%s: over the instantaneous ceiling (%.1f A available < %.1f A needed) "
-                    "but the quarter has room (%.1f A projected); kept on at min",
+                    "but the quarter has room (%.1f A projected); kept on",
                     name, reachable, need, keep_reachable,
                 )
+            elif above_min:
+                # Throttle first: the setpoint goes to min this cycle (the
+                # budget is below min, so `scaled_amps` floors there) and
+                # the shed is not on the table until that has been tried.
+                state.peak_gate_low_cycles = 0
+                peak_cut = True
+                peak_limited.append(app.uid)
+                _LOGGER.info(
+                    "%s: budget too low (%.1f A available < %.1f A needed) at a "
+                    "setpoint of %.1f A; throttling to min before any shed",
+                    name, reachable, need, setpoint,
+                )
             elif state.is_on and _shed_can_wait(
-                # What it really draws: a setpoint on its way down to min may
-                # still be held by the write window.
+                # What it really draws (the setpoint is at min here; the
+                # charger may still be on its way down to it).
                 max(need, app.measured_amps or 0.0) if app.entity_on else need,
                 remaining,
             ):
@@ -563,6 +641,7 @@ def optimize(
                 # alone still leaves some: shed as late as possible. Falls
                 # through like the keep branch (setpoint floored at min).
                 state.peak_gate_low_cycles = 0
+                peak_cut = True
                 peak_limited.append(app.uid)
                 _LOGGER.info(
                     "%s: budget too low (%.1f A available < %.1f A needed), shed "
@@ -571,6 +650,7 @@ def optimize(
                 )
             elif state.is_on and state.peak_gate_low_cycles + 1 < PEAK_GATE_SHED_CYCLES:
                 state.peak_gate_low_cycles += 1
+                peak_cut = True
                 peak_limited.append(app.uid)
                 _LOGGER.info(
                     "%s: budget too low (%.1f A solar+grid available < %.1f A needed) "
@@ -601,7 +681,11 @@ def optimize(
             active_names.append(name)
 
             if forced_additive:
-                scaled = scaled_amps(min_a, app.max_amps, forced_budget)
+                scaled = scaled_amps(min_a, app.max_amps, ramp_budget)
+                # Bound by the grid ceiling rather than by max_amps: a lower
+                # setpoint here is the peak asking for it.
+                if ramp_budget < app.max_amps:
+                    peak_cut = True
             else:
                 scaled = scaled_amps(min_a, app.max_amps, remaining)
                 if peak_remaining is not None:
@@ -631,6 +715,14 @@ def optimize(
             if (hold_ramp or in_cut_hold) and state.last_fixed_amps is not None:
                 scaled = min(scaled, state.last_fixed_amps)
 
+            # Up on the lower of now and the recent average, down on now:
+            # room that has not lasted a few cycles does not move the
+            # setpoint, a shortage does at once.
+            if state.last_fixed_amps is not None and scaled > state.last_fixed_amps:
+                dip = _recent_excess(state, excess_amps) - excess_amps
+                if dip < 0:
+                    scaled = max(state.last_fixed_amps, scaled + dip)
+
             # Command the setpoint if a fixed_amps entity is configured.
             commanded = None
             if app.has_fixed_amps:
@@ -648,6 +740,13 @@ def optimize(
                     # in bounded steps (a one-cycle budget glitch then moves
                     # the setpoint by at most this much).
                     max_step_up=FIXED_AMPS_MAX_STEP_UP if peak_remaining is not None else None,
+                    # A reduction for the peak does not wait for the hold
+                    # window (two minutes at the old current is what the
+                    # quarter cannot afford), only for the short settle time.
+                    down_interval=PEAK_CUT_SETTLE_SECONDS if peak_cut else None,
+                    # A ramp on grid power is not a setpoint chasing the sun:
+                    # it steps up on the short ramp interval.
+                    up_interval=FIXED_AMPS_RAMP_UP_SECONDS if forced_additive else None,
                 )
                 # A grid-ceiling cut: the setpoint came from the grid budget
                 # — neither floored at min_amps nor capped at max_amps — and
@@ -656,7 +755,7 @@ def optimize(
                 # throttle is floored at min and so never counts (the stale
                 # add-back after a start must recover at once); a solar-mode
                 # setpoint follows the sun, not the ceiling, and never counts.
-                ceiling_bound = forced_additive and min_a < forced_budget < app.max_amps
+                ceiling_bound = forced_additive and min_a < ramp_budget < app.max_amps
                 wrote_down = (
                     decision.write_value is not None
                     and state.last_fixed_amps is not None

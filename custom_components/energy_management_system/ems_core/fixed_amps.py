@@ -55,6 +55,8 @@ def decide(
     deadband: float = FIXED_AMPS_DEADBAND,
     step: float = FIXED_AMPS_STEP,
     max_step_up: float | None = None,
+    down_interval: float | None = None,
+    up_interval: float | None = None,
 ) -> FixedAmpsDecision:
     """Decide the effective amperage and whether to write a new setpoint.
 
@@ -67,6 +69,12 @@ def decide(
     (the rest follows on later writes, each after its own hold window);
     downward writes are never limited, and a first write has no reference
     and is not capped.
+
+    ``down_interval`` (seconds) replaces the hold window for a DOWNWARD
+    write when it is shorter: a reduction the grid ceiling asks for must not
+    wait out a window meant to keep the setpoint from sawing. None leaves
+    both directions on ``interval``. ``up_interval`` does the same for an
+    UPWARD write (a ramp on grid power, which is not a noisy signal).
     """
     target = step_target(scaled, min_a, max_a, last_val, deadband, step)
 
@@ -86,6 +94,10 @@ def decide(
         return FixedAmpsDecision(effective=target, write_value=target)
 
     # The value wants to change; only allow it once the window has elapsed.
+    if down_interval is not None and target < last_val:
+        interval = min(interval, down_interval)
+    if up_interval is not None and target > last_val:
+        interval = min(interval, up_interval)
     if last_change is None or (now - last_change).total_seconds() >= interval:
         return FixedAmpsDecision(effective=target, write_value=target)
 
