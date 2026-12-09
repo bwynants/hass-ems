@@ -108,7 +108,7 @@
   const tone = (reason, on) => {
     if (!reason) return "idle";
     if (reason.startsWith("critical_")) return "crit";
-    if (reason.startsWith("peak_")) return "peak";
+    if (reason.startsWith("peak_") || reason === "measurement_lost") return "peak";
     if (reason === "start_delayed" || reason === "stop_delayed" || reason === "warming_up") return "wait";
     if (reason === "unmanaged" || reason === "auto_switching_off") return "idle";
     return on ? "on" : "off";

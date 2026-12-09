@@ -1,0 +1,40 @@
+# Runtime modes
+
+## In short
+
+- **Every appliance has a mode**, chosen with its `Mode` select entity or the mode buttons on the [dashboard card](dashboard-card.md). The choice survives restarts.
+- **`partial_solar`** (the default) runs once the averaged surplus passes a threshold you set, and may top up from the grid.
+- **`full_solar`** never imports: it runs only while the surplus covers the appliance's minimum.
+- **`forced`** runs whenever it can reach its minimum, using solar on top of grid power.
+- **`off_peak`** runs freely in the cheap tariff period and only on a worthwhile surplus otherwise.
+- **`unmanaged`** means EMS leaves the appliance alone and counts its draw as house load.
+- **Whatever the mode, the quarter-hour peak limit applies**: see [Peak protection](peak-protection.md).
+
+## The modes
+
+Each appliance gets a **Select** entity to change its mode from the HA UI. Modes are saved persistently.
+
+| Mode | Behaviour |
+|---|---|
+| `partial_solar` | Runs only when averaged excess solar ≥ `partial_min_excess_amps` A *(default)*. **Start/stop are asymmetric** with the same 0.5 A deadband as the `min_amps` gate (`ON_OFF_HYSTERESIS_AMPS`): to *start*, the averaged excess must clear the threshold by that margin; once *on* it holds down to the threshold itself, so an average hovering at the threshold can't flip it each time the time hysteresis expires |
+| `full_solar` | Solar-only — never imports from the grid, no partial-coverage or off-peak fallback. **Start/stop are asymmetric:** to *start*, both the current *and* the averaged solar excess must cover the appliance (`remaining ≥ min_amps` **and** `avg_excess ≥ min_amps`), so a momentary spike won't commit it to a run it can't sustain; to *stay on*, only the averaged excess must still cover it (`avg_excess ≥ min_amps`), so a short solar dip won't drop a long-running appliance the next cycle |
+| `forced` | Runs whenever it can reach `min_amps`. Solar surplus and grid peak-headroom are **additive** — solar is used *on top of* grid power, scaling the setpoint up to `max_amps` (the grid-imported part stays bounded by the High/peak limit). The projected ceiling (`High limit − peak_shed_safety`) keeps it steadily below the demand cap, so no separate reserve is held back |
+| `off_peak` | Runs freely during the **cheapest** tariff period. That is normally the off-peak window; but with dynamic tariffs, when the peak price drops **below** the off-peak price the peak window becomes the cheap one and it runs freely there too. Otherwise (peak hours, peak dearer) it uses a breakeven calculation against export/peak tariff rates. During off-peak hours **at sundown** (solar ≤ `SUNDOWN_SOLAR_W`) it scales up on cheap grid like `forced` — additive budget up to the peak limit — instead of running at `min_amps`. (Eligibility only — the quarter-hour demand cap still applies.) |
+| `unmanaged` | EMS ignores the appliance entirely — it neither switches it on/off nor adjusts its amps, and its draw is treated as base load. Use this instead of a separate enable/disable switch |
+
+## Rules that apply in every mode
+
+- **Priority.** Appliances are served in priority order (lower number first). Each takes what it can use from the surplus; the next gets what is left.
+- **Switch delay.** After a change, an appliance holds its on/off state for its `hysteresis_seconds` (default 120) before it may change again.
+- **Start margin.** An appliance that is off starts only once `min_amps` + 0.5 A is available; once on it stays on down to `min_amps`.
+- **Averaging.** The surplus a mode judges on is averaged over the appliance's `averaging_window_seconds` (default 180), so a passing cloud or a kettle does not flip it.
+- **Setpoint steps.** The ampere setpoint is quantised to the setpoint entity's own step and held for `fixed_amps_hysteresis_seconds` (default 120) between changes. Peak protection may cut it sooner.
+- **Connection.** An appliance whose `connected_sensor` is off is skipped.
+
+## Electric cars: force charge below a level
+
+Give an appliance the car's state-of-charge sensor (`ev_soc_sensor`) and it gets a *Force charge below* number entity (default 0, which is off). While the car is plugged in and below that level, the appliance is driven as `forced`, whatever mode is selected, and goes back to its own mode at the level. The peak limit still applies, an `unknown` state of charge never forces, and `unmanaged` is never overridden.
+
+## Why is it on or off?
+
+Each appliance has a `Status` sensor that says, in plain words, why it is on or off right now: see [Entities](entities.md#per-appliance) and [Diagnostics and repairs](diagnostics-and-repairs.md).

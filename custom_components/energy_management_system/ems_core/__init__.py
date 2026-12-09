@@ -41,6 +41,7 @@ from .optimizer import (
 )
 from .issues import overdue, count_failures
 from .decision_log import DecisionLog, decision_dict
+from .verify import CommandVerifier
 
 __all__ = [
     "ApplianceInput",
@@ -78,4 +79,5 @@ __all__ = [
     "ApplianceDecision",
     "DecisionLog",
     "decision_dict",
+    "CommandVerifier",
 ]

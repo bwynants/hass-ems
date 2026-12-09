@@ -191,6 +191,14 @@
       "title": "{appliance} is ingeschakeld maar verbruikt niets",
       "description": "EMS heeft {appliance} ingeschakeld, maar het verbruikt al meer dan {minutes} minuten (bijna) niets. Voor een laadpaal betekent dit dat de auto niet laadt terwijl dat wel zou moeten.\n\nControleer de status van het toestel zelf: een fout van de laadpaal, de kabel, of de auto die weigert (bijvoorbeeld een laadlimiet ingesteld in de auto). Een auto op 95 % of meer wordt niet gemeld. Deze melding verdwijnt vanzelf zodra het toestel verbruikt of EMS het uitschakelt."
     },
+    "switch_not_followed": {
+      "title": "{appliance} volgt het aan/uit-commando niet",
+      "description": "EMS schakelde {appliance} naar {expected}, het commando werd aanvaard, maar de schakelaar blijft {actual} aangeven. EMS blijft het commando herhalen.\n\nControleer het toestel en de integratie achter de schakelaar: het kan offline zijn, vergrendeld, of tegelijk door iets anders gestuurd worden. Deze melding verdwijnt vanzelf zodra de schakelaar aangeeft wat EMS vroeg."
+    },
+    "setpoint_not_followed": {
+      "title": "{appliance} volgt de ampère-instelwaarde niet",
+      "description": "EMS zette de ampère-instelwaarde van {appliance} op {expected} A, het commando werd aanvaard, maar de entiteit blijft {actual} A aangeven. EMS blijft het commando herhalen, en het toestel verbruikt mogelijk meer of minder dan waar EMS mee rekent.\n\nControleer of het toestel de waarde zelf begrenst (een lager maximum in de eigen app, een andere stapgrootte) of dat iets anders dezelfde entiteit schrijft. Deze melding verdwijnt vanzelf zodra de entiteit aangeeft wat EMS vroeg."
+    },
     "write_failed": {
       "title": "Opdrachten naar {appliance} mislukken",
       "description": "De laatste {count} opdrachten die EMS naar {appliance} stuurde (de schakelaar of de ampère-instelwaarde) zijn mislukt, dus het toestel doet mogelijk niet wat EMS besliste.\n\nControleer of het toestel bereikbaar is en bekijk de fout in het Home Assistant-logboek. Deze melding verdwijnt vanzelf zodra een opdracht slaagt."
@@ -224,6 +232,7 @@
           "peak_blocked": "Uit – geen ruimte onder de pieklimiet",
           "peak_shed": "Uit – afgeschakeld voor de piek",
           "peak_lockout": "Uit – afgeschakeld voor de piek tot het volgende kwartier",
+          "measurement_lost": "Netmeting weg – op minimum gehouden, niets gestart",
           "critical_throttle": "Aan – kwartiervermogen kritiek, naar minimum",
           "critical_off": "Uit – kwartiervermogen kritiek"
         }

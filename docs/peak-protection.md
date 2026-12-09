@@ -1,0 +1,122 @@
+# Peak protection (capacity tariff)
+
+## In short
+
+- **What it is for.** The Belgian *capaciteitstarief* bills the highest quarter-hour average of the month. EMS keeps the managed appliances from setting a new one.
+- **What you need.** Three sensors from your meter: the running average of the current quarter, the current power, and the month's highest quarter. Without them this feature does nothing.
+- **How it acts.** It lowers an appliance's ampere setpoint step by step as the quarter fills up, cuts it to the minimum when that is not enough, and switches the appliance off only as a last resort.
+- **A shed lasts until the next quarter.** An appliance switched off for the peak stays off for the rest of that quarter hour.
+- **It applies in every mode**, including the solar ones: what the house already imports counts against the limit.
+- **You are warned only when EMS cannot fix it.** The High and Critical sensors stay off while there is still a managed appliance to cut.
+
+## What you need
+
+Set these in the integration's options (see [Configuration](configuration.md)):
+
+| Field | What it is |
+|---|---|
+| `demand_power_current_peak_sensor` | The running average power over the current quarter hour |
+| `demand_power_consumed_sensor` | The current power consumption, used to project the quarter to its end |
+| `demand_month_max_sensor` | The highest quarter-hour demand recorded this month |
+
+Peak-aware control is always on; it simply has no effect until these are configured. The values refresh about every 10 seconds.
+
+## The limits
+
+All values are in kW and are exposed as sensors (see [Entities](entities.md#quarter-hour-demand)).
+
+| Limit | Value | Role |
+|---|---|---|
+| Month peak | The month's highest quarter so far, never below `minimal_peak_warning` (default 4) | What must not be exceeded |
+| Critical limit | Month peak − `peak_critical_safety` (default 0.2) | Backstop: everything managed is shed |
+| High limit | Month peak − `peak_high_safety` (default 0.4) | The instantaneous ceiling for grid import |
+| Shed limit | High limit − `peak_shed_safety` (default 0.3) | Where the quarter is steered to end |
+
+The thresholds are entered as plain numbers in the options; no helper entities are needed.
+
+## Two ceilings
+
+The optimizer scales each appliance against a **grid ceiling**, the lower of:
+
+1. **The High limit**, as an instantaneous bound. It is constant, so it cannot balloon or collapse at a quarter boundary.
+2. **The projected ceiling**: the average draw from now to the end of the quarter that would end it exactly at the shed limit, worked out from the quarter's energy so far and the seconds remaining.
+
+The projection exists because the High limit alone acts too late: a base-load step while a charger runs was announced before EMS had moved. With it, the setpoint steps down progressively as a quarter tightens.
+
+- The projection is skipped in the **first minute** of a quarter, because the meter's running average lags the reset. Only the High limit applies then.
+- The High limit is constant, so the projection can only ever tighten it; it never balloons late in a quiet quarter.
+- In a steady quarter the projection binds from the first minute and keeps the estimate under the High limit. `peak_shed_safety` is therefore the only safety margin; no extra reserve is held back on the High limit.
+- The setpoint aims **5 % of the High limit below** the shed limit (`PEAK_SETPOINT_AIM_MARGIN`): aimed at the limit itself, full-charge quarters ended just over it. Decisions to shed are judged on the shed limit itself.
+
+**Base load counts.** The import the house is already drawing counts against the ceiling in every mode. A charger in `off_peak`, `partial_solar` or `full_solar` is blocked, or once running throttled and then shed, when the base load plus its minimum would exceed the limit, exactly as a `forced` one is. An appliance's own draw is not counted twice.
+
+**Without the demand sensors**, `forced` charging (and force-charging a car) imports at `min_amps` only: there is no limit to scale up against.
+
+## What happens as a quarter fills up
+
+In this order:
+
+1. **The setpoint is lowered** to what the ceiling allows.
+2. **The setpoint is cut to `min_amps`.** An appliance whose setpoint is still above its minimum is never switched off: the short budget is answered with this cut first.
+3. **The switch-off is deferred** while it can be (see below).
+4. **The appliance is shed** once the budget has been short for 3 consecutive cycles, about 30 s (`PEAK_GATE_SHED_CYCLES`). It is then locked out until the next quarter.
+5. **Critical backstop.** If demand still reaches the Critical limit, every managed appliance is cut to its minimum and then switched off.
+
+Starting is never debounced: an appliance that is off stays off the moment the budget is short.
+
+The status sensor's `peak_limited_appliances` attribute lists the appliances the peak logic acted on in the current cycle, and each appliance's own `Status` sensor names the step it is in.
+
+### Cuts do not wait
+
+A reduction the peak asks for does not wait for the appliance's write window (`fixed_amps_hysteresis_seconds`). It waits only for a short settle time after the previous write: 20 s (`PEAK_CUT_SETTLE_SECONDS`), the lag of the appliance's own power sensor. A solar mode that is following the sun keeps its normal window in both directions.
+
+### Why the switch-off waits three cycles
+
+An appliance's own draw is added back into the budget from its power sensor, which reports more slowly than the grid meter. In the first cycle after a charger starts, the meter already shows the full import while the sensor still shows part of it, so the budget reads short for one cycle. Without the wait, a charger was shed 10 s after every start. During those cycles it is held at its minimum, so a real overload is still curbed at once.
+
+### Keeping a running appliance on
+
+Whether a **running** appliance may stay on is judged on the projected ceiling alone. Late in a quarter that started quietly, the momentary draw may pass the High limit while the quarter estimate is still under the shed limit; shedding then would throw away room the quarter still has.
+
+- Such an appliance is kept on, with its setpoint at least at `min_amps` (an on/off plug is simply left on), and is listed in `peak_limited_appliances`.
+- The switch-off wait only counts cycles in which the quarter has no room either.
+- This never grants extra power to start, does not apply in the first minute of a quarter, and is off while the grid reading is stale.
+- A running on/off appliance is judged on its **measured draw** when that is above `min_amps`.
+
+### Shedding as late as possible
+
+A shed costs the rest of the quarter because of the lockout, and a load peak is often over within minutes. So when even the projection has no room, a running appliance is still not shed while this holds: if it keeps its current draw for 60 s more (`PEAK_SHED_GUARD_SECONDS`) and is switched off then, the quarter still ends under the shed limit with the rest of the house drawing what it draws now.
+
+- The switch-off therefore comes when the house alone is about to fill the quarter; a short burst no longer costs the appliance the quarter.
+- The price: a quarter that does need the shed ends close to the shed limit rather than well under it. That is what `peak_shed_safety` is the margin for.
+- In the first minute, without a projection, the High limit stands in for it.
+- The deferral is off while the grid reading is stale, and it never starts an appliance.
+
+## Ramping back up
+
+- **Bounded steps.** An upward setpoint write is at most 2 A (`FIXED_AMPS_MAX_STEP_UP`). Downward writes are never limited.
+- **Hold after a cut.** After a cut made for the grid ceiling (a downward write while the draw is not fully solar-funded), there is no upward write for 60 s (`PEAK_CUT_HOLD_SECONDS`): the load that pushed the setpoint down is usually still there.
+- **Faster on grid power.** In `forced` mode, and in `off_peak` at night, the setpoint steps up every 30 s (`FIXED_AMPS_RAMP_UP_SECONDS`) instead of once per write window, so 6 → 16 A takes minutes rather than most of a quarter. The hold after a cut stays the brake.
+- **Up on the average, down on the moment.** A setpoint goes up on the lower of the current budget and its 30 s average (`SETPOINT_UP_AVERAGING_SECONDS`), and down on the current budget alone.
+- **Using the quarter's budget.** Where the projected ceiling is the looser one (a quarter that started quietly), a running appliance's setpoint is scaled against the projection instead of the High limit, capped at 1.25 times the High limit (`PEAK_QUARTER_BUDGET_FACTOR`) because the connection's own limit is not configured. A start never gets that extra, and at the quarter boundary the setpoint is cut back to the High limit at once.
+- **Lockout.** An appliance shed for the peak, by the optimizer or the Critical backstop, stays off until the next quarter: a restart would meet the same tight projection and be shed again. The lockout is stored, so a reload mid-quarter honours it.
+
+## The High and Critical sensors
+
+`Quarterly Demand High` means *a peak risk EMS cannot remove itself*.
+
+- **High** turns on when the estimate is at or over the High limit (from minute 6 of the quarter, with 0.2 kW hysteresis) **and** no managed appliance is still drawing power. While there is load to cut or shed, the controller does that instead, and a High that was on turns off again.
+- **Critical** turns on when the estimate is at or over the Critical limit (from minute 8) **and** High is on. It never stands without High, so it cannot turn on either while an appliance is still running.
+- Once nothing sheddable is left (after a shed, or with a full car drawing nothing), High turns on in the next cycle if the estimate is still at the limit.
+- **The hold-back is bounded.** If the estimate stays over the Critical limit for 60 s (`CRITICAL_HOLD_BACK_SECONDS`) with an appliance still running, the optimizer is evidently not shedding (its grid reading disagrees with the demand side, for example a frozen grid sensor), so High and Critical turn on together and the backstop sheds regardless.
+- Because the optimizer sheds as late as possible, the estimate may sit over the Critical limit for minutes while an appliance is deliberately kept on. Those 60 s therefore only count once the quarter would end at or over the High limit even with the running appliances switched off now, a point a working optimizer never reaches.
+
+`Max Power To Peak Limit` is a monitoring sensor only; the optimizer does not use it.
+
+## Announcements
+
+The `Quarterly Demand Alert` event entity fires at most once per quarter for each of *high*, *critical* and a closing message (*new month peak* or *cleared*), for use in notification automations. Its timing and attributes are in [Entities](entities.md#quarter-hour-demand).
+
+## When the meter stops reporting
+
+Peak protection is only as good as the readings behind it. What EMS does when they go quiet or disappear is in [Restarts and lost measurements](restarts-and-lost-measurements.md).

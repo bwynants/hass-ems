@@ -99,6 +99,8 @@ class SolarApplianceStatusSensor(EMSEntity, SensorEntity):
             "demand_critical": demand.get("critical"),
             # Startup warm-up: control held until the sources report. Exposed so
             # the reason for a quiet controller is visible without the log.
+            # Grid sensor unreadable: appliances held at min, nothing started.
+            "measurement_lost": bool(data.get("measurement_lost")),
             "warming_up": bool(data.get("warming_up")),
             "warming_up_waiting_on": data.get("warming_up_waiting_on", []),
         }

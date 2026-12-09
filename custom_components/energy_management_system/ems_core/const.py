@@ -102,6 +102,7 @@ REASON_PEAK_SHED_PENDING = "peak_shed_pending"  # on: shed debounce running
 REASON_PEAK_BLOCKED = "peak_blocked"            # off: no room under the peak limit to start
 REASON_PEAK_SHED = "peak_shed"                  # off: shed for the peak this cycle
 REASON_PEAK_LOCKOUT = "peak_lockout"            # off: shed earlier this quarter
+REASON_MEASUREMENT_LOST = "measurement_lost"    # grid reading lost: held at min / not started
 REASON_CRITICAL_THROTTLE = "critical_throttle"  # on: demand critical, cut to min
 REASON_CRITICAL_OFF = "critical_off"            # off: demand critical
 DECISION_REASONS = [
@@ -113,11 +114,27 @@ DECISION_REASONS = [
     REASON_PEAK_LIMITED, REASON_PEAK_KEEP, REASON_PEAK_THROTTLE,
     REASON_PEAK_SHED_DEFERRED, REASON_PEAK_SHED_PENDING,
     REASON_PEAK_BLOCKED, REASON_PEAK_SHED, REASON_PEAK_LOCKOUT,
+    REASON_MEASUREMENT_LOST,
     REASON_CRITICAL_THROTTLE, REASON_CRITICAL_OFF,
 ]
 # Entries the decision log keeps (one per change of an appliance's on/off
 # state, reason or setpoint — not one per cycle).
 DECISION_LOG_MAXLEN = 300
+
+# Lost grid measurement. Once the configured grid sensor has been unavailable
+# for this long, the controller stops trusting its budget (the solar − house
+# fallback knows nothing of the base load): running appliances are held at
+# min_amps and nothing is started, until the reading is back. Not switched
+# off: a meter that is silent does not show an overload. Shorter than the
+# start-up grace on purpose — an appliance at full current on a blind budget
+# can fill a quarter in minutes.
+GRID_LOST_SECONDS = 60
+
+# Command verification. An entity (the appliance's switch or setpoint) that
+# still does not read what EMS commanded this long after the command is a
+# mismatch; ISSUE_WRITE_FAILURES of them in a row raise a repairs issue. The
+# time covers an integration that updates its entity on its next poll.
+COMMAND_VERIFY_SECONDS = 30
 
 # Repairs issues. A source entity (after the warm-up, or one that drops out
 # later) is reported once it has been unavailable for this long — the same

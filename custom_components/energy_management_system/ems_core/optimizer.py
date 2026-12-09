@@ -30,7 +30,7 @@ from .const import (
     REASON_PEAK_LIMITED, REASON_PEAK_KEEP, REASON_PEAK_THROTTLE,
     REASON_PEAK_SHED_DEFERRED, REASON_PEAK_SHED_PENDING,
     REASON_PEAK_BLOCKED, REASON_PEAK_SHED, REASON_PEAK_LOCKOUT,
-    REASON_CRITICAL_THROTTLE, REASON_CRITICAL_OFF,
+    REASON_CRITICAL_THROTTLE, REASON_CRITICAL_OFF, REASON_MEASUREMENT_LOST,
 )
 from .models import (
     ApplianceInput, ApplianceState, EnergyInput,
@@ -340,6 +340,7 @@ def optimize(
     now,
     hold_ramp: bool = False,
     proj_amps: float | None = None,
+    measurement_lost: bool = False,
 ) -> OptimizeResult:
     """Allocate the surplus across appliances in priority order.
 
@@ -368,7 +369,13 @@ def optimize(
     still waits as long as it can: until running it PEAK_SHED_GUARD_SECONDS
     more and switching it off then would no longer end the quarter under the
     shed limit (see ``_shed_can_wait``).
+
+    ``measurement_lost`` (the grid sensor has been unavailable for a while)
+    replaces all of that: the budget is not to be trusted, so nothing is
+    decided on it. See ``_hold_at_min``.
     """
+    if measurement_lost:
+        return _hold_at_min(appliances, states, now)
     sorted_apps = sorted(appliances, key=lambda a: a.priority)
     active: list[str] = []          # appliance uids
     active_names: list[str] = []    # display names, for the log lines only
@@ -942,6 +949,87 @@ def optimize(
         active=active, decided_amps=decided_amps, fixed_amps_commands=commands,
         forced=forced, not_consuming=flagged, peak_limited=peak_limited,
         decisions=decisions,
+    )
+
+
+def _hold_at_min(
+    appliances: list[ApplianceInput],
+    states: dict[str, ApplianceState],
+    now,
+) -> OptimizeResult:
+    """The cycle while the grid measurement is lost: hold, at the minimum.
+
+    A running appliance stays on with its setpoint at ``min_amps`` (written
+    at once); an on/off appliance is simply left on. Nothing is started and
+    nothing is switched off for the budget — a meter that is silent does not
+    show an overload, and the Critical backstop still stands behind this.
+    Only an appliance whose connected sensor went off is released.
+
+    The cut counts as a grid-driven one (``peak_cut_at``), so when the
+    reading is back the setpoint climbs by the usual bounded steps after the
+    post-cut hold instead of jumping to the old current.
+    """
+    active: list[str] = []
+    forced: list[str] = []
+    decisions: list[ApplianceDecision] = []
+    commands: list[SetFixedAmps] = []
+    decided_amps = 0.0
+    for app in sorted(appliances, key=lambda a: a.priority):
+        if app.mode == MODE_UNMANAGED:
+            decisions.append(ApplianceDecision(
+                app.uid, app.entity_on, REASON_UNMANAGED, mode=app.mode,
+            ))
+            continue
+        state = states.setdefault(app.uid, ApplianceState())
+        state.peak_gate_low_cycles = 0
+        mode = effective_mode(app)
+        if mode == MODE_FORCED and app.mode != MODE_FORCED:
+            forced.append(app.uid)
+        if not state.is_on or not app.connected:
+            reason = REASON_MEASUREMENT_LOST if app.connected else REASON_NOT_CONNECTED
+            if state.is_on:
+                state.is_on = False
+                state.last_change = now
+            state.forget_setpoint()
+            decisions.append(ApplianceDecision(app.uid, False, reason, mode=mode))
+            continue
+        min_a = float(app.min_amps)
+        setpoint = None
+        if app.has_fixed_amps:
+            setpoint = min_a
+            current = (
+                state.last_fixed_amps if state.last_fixed_amps is not None
+                else app.fixed_amps_value
+            )
+            entity_differs = (
+                app.fixed_amps_value is not None and app.fixed_amps_value != min_a
+            )
+            if current is None or current != min_a or entity_differs:
+                if current is None or current > min_a:
+                    state.peak_cut_at = now
+                    _LOGGER.info(
+                        "%s: grid measurement lost; setpoint %s -> min %.1f A until it is back",
+                        app.name, "?" if current is None else f"{current:.1f} A", min_a,
+                    )
+                state.last_fixed_amps = min_a
+                state.last_fixed_amps_change = now
+                commands.append(SetFixedAmps(app.uid, min_a))
+        used = app.measured_amps if app.measured_amps is not None and app.entity_on else min_a
+        active.append(app.uid)
+        decided_amps += used
+        decisions.append(ApplianceDecision(
+            app.uid, True, REASON_MEASUREMENT_LOST, mode=mode,
+            setpoint=setpoint, draw=used,
+        ))
+    active_set = set(active)
+    flagged = [
+        app.uid for app in appliances
+        if not_consuming(app, states.setdefault(app.uid, ApplianceState()),
+                         app.uid in active_set, now)
+    ]
+    return OptimizeResult(
+        active=active, decided_amps=decided_amps, fixed_amps_commands=commands,
+        forced=forced, not_consuming=flagged, decisions=decisions,
     )
 
 

@@ -191,6 +191,14 @@
       "title": "{appliance} is switched on but not drawing power",
       "description": "EMS switched {appliance} on, but it has drawn (almost) nothing for more than {minutes} minutes. For a car charger this means the car is not charging while it should be.\n\nCheck the appliance's own status: a charger fault, the cable, or the car refusing (for example a charge limit set in the car). A car at 95 % or more is not reported. This issue clears by itself once the appliance draws power or EMS switches it off."
     },
+    "switch_not_followed": {
+      "title": "{appliance} does not follow its on/off command",
+      "description": "EMS switched {appliance} {expected}, the command was accepted, but its switch keeps reading {actual}. EMS keeps repeating the command.\n\nCheck the appliance and the integration behind its switch entity: it may be offline, locked, or controlled by something else at the same time. This issue clears by itself once the switch reads what EMS commanded."
+    },
+    "setpoint_not_followed": {
+      "title": "{appliance} does not follow its ampere setpoint",
+      "description": "EMS set the ampere setpoint of {appliance} to {expected} A, the command was accepted, but the entity keeps reading {actual} A. EMS keeps repeating the command, and the appliance may draw more or less than EMS counts on.\n\nCheck whether the appliance limits the value itself (a lower maximum set in its own app, a different step) or whether something else writes the same entity. This issue clears by itself once the entity reads what EMS commanded."
+    },
     "write_failed": {
       "title": "Commands to {appliance} are failing",
       "description": "The last {count} commands EMS sent to {appliance} (its switch or its ampere setpoint) failed, so the appliance may not be doing what EMS decided.\n\nCheck that the appliance is reachable and see the Home Assistant log for the error. This issue clears by itself once a command succeeds."
@@ -224,6 +232,7 @@
           "peak_blocked": "Off – no room under the peak limit",
           "peak_shed": "Off – shed for the peak",
           "peak_lockout": "Off – shed for the peak until the next quarter",
+          "measurement_lost": "Grid reading lost – held at minimum, nothing started",
           "critical_throttle": "On – demand critical, cut to minimum",
           "critical_off": "Off – demand critical"
         }

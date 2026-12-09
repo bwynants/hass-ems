@@ -7,6 +7,7 @@ from ems_core.models import ApplianceInput, ApplianceState, EnergyInput
 from ems_core.const import (
     DECISION_REASONS, DEMAND_QUARTER_SECONDS, PEAK_SHED_GUARD_SECONDS,
     PEAK_GATE_SHED_CYCLES,
+    PEAK_CUT_HOLD_SECONDS, FIXED_AMPS_MAX_STEP_UP,
     MODE_FORCED, MODE_PARTIAL_SOLAR, MODE_FULL_SOLAR, MODE_OFF_PEAK, MODE_UNMANAGED,
 )
 
@@ -217,3 +218,86 @@ def test_log_drops_removed_appliances_and_is_bounded():
     for i in range(10):
         log.record([_d("solar", setpoint=float(i))], {}, T0)
     assert len(log.entries) == 3
+
+
+# ---- an appliance that is on but draws nothing ------------------------------
+
+def test_idle_appliance_with_a_power_sensor_releases_its_share():
+    # A full car: switched on, power sensor reads 0. Nothing is deducted for
+    # it, so the next appliance gets the whole surplus.
+    car = _app(name="car", priority=1, has_fixed_amps=True, fixed_amps_value=10.0,
+               entity_on=True, measured_amps=0.0, has_power_sensor=True,
+               partial_min_excess_amps=0)
+    boiler = _app(name="boiler", priority=2, min_amps=8, max_amps=8)
+    states = {"car": ApplianceState(is_on=True, last_change=T0 - timedelta(hours=1),
+                                    last_fixed_amps=10.0)}
+    res = optimize([car, boiler], states, excess_amps=10.0, peak_amps=None,
+                   energy=_energy(), now=T0)
+    assert res.active == ["car", "boiler"]
+    got = {d.uid: (d.reason, d.draw) for d in res.decisions}
+    assert got == {"car": ("solar", 0.0), "boiler": ("solar", 8)}
+    assert res.decided_amps == 8
+
+
+# ---- grid measurement lost ---------------------------------------------------
+
+def _lost(apps, states, now=T0):
+    return optimize(apps, states, excess_amps=50.0, peak_amps=20.0,
+                    energy=_energy(), now=now, measurement_lost=True)
+
+
+def test_measurement_lost_holds_a_running_appliance_at_min():
+    app = _app(mode=MODE_FORCED, has_fixed_amps=True, fixed_amps_value=14.0,
+               entity_on=True, measured_amps=13.8)
+    states = {"a": ApplianceState(is_on=True, last_change=T0 - timedelta(hours=1),
+                                  last_fixed_amps=14.0)}
+    res = _lost([app], states)
+    assert res.active == ["a"]
+    assert [(c.uid, c.value) for c in res.fixed_amps_commands] == [("a", 6.0)]
+    d = _one(res)
+    assert (d.on, d.reason, d.setpoint) == (True, "measurement_lost", 6.0)
+    # Counts as a grid-driven cut: the ramp back up is held and stepped.
+    assert states["a"].peak_cut_at == T0 and states["a"].last_fixed_amps == 6.0
+    # Once the entity reads the minimum, nothing more is written.
+    at_min = _app(mode=MODE_FORCED, has_fixed_amps=True, fixed_amps_value=6.0,
+                  entity_on=True, measured_amps=6.0)
+    res = _lost([at_min], states, T0 + timedelta(seconds=10))
+    assert res.active == ["a"] and res.fixed_amps_commands == []
+
+
+def test_measurement_lost_starts_nothing_and_stops_nothing():
+    off = _app(name="off", mode=MODE_FORCED)
+    plug = _app(name="plug", entity_on=True)   # on/off appliance, no setpoint
+    states = {"plug": ApplianceState(is_on=True, last_change=T0 - timedelta(hours=1))}
+    res = _lost([off, plug], states)
+    assert res.active == ["plug"] and res.fixed_amps_commands == []
+    got = {d.uid: (d.on, d.reason) for d in res.decisions}
+    assert got == {"off": (False, "measurement_lost"), "plug": (True, "measurement_lost")}
+    assert states["off"].is_on is False
+
+
+def test_measurement_lost_still_releases_a_disconnected_appliance():
+    app = _app(connected=False, entity_on=True)
+    states = {"a": ApplianceState(is_on=True, last_change=T0 - timedelta(hours=1))}
+    res = _lost([app], states)
+    assert res.active == []
+    assert (_one(res).on, _one(res).reason) == (False, "not_connected")
+    assert states["a"].is_on is False
+
+
+def test_after_the_measurement_returns_the_setpoint_ramps_up_gradually():
+    app = _app(mode=MODE_FORCED, has_fixed_amps=True, fixed_amps_value=14.0,
+               entity_on=True, measured_amps=13.8)
+    states = {"a": ApplianceState(is_on=True, last_change=T0 - timedelta(hours=1),
+                                  last_fixed_amps=14.0)}
+    _lost([app], states)
+    back = _app(mode=MODE_FORCED, has_fixed_amps=True, fixed_amps_value=6.0,
+                entity_on=True, measured_amps=6.0)
+    # Straight after: the post-cut hold keeps it at the minimum.
+    res = optimize([back], states, excess_amps=6.0, peak_amps=30.0, energy=_energy(),
+                   now=T0 + timedelta(seconds=10))
+    assert res.active == ["a"] and res.fixed_amps_commands == []
+    # After the hold: up by one bounded step, not back to 14 A.
+    res = optimize([back], states, excess_amps=6.0, peak_amps=30.0, energy=_energy(),
+                   now=T0 + timedelta(seconds=PEAK_CUT_HOLD_SECONDS + 10))
+    assert [c.value for c in res.fixed_amps_commands] == [6.0 + FIXED_AMPS_MAX_STEP_UP]

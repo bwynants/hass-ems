@@ -1,0 +1,69 @@
+# Configuration
+
+## In short
+
+- **Set-up asks for your site's sensors.** Only solar production is required; a net grid power sensor makes the surplus exact, and three demand sensors turn on [peak protection](peak-protection.md).
+- **Each appliance is added separately**, under the integration's options: a switch to control, a number entity for the ampere setpoint, and optional power, connection and car-battery sensors.
+- **An appliance's minimum and maximum amps come from its setpoint entity**, so there are no separate fields for them.
+- **The surplus is signed.** Export is a positive budget and import a negative one; what the managed appliances already draw is added back.
+- **Every setting can be changed later** in the options, without removing the integration.
+
+## Initial setup
+
+**Settings → Devices & Services → Add Integration → Energy Management System.**
+
+| Field | Required | Description |
+|---|---|---|
+| `solar_production_sensor` | ✅ | Entity ID of your solar production sensor (W) |
+| `house_load_sensor` | ❌ | Entity ID of your house load sensor (W) |
+| `grid_export_sensor` | ❌ | Entity ID of your net grid power sensor (W), **import positive / export negative**. The exported (negative) part is used as the surplus budget |
+| `peak_tariff_sensor` | ❌ | Binary sensor — `on` during **peak**-tariff hours (off ⇒ off-peak). When unset or unavailable, EMS assumes peak (the conservative direction) |
+| `voltage` | ❌ | Grid voltage in Volts (default: `230`) |
+| `demand_power_current_peak_sensor` | ❌ | Sensor with the running average power over the current 15-min quarter (kW/W). Enables the quarterly-demand feature |
+| `demand_power_consumed_sensor` | ❌ | Current power-consumption sensor, used to project demand to the quarter's end |
+| `demand_month_max_sensor` | ❌ | Sensor with the highest quarter-hour demand recorded this month |
+| `minimal_peak_warning` | ❌ | Floor for the monthly peak, kW (default: `4`) — limits never drop below this |
+| `peak_high_safety` | ❌ | kW below the monthly peak for the **High** limit (default: `0.4`) |
+| `peak_critical_safety` | ❌ | kW below the monthly peak for the **Critical** limit (default: `0.2`) |
+| `peak_shed_safety` | ❌ | kW below the **High** limit the optimizer aims for over the rest of the quarter (default: `0.3`) — see [Peak protection](peak-protection.md) |
+| `cost_peak` | ❌ | Sensor/number entity with the import price during peak hours, €/kWh (unset: `0.40`) |
+| `cost_offpeak` | ❌ | Sensor/number entity with the import price during off-peak hours, €/kWh (unset: `0.20`) |
+| `gain_peak` | ❌ | Sensor/number entity with the compensation per exported kWh during peak hours, €/kWh (unset: `0.10`). Read every cycle (dynamic tariffs work); with the two import prices it drives the `off_peak`-mode breakeven decision during peak hours |
+| `gain_offpeak` | ❌ | Sensor/number entity with the compensation per exported kWh during off-peak hours, €/kWh (unset: `0.10`). Point it at the same entity as `gain_peak` when your contract pays a single injection price. (A pre-0.5 entry's single `gain_export` keeps backing both until the options form is saved once) |
+| `debug_log` | ❌ | When enabled, writes the full per-cycle decision trace to `ems_debug.log` in the config dir (2 MB × 3 rotation). **Off by default** — opt-in, since it forces DEBUG logging and disk I/O |
+
+The demand and `peak_*` fields are explained in [Peak protection](peak-protection.md); the four price fields drive the `off_peak` mode's breakeven, see [Runtime modes](modes.md).
+
+## How the surplus is calculated
+
+Excess power (amps) is calculated from the net grid power when a grid sensor is set,
+otherwise from the solar − house-load estimate. The value is **signed**: exporting
+gives a positive surplus, importing a negative one (it is deliberately *not*
+clamped to 0 — the sign is needed so the managed add-back reconstructs the true
+gross surplus):
+```
+excess_amps = -grid_power_W / voltage                  (grid sensor; signed)
+            = (solar_W - house_load_W) / voltage       (fallback, no grid sensor)
+```
+The current draw of managed appliances is then added back so allocation works from
+the gross surplus.
+
+## Adding appliances
+
+After setup, open the EMS **Options** to add appliances one at a time.
+
+| Field | Required | Description |
+|---|---|---|
+| `name` | ✅ | Display name (must be unique) |
+| `entity_id` | ✅ | Switch entity to control |
+| `priority` | ❌ | Lower number = higher priority (default: `100`) |
+| `fixed_amps` ("Ampere to use") | ✅ | The number/input_number entity the optimizer dynamically sets based on available excess, scaled between the entity's own **min** and **max**. Those bounds become the appliance's min/max amps — so there are no separate min/max fields (e.g., `input_number.my_amps` with min 6, max 16). Its **step** is used too: the setpoint is quantised to the entity's own step (0.1 A entity → 0.1 A setpoints), falling back to `FIXED_AMPS_STEP` (0.5 A) only when the entity publishes none |
+| `fixed_amps_hysteresis_seconds` | ❌ | Minimum seconds the `fixed_amps` setpoint is held before it may change to another value, preventing it from switching too often (default: `120`) |
+| `power_sensor` | ❌ | Sensor (W) reporting the appliance's real power draw; when set, the optimizer deducts measured consumption from the budget instead of estimating. Falls back to `fixed_amps` setpoint, then `min_amps` |
+| `partial_min_excess_amps` | ❌ | Minimum averaged excess **amps** required in `partial_solar` mode (default: `4.0`). Compared directly against the averaged surplus current; `0` disables the threshold |
+| `connected_sensor` | ❌ | Binary sensor — `off` means appliance is disconnected and will be skipped |
+| `hysteresis_seconds` | ❌ | Seconds to hold state before allowing next change (default: `120`) |
+| `averaging_window_seconds` | ❌ | Rolling window in seconds for excess power averaging (default: `180`) |
+| `ev_soc_sensor` | ❌ | State-of-charge sensor (%) of the car this charger serves. Setting it makes the appliance an **EV charger**: while `connected_sensor` is on and the SoC is below the appliance's *Force charge below* number entity, it is driven as `forced` (grid + solar, still under the peak limit) and reverts to its selected mode at the threshold. No hysteresis — SoC only rises while plugged in. An `unknown`/`unavailable` SoC never forces; `unmanaged` is never overridden. With two cars on one charger, point this at a template sensor that yields the plugged-in car's SoC (and `unknown` when none is) |
+
+What an appliance does with the surplus is set by its mode: see [Runtime modes](modes.md). The entities each appliance gets are listed in [Entities](entities.md).

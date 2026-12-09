@@ -19,11 +19,13 @@ from .const import (
     NOT_CONSUMING_AMPS, NOT_CONSUMING_GRACE_SECONDS,
     ISSUE_SOURCE_UNAVAILABLE_SECONDS, ISSUE_WRITE_FAILURES,
     REASON_UNMANAGED, REASON_WARMING_UP, REASON_AUTO_OFF,
+    GRID_LOST_SECONDS, COMMAND_VERIFY_SECONDS,
 )
 from .issues import (
     IssueReporter, ISSUE_GRID_STALE, ISSUE_SOURCE_UNAVAILABLE, ISSUE_WRITE_FAILED,
-    ISSUE_NOT_CONSUMING,
+    ISSUE_NOT_CONSUMING, ISSUE_SWITCH_NOT_FOLLOWED, ISSUE_SETPOINT_NOT_FOLLOWED,
 )
+from .ems_core.verify import SWITCH, SETPOINT
 from .helpers import read_sensor, sensors_stale, not_ready_entities
 from . import control
 from . import ems_core
@@ -114,6 +116,10 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         # Uids the last optimizer cycle flagged as switched on but not
         # drawing (the same flag as the "not consuming" binary sensors).
         self._not_consuming: set[str] = set()
+        # Whether the appliances' entities follow what was commanded.
+        self._verifier = ems_core.CommandVerifier()
+        # Since when the configured grid sensor has had no usable reading.
+        self._grid_lost_since = None
         # What was decided per appliance and why: the current decision feeds
         # the per-appliance status sensors, the changes go to the diagnostics.
         # In memory only — a reload starts a fresh log.
@@ -441,7 +447,83 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
                     "minutes": str(NOT_CONSUMING_GRACE_SECONDS // 60),
                 },
             )
+        # Commands that were accepted but not carried out: the entity still
+        # reads something else, several settle times in a row.
+        for (uid, kind), (expected, actual) in self._verifier.failing(
+            ISSUE_WRITE_FAILURES
+        ).items():
+            if uid not in names:
+                continue
+            if kind == SWITCH:
+                key = ISSUE_SWITCH_NOT_FOLLOWED
+                placeholders = {
+                    "appliance": names[uid],
+                    "expected": "on" if expected else "off",
+                    "actual": "on" if actual else "off",
+                }
+            else:
+                key = ISSUE_SETPOINT_NOT_FOLLOWED
+                placeholders = {
+                    "appliance": names[uid],
+                    "expected": f"{expected:g}",
+                    "actual": f"{actual:g}",
+                }
+            wanted[self.issues.issue_id(key, uid)] = (key, placeholders)
         self.issues.sync(wanted)
+
+    def _verify_commands(self, inputs, now) -> None:
+        """Compare each appliance's entities with what was last commanded.
+
+        Runs at the start of a cycle, on the fresh readings, before anything
+        new is commanded. An entity that cannot be read gives no verdict (the
+        source-unavailable issue covers that).
+        """
+        managed = [app for app in inputs if app.mode != MODE_UNMANAGED]
+        self._verifier.prune(app.uid for app in managed)
+        for app in managed:
+            if app.entity_available:
+                self._verifier.check(
+                    app.uid, SWITCH, app.entity_on, now, COMMAND_VERIFY_SECONDS
+                )
+            if app.has_fixed_amps:
+                self._verifier.check(
+                    app.uid, SETPOINT, app.fixed_amps_value, now,
+                    COMMAND_VERIFY_SECONDS,
+                    # Half a step: what the setpoint quantiser itself treats
+                    # as "the same value".
+                    tolerance=max(app.fixed_amps_step / 2, 0.05),
+                )
+
+    def _expect_commands(self, inputs, active, now) -> None:
+        """Note what the entities should read after this cycle's commands."""
+        active_set = set(active)
+        for app in inputs:
+            if app.mode == MODE_UNMANAGED:
+                continue
+            on = app.uid in active_set
+            if app.entity_available:
+                self._verifier.expect(app.uid, SWITCH, on, now)
+            else:
+                # Nothing was sent to an unavailable switch.
+                self._verifier.forget(app.uid, SWITCH)
+            state = self.appliance_states.get(app.uid)
+            setpoint = state.last_fixed_amps if state is not None else None
+            if on and app.has_fixed_amps and setpoint is not None:
+                self._verifier.expect(app.uid, SETPOINT, float(setpoint), now)
+            else:
+                # Off: the setpoint is not EMS's to hold.
+                self._verifier.forget(app.uid, SETPOINT)
+
+    def _grid_lost(self, config, energy, now) -> bool:
+        """True once the configured grid sensor has been unreadable for a while."""
+        if not config.get(CONF_GRID_EXPORT) or energy.grid_w is not None:
+            if self._grid_lost_since is not None:
+                _LOGGER.warning("grid measurement is back; resuming normal control")
+            self._grid_lost_since = None
+            return False
+        if self._grid_lost_since is None:
+            self._grid_lost_since = now
+        return (now - self._grid_lost_since).total_seconds() >= GRID_LOST_SECONDS
 
     def _note_command_outcomes(self, outcomes: dict[str, bool]) -> None:
         """Count this cycle's failed / succeeded commands per appliance."""
@@ -571,7 +653,13 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         grid_stale = sensors_stale(
             self.hass, self._grid_sources(config), GRID_STALE_SECONDS, now
         )
+        self._verify_commands(inputs, now)
         self._update_issues(config, inputs, raw_by_uid, now, grid_stale)
+        # The grid sensor itself unreadable (not merely quiet) for a while:
+        # the budget below would rest on the solar − house fallback, which
+        # knows nothing of the base load. Running appliances are then held at
+        # their minimum and nothing is started (see ems_core `_hold_at_min`).
+        measurement_lost = self._grid_lost(config, energy, now)
 
         # Hold every decision until the source sensors are actually reporting.
         # At HA start this entry is set up before the inverter/meter/power
@@ -611,6 +699,7 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
                 data["decisions"] = self._record_decisions(
                     self._shell_decisions(inputs, REASON_WARMING_UP), names_by_uid, now
                 )
+                self._verifier.clear()
                 return data
             if missing:
                 _LOGGER.warning(
@@ -644,7 +733,10 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         # Roll the excess into the averaging history on EVERY cycle — critical
         # and disabled ones included — so the rolling average stays continuous
         # and the first post-critical cycle doesn't act on stale samples.
-        ems_core.record_excess(inputs, self.appliance_states, excess_amps)
+        # Not while the grid measurement is lost: the fallback estimate would
+        # sit in the averaging windows long after the reading is back.
+        if not measurement_lost:
+            ems_core.record_excess(inputs, self.appliance_states, excess_amps)
 
         # Critical demand: force everything off to protect the monthly peak.
         if self._is_demand_critical():
@@ -658,12 +750,14 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
                 ))
                 kept, kept_amps = shed.kept, shed.kept_amps
                 decisions = shed.decisions
+                self._expect_commands(inputs, shed.kept, now)
                 self._note_peak_action(now)
             else:
                 # Not intervening: nothing is "kept at min", but the appliances
                 # are still drawing — report the real managed draw, not 0.
                 kept, kept_amps = [], managed_amps
                 decisions = self._shell_decisions(inputs, REASON_AUTO_OFF)
+                self._verifier.clear()
                 _LOGGER.warning("demand CRITICAL (auto-switching off; not intervening)")
             self._persist_state()
             kept_names = _names(kept)
@@ -693,6 +787,7 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             # while switched off) must survive to the next restart, or the first
             # cycle after re-enabling starts from a blank slate again.
             self._persist_state()
+            self._verifier.clear()
             _LOGGER.debug(
                 "auto-switching OFF -> optimizer skipped; spare=%.2f A", excess_amps
             )
@@ -729,10 +824,17 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         result = ems_core.optimize(
             inputs, self.appliance_states, excess_amps, peak_amps, energy, now,
             hold_ramp=grid_stale, proj_amps=proj_amps,
+            measurement_lost=measurement_lost,
         )
+        if measurement_lost:
+            _LOGGER.warning(
+                "grid measurement lost for >%ds; holding running appliances at "
+                "their minimum and starting nothing", GRID_LOST_SECONDS,
+            )
         self._note_command_outcomes(await control.apply_commands(
             self.hass, result.active, result.fixed_amps_commands, inputs, raw_by_uid
         ))
+        self._expect_commands(inputs, result.active, now)
         self._not_consuming = set(result.not_consuming)
         if result.peak_limited:
             self._note_peak_action(now)
@@ -762,6 +864,9 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             "active_appliances": active_names,
             "appliances": appliances,
             "auto_switching": True,
+            # The grid sensor has been unreadable long enough that control
+            # is holding at the minimum instead of following the budget.
+            "measurement_lost": measurement_lost,
             # What was decided per appliance and why (uid -> decision).
             "decisions": self._record_decisions(result.decisions, names_by_uid, now),
             # Report the draw the optimizer just decided (fresh setpoints), so
