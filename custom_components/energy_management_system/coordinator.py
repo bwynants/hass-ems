@@ -90,6 +90,9 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         self.demand_coordinator = None
         # Set by __init__.py when cycle recording is switched on.
         self.cycle_recorder = None
+        # Set by __init__.py: the sun hold-back planner (profiles, forecast,
+        # per-appliance plans).
+        self.sun = None
         # Set by __init__.py after construction; registry id of the parent
         # "EMS" device, used as via_device_id by the per-appliance devices.
         self.main_device_id: str | None = None
@@ -748,6 +751,16 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         # sit in the averaging windows long after the reading is back.
         if not measurement_lost:
             ems_core.record_excess(inputs, self.appliance_states, excess_amps)
+            # Sun hold-back: learn the house load and plug-in habits from this
+            # cycle, and set the grid-charge limit on the chargers it is
+            # switched on for. A failure here must never stop control.
+            if self.sun is not None:
+                try:
+                    self.sun.update(
+                        now, inputs, raw_by_uid, self, energy, excess_amps, voltage
+                    )
+                except Exception:  # noqa: BLE001
+                    _LOGGER.exception("sun hold-back planning failed; continuing without it")
 
         # Critical demand: force everything off to protect the monthly peak.
         if self._is_demand_critical():

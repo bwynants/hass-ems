@@ -42,6 +42,8 @@ from .optimizer import (
 from .issues import overdue, count_failures
 from .decision_log import DecisionLog, decision_dict
 from .verify import CommandVerifier
+from .profile import HourProfile
+from . import holdback
 
 __all__ = [
     "ApplianceInput",
@@ -80,4 +82,6 @@ __all__ = [
     "DecisionLog",
     "decision_dict",
     "CommandVerifier",
+    "HourProfile",
+    "holdback",
 ]

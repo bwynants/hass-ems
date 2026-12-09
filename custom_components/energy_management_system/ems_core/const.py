@@ -102,6 +102,7 @@ REASON_PEAK_SHED_PENDING = "peak_shed_pending"  # on: shed debounce running
 REASON_PEAK_BLOCKED = "peak_blocked"            # off: no room under the peak limit to start
 REASON_PEAK_SHED = "peak_shed"                  # off: shed for the peak this cycle
 REASON_PEAK_LOCKOUT = "peak_lockout"            # off: shed earlier this quarter
+REASON_SUN_HOLDBACK = "sun_holdback"            # off: night charge held back for tomorrow's sun
 REASON_MEASUREMENT_LOST = "measurement_lost"    # grid reading lost: held at min / not started
 REASON_CRITICAL_THROTTLE = "critical_throttle"  # on: demand critical, cut to min
 REASON_CRITICAL_OFF = "critical_off"            # off: demand critical
@@ -114,7 +115,7 @@ DECISION_REASONS = [
     REASON_PEAK_LIMITED, REASON_PEAK_KEEP, REASON_PEAK_THROTTLE,
     REASON_PEAK_SHED_DEFERRED, REASON_PEAK_SHED_PENDING,
     REASON_PEAK_BLOCKED, REASON_PEAK_SHED, REASON_PEAK_LOCKOUT,
-    REASON_MEASUREMENT_LOST,
+    REASON_SUN_HOLDBACK, REASON_MEASUREMENT_LOST,
     REASON_CRITICAL_THROTTLE, REASON_CRITICAL_OFF,
 ]
 # Entries the decision log keeps (one per change of an appliance's on/off

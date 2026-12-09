@@ -62,6 +62,9 @@ from .const import (
     DEFAULT_DEBUG_LOG,
     CONF_RECORD_CYCLES,
     DEFAULT_RECORD_CYCLES,
+    CONF_BATTERY_CAPACITY_KWH,
+    CONF_BATTERY_CAPACITY_SENSOR,
+    CONF_NEEDED_BY,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -83,6 +86,10 @@ BINARY_SENSOR_ENTITY_SELECTOR = EntitySelector(
 # deliberately NOT offered (those values are entered as plain numbers).
 SENSOR_ONLY_SELECTOR = EntitySelector(
     EntitySelectorConfig(domain="sensor")
+)
+# The moment a car is needed: a date-time or time helper, or a timestamp sensor.
+MOMENT_ENTITY_SELECTOR = EntitySelector(
+    EntitySelectorConfig(domain=["input_datetime", "datetime", "time", "sensor"])
 )
 
 # ---------------------------------------------------------------------------
@@ -191,6 +198,14 @@ def _appliance_schema(current: dict | None) -> vol.Schema:
         # it is what turns on the force-charge-below-SoC feature (the threshold
         # itself is a number entity, not a form field).
         _suggest_marker(CONF_EV_SOC_SENSOR, current): SENSOR_ENTITY_SELECTOR,
+        # Sun hold-back (EV chargers): the battery capacity, as a number or
+        # as a sensor where the charger serves several cars, and optionally
+        # when the car is needed. All clearable.
+        _suggest_marker(CONF_BATTERY_CAPACITY_KWH, current): vol.All(
+            vol.Coerce(float), vol.Range(min=1, max=250)
+        ),
+        _suggest_marker(CONF_BATTERY_CAPACITY_SENSOR, current): SENSOR_ENTITY_SELECTOR,
+        _suggest_marker(CONF_NEEDED_BY, current): MOMENT_ENTITY_SELECTOR,
         # Hysteresis
         _default_marker(CONF_HYSTERESIS_ON_OFF_SECONDS, current, DEFAULT_HYSTERESIS): vol.All(int, vol.Range(min=0)),
         _default_marker(CONF_AVERAGING_WINDOW, current, DEFAULT_AVERAGING): vol.All(int, vol.Range(min=30)),
@@ -407,6 +422,9 @@ class OptionsFlowHandler(ConfigSubentryFlow):
                 CONF_PARTIAL_MIN_EXCESS_AMPS,
                 CONF_CONNECTED_SENSOR,
                 CONF_EV_SOC_SENSOR,
+                CONF_BATTERY_CAPACITY_KWH,
+                CONF_BATTERY_CAPACITY_SENSOR,
+                CONF_NEEDED_BY,
             ):
                 if key not in user_input:
                     self._data.pop(key, None)

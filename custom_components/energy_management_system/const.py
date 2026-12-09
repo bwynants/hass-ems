@@ -98,6 +98,17 @@ CONF_EV_SOC_SENSOR = "ev_soc_sensor"
 # Per-appliance runtime setting (number entity), persisted in the subentry like
 # CONF_RUNTIME_MODE: force charging while the car's SoC is below this (%).
 CONF_FORCE_CHARGE_BELOW_SOC = "force_charge_below_soc"
+# Sun hold-back (see sun.py / ems_core.holdback). Config: the car's battery
+# capacity as a number, or as a sensor for a charger that serves several cars,
+# and an optional entity with the moment the car is needed. Runtime settings
+# (entities, persisted in the subentry like the mode): the hold-back mode
+# (off / shadow / on) and the charge target (%).
+CONF_BATTERY_CAPACITY_KWH = "battery_capacity_kwh"
+CONF_BATTERY_CAPACITY_SENSOR = "battery_capacity_sensor"
+CONF_NEEDED_BY = "needed_by"
+CONF_SUN_HOLDBACK = "sun_holdback"
+CONF_CHARGE_TARGET_SOC = "charge_target_soc"
+DEFAULT_CHARGE_TARGET_SOC = 80
 
 # Hysteresis
 CONF_HYSTERESIS_ON_OFF_SECONDS = "hysteresis_on_off_seconds"

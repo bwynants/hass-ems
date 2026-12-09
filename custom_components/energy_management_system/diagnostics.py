@@ -93,6 +93,7 @@ async def async_get_config_entry_diagnostics(
         "demand": getattr(demand, "data", None),
         "appliance_states": states,
         "decision_log": list(coordinator.decision_log.entries),
+        "sun_holdback": coordinator.sun.diagnostics() if coordinator.sun else None,
         "issues": sorted(coordinator.issues.active),
         "source_entities": {
             entity_id: _entity_snapshot(hass, entity_id) for entity_id in sources

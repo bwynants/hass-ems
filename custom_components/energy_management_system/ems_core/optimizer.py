@@ -31,6 +31,7 @@ from .const import (
     REASON_PEAK_SHED_DEFERRED, REASON_PEAK_SHED_PENDING,
     REASON_PEAK_BLOCKED, REASON_PEAK_SHED, REASON_PEAK_LOCKOUT,
     REASON_CRITICAL_THROTTLE, REASON_CRITICAL_OFF, REASON_MEASUREMENT_LOST,
+    REASON_SUN_HOLDBACK,
 )
 from .models import (
     ApplianceInput, ApplianceState, EnergyInput,
@@ -98,6 +99,19 @@ def force_charge_active(app: ApplianceInput) -> bool:
     if app.soc is None or app.force_charge_below_soc is None:
         return False
     return app.soc < app.force_charge_below_soc
+
+
+def held_back_for_sun(app: ApplianceInput) -> bool:
+    """True while the car is at or over its grid-charge limit (sun hold-back).
+
+    Needs a known state of charge: with the SoC unknown nothing is held back,
+    so a sensor dropout can only make the car fuller, never leave it short.
+    """
+    return (
+        app.grid_soc_limit is not None
+        and app.soc is not None
+        and app.soc >= app.grid_soc_limit
+    )
 
 
 def effective_mode(app: ApplianceInput) -> str:
@@ -176,7 +190,11 @@ def _basic_condition(
     # breakeven (which is meaningless, and would even go negative, once peak is
     # the cheaper rate). Off-peak-hours free-run is unchanged.
     peak_cheaper = energy.cost_peak < energy.cost_offpeak
-    if mode == MODE_OFF_PEAK and (is_off_peak or peak_cheaper):
+    # Sun hold-back: at or over its grid-charge limit the car does not run
+    # freely on the cheap tariff; it falls through to the surplus rules below
+    # and waits for the sun.
+    held_back = mode == MODE_OFF_PEAK and held_back_for_sun(app)
+    if mode == MODE_OFF_PEAK and (is_off_peak or peak_cheaper) and not held_back:
         _LOGGER.debug(
             "%s mode=off_peak run-free (is_off_peak=%s, peak_cheaper=%s: peak=%.3f offpeak=%.3f)",
             name, is_off_peak, peak_cheaper, energy.cost_peak, energy.cost_offpeak,
@@ -265,6 +283,9 @@ def _basic_condition(
         )
         if avg_excess >= be:
             return why(True, REASON_BREAKEVEN)
+        if held_back and (is_off_peak or peak_cheaper):
+            # The tariff alone would have run it: the hold-back is the reason.
+            return why(False, REASON_SUN_HOLDBACK)
         return why(False, REASON_BELOW_BREAKEVEN)
 
     return why(False, REASON_NO_SURPLUS)
@@ -554,6 +575,8 @@ def optimize(
         off_peak_night = (
             mode == MODE_OFF_PEAK and energy.off_peak
             and energy.solar_w <= SUNDOWN_SOLAR_W
+            # Held back for tomorrow's sun: no scaling up on night grid.
+            and not held_back_for_sun(app)
         )
         forced_additive = (mode == MODE_FORCED or off_peak_night) and peak_remaining is not None
         solar_avail = max(remaining, 0.0)
@@ -586,9 +609,11 @@ def optimize(
                     "  - %s: OFF, shed for peak this quarter; locked out until the next quarter",
                     name,
                 )
+                # Nothing plugged in: say so. The peak is not what keeps it off.
                 decisions.append(ApplianceDecision(
-                    app.uid, False, REASON_PEAK_LOCKOUT, mode=mode,
-                    wait_seconds=seconds_left,
+                    app.uid, False,
+                    REASON_PEAK_LOCKOUT if app.connected else REASON_NOT_CONNECTED,
+                    mode=mode, wait_seconds=seconds_left if app.connected else None,
                 ))
                 continue
 
@@ -745,10 +770,19 @@ def optimize(
                     "  - %s (mode=%s): OFF, budget too low (%.1f A solar+grid available < %.1f A needed)",
                     name, mode, reachable, need,
                 )
+                if state.is_on:
+                    reason = REASON_PEAK_SHED
+                elif not app.connected:
+                    # Nothing plugged in: that, not the peak, is why it is
+                    # off. Without this an unplugged charger read "no room
+                    # under the peak limit" whenever the house load was high
+                    # (Hogeheide, 2026-12-09 11:54).
+                    reason = REASON_NOT_CONNECTED
+                else:
+                    reason = REASON_PEAK_BLOCKED
                 decisions.append(ApplianceDecision(
-                    app.uid, False,
-                    REASON_PEAK_SHED if state.is_on else REASON_PEAK_BLOCKED,
-                    mode=mode, available=reachable,
+                    app.uid, False, reason, mode=mode,
+                    available=reachable if reason != REASON_NOT_CONNECTED else None,
                 ))
                 if state.is_on:
                     state.is_on = False

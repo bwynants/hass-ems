@@ -65,6 +65,11 @@ class ApplianceInput:
     # unavailable/unknown (no car plugged in) — either disables the override.
     soc: float | None = None
     force_charge_below_soc: float | None = None
+    # Sun hold-back (see ems_core.holdback): the state of charge (%) up to
+    # which an `off_peak` charger may charge from the grid. At or above it
+    # the cheap-tariff free run is off and the car waits for surplus. None:
+    # no limit (the feature is off, in shadow, or has no plan).
+    grid_soc_limit: float | None = None
 
 
 @dataclass

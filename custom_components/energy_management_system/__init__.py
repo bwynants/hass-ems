@@ -9,6 +9,7 @@ from .coordinator import SolarApplianceCoordinator
 from .demand_coordinator import QuarterlyDemandCoordinator
 from .card import async_setup_card
 from .cycle_log import CycleRecorder, CYCLE_LOG_FILENAME
+from .sun import SunPlanner
 from .const import (
     DOMAIN, MANUFACTURER, PLATFORMS, SUBENTRY_TYPE_APPLIANCE,
     CONF_DEBUG_LOG, DEFAULT_DEBUG_LOG, CONF_RECORD_CYCLES, DEFAULT_RECORD_CYCLES, CONF_EV_SOC_SENSOR, CONF_POWER_SENSOR,
@@ -30,6 +31,9 @@ _MIGRATED_ENTRIES: set[str] = set()
 _CONDITIONAL_APPLIANCE_ENTITIES = (
     (CONF_EV_SOC_SENSOR, "number", "force_charge_below_soc"),
     (CONF_EV_SOC_SENSOR, "binary_sensor", "force_charging"),
+    (CONF_EV_SOC_SENSOR, "select", "sun_holdback"),
+    (CONF_EV_SOC_SENSOR, "number", "charge_target_soc"),
+    (CONF_EV_SOC_SENSOR, "sensor", "expected_sun"),
     (CONF_POWER_SENSOR, "binary_sensor", "not_consuming"),
 )
 
@@ -212,6 +216,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     coordinator = SolarApplianceCoordinator(hass, entry)
     coordinator.demand_coordinator = demand_coordinator
+    # Sun hold-back: restore the learned profiles before the first cycle.
+    coordinator.sun = SunPlanner(hass, entry.entry_id)
+    await coordinator.sun.async_load()
     # Optional cycle recording for the replay tests — opt-in, and opened off
     # the event loop (file open blocks).
     if config.get(CONF_RECORD_CYCLES, DEFAULT_RECORD_CYCLES):
@@ -263,6 +270,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             await coordinator.async_save_state_now()
             # The new coordinator re-detects whatever still stands.
             coordinator.issues.clear()
+            if coordinator.sun is not None:
+                await coordinator.sun.async_save_now()
             if coordinator.cycle_recorder is not None:
                 await hass.async_add_executor_job(coordinator.cycle_recorder.stop)
                 coordinator.cycle_recorder = None

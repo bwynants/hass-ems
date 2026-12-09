@@ -18,6 +18,7 @@ A Home Assistant custom integration (**EMS**) that switches and throttles househ
 - **Peak protection.** Setpoints are scaled against the quarter-hour limit and its projection for the rest of the quarter; a Critical backstop sheds everything if needed.
 - **Off-peak awareness.** `off_peak` appliances run freely in the cheap tariff period and on a worthwhile surplus otherwise.
 - **Electric cars.** Force-charge a plugged-in car below a chosen state of charge, and get a warning when a car should be charging but is not.
+- **Sun hold-back.** Optionally stops the night charge early when tomorrow's sun is expected to deliver the rest; it runs in shadow first.
 - **Safe on bad data.** EMS waits for its sensors after a restart, holds appliances at their minimum when the meter disappears, and checks that its commands were carried out.
 
 ## Requirements
@@ -69,6 +70,7 @@ After installing, go to **Settings → Devices & Services → Add Integration** 
 | [Configuration](docs/configuration.md) | Every set-up field, adding appliances, how the surplus is calculated |
 | [Runtime modes](docs/modes.md) | What each mode does, the rules they share, force-charging a car |
 | [Peak protection](docs/peak-protection.md) | The capacity tariff: limits, throttling, shedding, warnings |
+| [Sun hold-back](docs/sun-holdback.md) | Leaving room in the car for tomorrow's sun: set-up, what it works out, the shadow review |
 | [Entities](docs/entities.md) | Every entity EMS creates, per appliance and EMS-wide |
 | [Dashboard card](docs/dashboard-card.md) | The built-in card and its options |
 | [Diagnostics and repairs](docs/diagnostics-and-repairs.md) | The status sensor, the diagnostics download, repairs, the debug log |

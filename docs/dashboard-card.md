@@ -21,6 +21,7 @@ It shows, for one EMS entry:
 - **Header**: spare and managed power, and the *Auto switching* toggle.
 - **Quarter-hour demand** (when the demand sensors are configured): the estimate as a bar with the shed, High and Critical limits marked, the month peak, the time left in the quarter and the room left for the rest of it.
 - **One block per appliance**, in priority order: why it is on or off and since when, its draw against the setpoint range, the mode buttons, the car's state of charge and force-charge level where set, and a warning when it is switched on but draws nothing. Click the name for the status sensor's history.
+- **Sun hold-back** (EV chargers): the off / shadow / on buttons, the reason when there is no plan, the plan's figures, and under "Details" the hour-by-hour working and the daily review. See [Sun hold-back](sun-holdback.md).
 - **Recent decisions** from the decision log, and a link to open repairs.
 
 All options are optional and can be set in the card's visual editor:

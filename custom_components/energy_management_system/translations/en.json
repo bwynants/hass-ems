@@ -119,6 +119,9 @@
             "partial_min_excess_amps": "Minimum excess in partial solar (A)",
             "connected_sensor": "Connected sensor",
             "ev_soc_sensor": "Car battery (SoC) sensor",
+            "battery_capacity_kwh": "Car battery capacity (kWh)",
+            "battery_capacity_sensor": "Car battery capacity sensor",
+            "needed_by": "Car needed by",
             "hysteresis_on_off_seconds": "On/off hysteresis (seconds)",
             "averaging_window_seconds": "Averaging window (seconds)"
           },
@@ -133,6 +136,9 @@
             "partial_min_excess_amps": "Minimum averaged excess current (A) required to run in partial_solar mode; 0 disables the threshold. Starting needs this plus the 0.5 A on/off margin.",
             "connected_sensor": "Optional binary sensor; the appliance is skipped while it is off.",
             "ev_soc_sensor": "Optional. State-of-charge sensor (%) of the car this charger serves. Setting it makes the appliance an EV charger: while the car is plugged in (connected sensor on) and its SoC is below the 'Force charge below' threshold, it charges from the grid as in forced mode (peak protection still applies). An unknown/unavailable SoC never forces.",
+            "battery_capacity_kwh": "For the sun hold-back: the usable capacity of the car's battery. Without it (or the sensor below) the hold-back has no plan.",
+            "battery_capacity_sensor": "Optional, for a charger that serves several cars: an entity that gives the capacity (kWh) of the car that is plugged in. Used instead of the number above when it has a value.",
+            "needed_by": "Optional. A date-time or time helper (or a timestamp sensor) with the moment the car must have reached its charge target. Sun after that moment is not counted on; a time without a date means its next occurrence.",
             "hysteresis_on_off_seconds": "Minimum time an on/off state is held before it may change, to prevent rapid cycling.",
             "averaging_window_seconds": "Window over which excess power is averaged."
           }
@@ -152,6 +158,9 @@
             "partial_min_excess_amps": "Minimum excess in partial solar (A)",
             "connected_sensor": "Connected sensor",
             "ev_soc_sensor": "Car battery (SoC) sensor",
+            "battery_capacity_kwh": "Car battery capacity (kWh)",
+            "battery_capacity_sensor": "Car battery capacity sensor",
+            "needed_by": "Car needed by",
             "hysteresis_on_off_seconds": "On/off hysteresis (seconds)",
             "averaging_window_seconds": "Averaging window (seconds)"
           },
@@ -166,6 +175,9 @@
             "partial_min_excess_amps": "Minimum averaged excess current (A) required to run in partial_solar mode; 0 disables the threshold. Starting needs this plus the 0.5 A on/off margin.",
             "connected_sensor": "Optional binary sensor; the appliance is skipped while it is off.",
             "ev_soc_sensor": "Optional. State-of-charge sensor (%) of the car this charger serves. Setting it makes the appliance an EV charger: while the car is plugged in (connected sensor on) and its SoC is below the 'Force charge below' threshold, it charges from the grid as in forced mode (peak protection still applies). An unknown/unavailable SoC never forces.",
+            "battery_capacity_kwh": "For the sun hold-back: the usable capacity of the car's battery. Without it (or the sensor below) the hold-back has no plan.",
+            "battery_capacity_sensor": "Optional, for a charger that serves several cars: an entity that gives the capacity (kWh) of the car that is plugged in. Used instead of the number above when it has a value.",
+            "needed_by": "Optional. A date-time or time helper (or a timestamp sensor) with the moment the car must have reached its charge target. Sun after that moment is not counted on; a time without a date means its next occurrence.",
             "hysteresis_on_off_seconds": "Minimum time an on/off state is held before it may change, to prevent rapid cycling.",
             "averaging_window_seconds": "Window over which excess power is averaged."
           }
@@ -241,6 +253,7 @@
           "peak_blocked": "Off – no room under the peak limit",
           "peak_shed": "Off – shed for the peak",
           "peak_lockout": "Off – shed for the peak until the next quarter",
+          "sun_holdback": "Off – waiting for tomorrow's sun",
           "measurement_lost": "Grid reading lost – held at minimum, nothing started",
           "critical_throttle": "On – demand critical, cut to minimum",
           "critical_off": "Off – demand critical"
@@ -281,6 +294,9 @@
       },
       "projected_ceiling": {
         "name": "Projected Ceiling"
+      },
+      "expected_sun": {
+        "name": "Expected sun for the car"
       }
     },
     "binary_sensor": {
@@ -327,11 +343,22 @@
           "off_peak": "Off-peak",
           "unmanaged": "Unmanaged"
         }
+      },
+      "sun_holdback": {
+        "name": "Sun hold-back",
+        "state": {
+          "off": "Off",
+          "shadow": "Shadow (plan only)",
+          "on": "On"
+        }
       }
     },
     "number": {
       "force_charge_below_soc": {
         "name": "Force charge below"
+      },
+      "charge_target_soc": {
+        "name": "Charge target"
       }
     }
   }

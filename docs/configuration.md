@@ -67,5 +67,8 @@ After setup, open the EMS **Options** to add appliances one at a time.
 | `hysteresis_seconds` | ❌ | Seconds to hold state before allowing next change (default: `120`) |
 | `averaging_window_seconds` | ❌ | Rolling window in seconds for excess power averaging (default: `180`) |
 | `ev_soc_sensor` | ❌ | State-of-charge sensor (%) of the car this charger serves. Setting it makes the appliance an **EV charger**: while `connected_sensor` is on and the SoC is below the appliance's *Force charge below* number entity, it is driven as `forced` (grid + solar, still under the peak limit) and reverts to its selected mode at the threshold. No hysteresis — SoC only rises while plugged in. An `unknown`/`unavailable` SoC never forces; `unmanaged` is never overridden. With two cars on one charger, point this at a template sensor that yields the plugged-in car's SoC (and `unknown` when none is) |
+| `battery_capacity_kwh` | ❌ | For the [sun hold-back](sun-holdback.md): the usable capacity of the car's battery, in kWh |
+| `battery_capacity_sensor` | ❌ | Instead of the number, for a charger that serves several cars: an entity giving the capacity (kWh) of the car that is plugged in |
+| `needed_by` | ❌ | For the sun hold-back: a date-time or time helper (or timestamp sensor) with the moment the car must have reached its charge target; sun after it is not counted on |
 
 What an appliance does with the surplus is set by its mode: see [Runtime modes](modes.md). The entities each appliance gets are listed in [Entities](entities.md).

@@ -6,8 +6,8 @@ from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorStateClass,
 )
-from homeassistant.const import UnitOfPower, UnitOfElectricCurrent
-from .const import DOMAIN, CONF_NAME, DECISION_REASONS, get_appliances
+from homeassistant.const import UnitOfPower, UnitOfElectricCurrent, UnitOfEnergy
+from .const import DOMAIN, CONF_NAME, CONF_EV_SOC_SENSOR, DECISION_REASONS, get_appliances
 from .entity import EMSEntity, EMSApplianceEntity
 from .coordinator import SolarApplianceCoordinator
 from .demand_coordinator import QuarterlyDemandCoordinator
@@ -58,10 +58,11 @@ async def async_setup_entry(hass, entry, async_add_entities):
     # One status sensor per appliance, on the appliance's own device (one call
     # each: config_subentry_id is per-call).
     for app in get_appliances(entry):
-        async_add_entities(
-            [ApplianceStatusSensor(coordinator, app)],
-            config_subentry_id=app["subentry_id"],
-        )
+        per_appliance: list[SensorEntity] = [ApplianceStatusSensor(coordinator, app)]
+        # EV chargers: what tomorrow's sun is expected to put in the car.
+        if app.get(CONF_EV_SOC_SENSOR):
+            per_appliance.append(ExpectedSunSensor(coordinator, app))
+        async_add_entities(per_appliance, config_subentry_id=app["subentry_id"])
 
 
 class SolarApplianceStatusSensor(EMSEntity, SensorEntity):
@@ -159,6 +160,59 @@ class ApplianceStatusSensor(EMSApplianceEntity, SensorEntity):
             "draw_amps": decision["draw"],
             "available_amps": decision["available"],
             "wait_seconds": decision["wait_seconds"],
+        }
+
+
+class ExpectedSunSensor(EMSApplianceEntity, SensorEntity):
+    """Sun hold-back: the solar energy the car is expected to take (kWh).
+
+    Until the end of the solar day or the needed-by time. Unknown while the
+    hold-back is off or has no plan; ``status`` says why. ``grid_charge_until``
+    is the state of charge the night charges to from the grid (applied only
+    when the hold-back is ``on``), and ``review`` lists the last days: what
+    was planned to be left for the sun against what the sun really offered.
+    """
+
+    _attr_translation_key = "expected_sun"
+    _attr_device_class = SensorDeviceClass.ENERGY
+    _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
+    _attr_suggested_display_precision = 1
+    _attr_icon = "mdi:solar-power-variant"
+    _unrecorded_attributes = frozenset({"hours", "review"})
+
+    def __init__(self, coordinator: SolarApplianceCoordinator, appliance) -> None:
+        super().__init__(coordinator)
+        self._appliance_id = appliance["subentry_id"]
+        self._appliance_name = appliance[CONF_NAME]
+        self._attr_unique_id = f"{DOMAIN}_{self._appliance_id}_expected_sun"
+
+    @property
+    def _plan(self) -> dict | None:
+        sun = self.coordinator.sun
+        return sun.plans.get(self._appliance_id) if sun is not None else None
+
+    @property
+    def native_value(self):
+        plan = self._plan
+        return plan["expected_kwh"] if plan else None
+
+    @property
+    def extra_state_attributes(self):
+        plan = self._plan
+        if not plan:
+            return None
+        return {
+            "status": plan["status"],
+            "mode": plan["mode"],
+            # True when the limit below is really applied (mode on, a plan).
+            "active": plan["active"],
+            "grid_charge_until": plan["grid_soc_limit"],
+            "target": plan["target_soc"],
+            "need_kwh": plan["need_kwh"],
+            "capacity_kwh": plan["capacity_kwh"],
+            "needed_by": plan["needed_by"],
+            "hours": plan["hours"],
+            "review": plan["review"],
         }
 
 

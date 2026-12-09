@@ -35,6 +35,10 @@ Each appliance gets a **Select** entity to change its mode from the HA UI. Modes
 
 Give an appliance the car's state-of-charge sensor (`ev_soc_sensor`) and it gets a *Force charge below* number entity (default 0, which is off). While the car is plugged in and below that level, the appliance is driven as `forced`, whatever mode is selected, and goes back to its own mode at the level. The peak limit still applies, an `unknown` state of charge never forces, and `unmanaged` is never overridden.
 
+## Electric cars: leaving room for tomorrow's sun
+
+In `off_peak` mode a car is normally filled from the grid overnight. The optional [sun hold-back](sun-holdback.md) stops the night charge earlier when tomorrow's sun is expected to deliver the rest.
+
 ## Why is it on or off?
 
 Each appliance has a `Status` sensor that says, in plain words, why it is on or off right now: see [Entities](entities.md#per-appliance) and [Diagnostics and repairs](diagnostics-and-repairs.md).

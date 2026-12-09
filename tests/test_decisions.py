@@ -118,6 +118,18 @@ def test_hysteresis_delays_are_named_with_the_wait():
     assert (d.on, d.reason, d.wait_seconds) == (True, "stop_delayed", 90)
 
 
+def test_not_connected_wins_over_no_room_under_the_peak():
+    # Nothing plugged in and the house over the limit: "not connected".
+    d = _one(_run(_app(mode=MODE_FORCED, connected=False), excess=-10.0, peak=12.0))
+    assert (d.on, d.reason, d.available) == (False, "not_connected", None)
+
+
+def test_not_connected_wins_over_the_peak_lockout():
+    states = {"a": ApplianceState(is_on=False, peak_shed_quarter=quarter_id(T0))}
+    d = _one(_run(_app(mode=MODE_FORCED, connected=False), states, excess=5.0, peak=12.0))
+    assert (d.on, d.reason, d.wait_seconds) == (False, "not_connected", None)
+
+
 def test_peak_blocked_when_no_room_to_start():
     d = _one(_run(_app(mode=MODE_FORCED), excess=-10.0, peak=12.0))
     assert (d.on, d.reason) == (False, "peak_blocked")
