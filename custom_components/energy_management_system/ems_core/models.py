@@ -172,6 +172,31 @@ class FixedAmpsDecision:
 
 
 @dataclass
+class ApplianceDecision:
+    """What the core decided for one appliance this cycle, and why.
+
+    ``reason`` is a stable code (see ``const.DECISION_REASONS``): the shell
+    shows it as the appliance's status and keeps a log of its changes. The
+    amps are what the decision was taken on, for the status attributes and
+    the diagnostics; None where they do not apply.
+    """
+    uid: str
+    on: bool
+    reason: str
+    # The mode the appliance was driven in (``forced`` under the car-SoC rule).
+    mode: str | None = None
+    # Setpoint in force (amps) for an appliance with an adjustable one.
+    setpoint: float | None = None
+    # Draw budgeted for it this cycle (measured, else setpoint, else min).
+    draw: float | None = None
+    # Amps it could have used: the surplus, plus the grid headroom under the
+    # peak limit where that applies.
+    available: float | None = None
+    # Seconds until the on/off hysteresis lets a wanted change through.
+    wait_seconds: int | None = None
+
+
+@dataclass
 class OptimizeResult:
     """Result of a normal optimize cycle. ``active`` holds appliance uids."""
     active: list[str]
@@ -187,6 +212,8 @@ class OptimizeResult:
     # shed debounce, shed, or stepped down while grid-funded. The shell uses
     # it to hold the peak announcement until the action has shown its effect.
     peak_limited: list[str] = field(default_factory=list)
+    # One entry per appliance, in priority order: what was decided and why.
+    decisions: list[ApplianceDecision] = field(default_factory=list)
 
 
 @dataclass
@@ -195,6 +222,7 @@ class ShedResult:
     kept: list[str]
     kept_amps: float
     fixed_amps_commands: list[SetFixedAmps]
+    decisions: list[ApplianceDecision] = field(default_factory=list)
 
 
 @dataclass

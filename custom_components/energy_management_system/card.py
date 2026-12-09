@@ -1,0 +1,155 @@
+"""The EMS dashboard card: served by the integration, with its data API.
+
+The card (``www/ems-card.js``) is loaded into every frontend page through
+``add_extra_js_url``, so installing the integration is all it takes — there is
+no dashboard resource to add. It needs no configuration either: the
+``layout`` command below tells it which entities belong to an EMS entry, by
+their registry ids, so renamed entities keep working.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import voluptuous as vol
+
+from homeassistant.components import frontend, websocket_api
+from homeassistant.components.http import StaticPathConfig
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
+from homeassistant.loader import async_get_integration
+
+from .const import (
+    DOMAIN, CONF_NAME, CONF_PRIORITY, CONF_ENTITY_ID, CONF_FIXED_AMPS,
+    CONF_POWER_SENSOR, CONF_EV_SOC_SENSOR, CONF_CONNECTED_SENSOR,
+    DEFAULT_PRIORITY, MODES, get_appliances,
+)
+
+CARD_URL = f"/{DOMAIN}/ems-card.js"
+_CARD_FILE = Path(__file__).parent / "www" / "ems-card.js"
+_SETUP_FLAG = f"{DOMAIN}_card_registered"
+
+# (key the card uses, entity domain, unique-id suffix) of the entry-wide
+# entities. The suffixes are the ones the platforms build their unique ids on.
+_ENTRY_ENTITIES = (
+    ("status", "sensor", "status"),
+    ("spare_amps", "sensor", "spare_amps"),
+    ("spare_power", "sensor", "spare_kw"),
+    ("managed_amps", "sensor", "managed_consumption_amps"),
+    ("managed_power", "sensor", "managed_consumption_power"),
+    ("estimate", "sensor", "estimate"),
+    ("month_max", "sensor", "month_max"),
+    ("high_limit", "sensor", "high_limit"),
+    ("critical_limit", "sensor", "critical_limit"),
+    ("shed_limit", "sensor", "shed_limit"),
+    ("projected_ceiling", "sensor", "projected_ceiling"),
+    ("max_power_to_peak", "sensor", "max_power_to_peak"),
+    ("demand_high", "binary_sensor", "high"),
+    ("demand_critical", "binary_sensor", "critical"),
+    ("auto_switching", "switch", "auto_switching"),
+)
+# The same per appliance (suffix on the appliance's subentry id).
+_APPLIANCE_ENTITIES = (
+    ("status", "sensor", "status"),
+    ("mode", "select", "mode"),
+    ("not_consuming", "binary_sensor", "not_consuming"),
+    ("force_charging", "binary_sensor", "force_charging"),
+    ("force_charge_below", "number", "force_charge_below_soc"),
+)
+# The appliance's own (configured) entities the card shows.
+_APPLIANCE_SOURCES = (
+    ("switch", CONF_ENTITY_ID),
+    ("setpoint", CONF_FIXED_AMPS),
+    ("power", CONF_POWER_SENSOR),
+    ("soc", CONF_EV_SOC_SENSOR),
+    ("connected", CONF_CONNECTED_SENSOR),
+)
+
+
+async def async_setup_card(hass: HomeAssistant) -> None:
+    """Serve the card and register its commands; once per Home Assistant run."""
+    if hass.data.get(_SETUP_FLAG):
+        return
+    hass.data[_SETUP_FLAG] = True
+
+    await hass.http.async_register_static_paths(
+        [StaticPathConfig(CARD_URL, str(_CARD_FILE), cache_headers=False)]
+    )
+    # The version in the URL makes browsers fetch the card again after an
+    # update instead of running a cached copy against a newer backend.
+    integration = await async_get_integration(hass, DOMAIN)
+    frontend.add_extra_js_url(hass, f"{CARD_URL}?v={integration.version}")
+
+    websocket_api.async_register_command(hass, ws_layout)
+    websocket_api.async_register_command(hass, ws_activity)
+
+
+def _registered(ent_reg: er.EntityRegistry, specs, owner_id: str) -> dict[str, str]:
+    """key -> entity_id for the entities of one owner that exist."""
+    found = {}
+    for key, domain, suffix in specs:
+        entity_id = ent_reg.async_get_entity_id(domain, DOMAIN, f"{DOMAIN}_{owner_id}_{suffix}")
+        if entity_id:
+            found[key] = entity_id
+    return found
+
+
+def build_layout(hass: HomeAssistant) -> list[dict[str, Any]]:
+    """Every loaded EMS entry with its entities and appliances."""
+    ent_reg = er.async_get(hass)
+    entries = []
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        if entry.entry_id not in hass.data.get(DOMAIN, {}):
+            continue
+        appliances = []
+        for app in get_appliances(entry):
+            entities = _registered(ent_reg, _APPLIANCE_ENTITIES, app["subentry_id"])
+            for key, conf_key in _APPLIANCE_SOURCES:
+                if app.get(conf_key):
+                    entities[key] = app[conf_key]
+            appliances.append({
+                "id": app["subentry_id"],
+                "name": app.get(CONF_NAME),
+                "priority": app.get(CONF_PRIORITY, DEFAULT_PRIORITY),
+                "entities": entities,
+            })
+        appliances.sort(key=lambda a: (a["priority"], a["name"] or ""))
+        entries.append({
+            "entry_id": entry.entry_id,
+            "title": entry.title,
+            "modes": list(MODES),
+            "entities": _registered(ent_reg, _ENTRY_ENTITIES, entry.entry_id),
+            "appliances": appliances,
+        })
+    return entries
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/layout"})
+@callback
+def ws_layout(hass: HomeAssistant, connection, msg) -> None:
+    """Which entities make up each EMS entry (for the card)."""
+    connection.send_result(msg["id"], {"entries": build_layout(hass)})
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): f"{DOMAIN}/activity",
+    vol.Required("entry_id"): str,
+    vol.Optional("limit", default=10): vol.All(int, vol.Range(min=1, max=300)),
+})
+@callback
+def ws_activity(hass: HomeAssistant, connection, msg) -> None:
+    """The newest decision-log entries and the open repairs issues."""
+    coordinator = hass.data.get(DOMAIN, {}).get(msg["entry_id"])
+    if coordinator is None:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown EMS entry")
+        return
+    newest = list(coordinator.decision_log.entries)[-msg["limit"]:]
+    connection.send_result(msg["id"], {
+        "log": [
+            {**entry, "time": entry["time"].isoformat()} for entry in reversed(newest)
+        ],
+        "issues": [
+            {"key": key, **placeholders}
+            for key, placeholders in coordinator.issues.active_details
+        ],
+    })

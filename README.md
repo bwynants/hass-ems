@@ -138,6 +138,7 @@ For each configured appliance EMS creates, on that appliance's own device:
 
 | Entity | Type | Description |
 |---|---|---|
+| `sensor.<name>_status` | Sensor (enum) | **Why the appliance is on or off right now**, as one of a fixed set of reasons shown in plain words: e.g. *On – solar surplus*, *On – held down by the peak limit*, *Off – start waits for the switch delay*, *Off – shed for the peak until the next quarter*, *Off – demand critical*. Attributes: `on`, `mode` (the mode it was driven in — `forced` under the car-SoC rule), `since` (when the on/off state or the reason last changed), `setpoint_amps`, `draw_amps`, `available_amps` (the surplus plus, where it applies, the grid headroom under the peak limit) and `wait_seconds` (time left on a switch delay or a peak lockout). The four numeric attributes are not recorded, so the history holds one row per change of reason |
 | `select.<name>_mode` | Select | Runtime mode selector (`partial_solar` / `forced` / `full_solar` / `off_peak` / `unmanaged`) |
 | `number.<name>_force_charge_below` | Number (%) | *EV chargers only* (appliance has `ev_soc_sensor`). Car SoC below which a plugged-in car is force-charged; 0 = off. Persisted per appliance, applied on the next cycle |
 | `binary_sensor.<name>_force_charging` | Binary sensor | *EV chargers only.* On while the SoC rule overrides the mode to `forced` this cycle — i.e. EMS *wants* to force-charge; the charger may still be throttled or held off by the quarter-hour peak limit. Off during Critical shed or with auto-switching off; unavailable during startup warm-up |
@@ -190,6 +191,63 @@ A restart or reload must not disturb a running appliance, so the controller does
 Look for `control starting; adopted appliance state: …` in the log to see exactly what was adopted.
 
 **It stays silent while HA shuts down.** Shutdown tears the source integrations down one at a time, and a template built on their entities can collapse to a valid-looking default the moment they go unavailable (a tariff sensor reading "off-peak" because its meter counters vanished). A cycle run on that picture would command an appliance milliseconds before HA dies and leave it that way for the whole restart. Once `hass.is_stopping` is set, the controller skips its cycle and ignores tariff-trigger refreshes; the entities keep their last values.
+
+---
+
+## Dashboard card
+
+The integration ships its own card. It is loaded automatically: there is no dashboard resource to add. Edit a dashboard, **Add card**, and pick **EMS** (or add it by hand):
+
+```yaml
+type: custom:ems-card
+```
+
+It shows, for one EMS entry:
+
+- **Header**: spare and managed power, and the *Auto switching* toggle.
+- **Quarter-hour demand** (when the demand sensors are configured): the estimate as a bar with the shed, High and Critical limits marked, the month peak, the time left in the quarter and the room left for the rest of it.
+- **One block per appliance**, in priority order: why it is on or off and since when, its draw against the setpoint range, the mode buttons, the car's state of charge and force-charge level where set, and a warning when it is switched on but draws nothing. Click the name for the status sensor's history.
+- **Recent decisions** from the decision log, and a link to open repairs.
+
+All options are optional and can be set in the card's visual editor:
+
+| Option | Default | |
+|---|---|---|
+| `entry_id` | the first EMS entry | Which EMS entry to show |
+| `title` | the entry's title | |
+| `show_modes` | `true` | Show the mode buttons; `false` makes the appliance blocks read-only |
+| `show_log` | `true` | Show the recent decisions |
+| `log_entries` | `8` | How many decisions to show (1–30) |
+
+The card needs no entity ids: it asks the integration which entities belong to the entry, so renamed entities keep working. After updating the integration, restart Home Assistant and reload the browser tab once.
+
+---
+
+## Diagnostics
+
+**Settings → Devices & services → Energy Management System → ⋮ → Download diagnostics** gives one JSON file with what is needed to see why EMS did what it did, without the debug log:
+
+- `decision_log`: the last 300 changes of any appliance's on/off state, reason or setpoint (time, appliance, reason, mode, setpoint, draw, available amps). One entry per change, not per cycle, so it usually reaches back hours. Kept in memory: a reload or restart starts it afresh.
+- `control.result`: the last cycle's result, including each appliance's current decision.
+- `appliance_states`: the controller's runtime state per appliance (hysteresis timers, setpoint tracking, peak lockout).
+- `demand`: the quarter-hour demand figures.
+- `source_entities`: every configured entity with its state and when it last reported.
+- `config`, `appliances` and the open repairs `issues`.
+
+The file holds entity ids and numbers only; nothing is redacted.
+
+---
+
+## Repairs
+
+Problems EMS cannot solve itself are raised under **Settings → Repairs** (in English and Dutch) instead of only in the log. Each one clears by itself once the condition is gone; none survives a restart, they are detected again within minutes.
+
+| Issue | Raised when |
+|---|---|
+| Grid sensors have stopped reporting | Neither the `grid_export_sensor` nor the `demand_power_consumed_sensor` has reported for 10 minutes (`GRID_STALE_SECONDS`) — the same condition that makes the optimizer hold the setpoints |
+| Source entity unavailable | A configured source (grid, solar, house load, voltage, tariff, or a managed appliance's switch, power sensor, setpoint or connected sensor) has been missing or unavailable for 3 minutes (`ISSUE_SOURCE_UNAVAILABLE_SECONDS`), at start-up or later. One issue per entity; the sources of an `unmanaged` appliance are not watched |
+| An appliance is switched on but not drawing power | EMS switched it on and it has drawn less than 0.5 A for 5 minutes: the same condition, grace period and exemptions (power-sensor dropout, unavailable switch, car at 95 % or more) as the `Not consuming` binary sensor. For a charger: the car is not charging while it should be. One issue per appliance; it clears when the appliance draws power or EMS switches it off |
+| Commands to an appliance are failing | 3 commands in a row (`ISSUE_WRITE_FAILURES`) to an appliance's switch or setpoint raised an error. It clears on the next command that succeeds. A command that is accepted but not carried out is not detected |
 
 ---
 

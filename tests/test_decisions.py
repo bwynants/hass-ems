@@ -1,0 +1,219 @@
+"""Tests for the per-appliance decision reasons and the decision log."""
+from datetime import datetime, timedelta
+
+from ems_core import DecisionLog, ApplianceDecision
+from ems_core.optimizer import optimize, critical_shed, quarter_id
+from ems_core.models import ApplianceInput, ApplianceState, EnergyInput
+from ems_core.const import (
+    DECISION_REASONS, DEMAND_QUARTER_SECONDS, PEAK_SHED_GUARD_SECONDS,
+    PEAK_GATE_SHED_CYCLES,
+    MODE_FORCED, MODE_PARTIAL_SOLAR, MODE_FULL_SOLAR, MODE_OFF_PEAK, MODE_UNMANAGED,
+)
+
+T0 = datetime(2026, 7, 1, 8, 0, 0)
+T_LATE = T0 + timedelta(seconds=DEMAND_QUARTER_SECONDS - PEAK_SHED_GUARD_SECONDS)
+
+
+def _app(**kw):
+    base = dict(
+        name="a", priority=100, min_amps=6, max_amps=16, mode=MODE_PARTIAL_SOLAR,
+        has_fixed_amps=False, fixed_amps_value=None, fixed_amps_hold_seconds=120,
+        partial_min_excess_amps=4.0, hysteresis_seconds=120, averaging_window_seconds=180,
+        connected=True, entity_on=False, measured_amps=None,
+    )
+    base.update(kw)
+    base.setdefault("uid", base["name"])
+    return ApplianceInput(**base)
+
+
+def _energy(**kw):
+    base = dict(
+        grid_w=None, solar_w=0.0, house_load_w=0.0, voltage=230, off_peak=False,
+        cost_peak=0.40, cost_offpeak=0.20, gain_peak=0.10, gain_offpeak=0.10,
+    )
+    base.update(kw)
+    return EnergyInput(**base)
+
+
+def _one(res):
+    assert len(res.decisions) == 1
+    return res.decisions[0]
+
+
+def _run(app, states=None, excess=0.0, peak=None, now=T0, **energy):
+    return optimize([app], {} if states is None else states, excess_amps=excess,
+                    peak_amps=peak, energy=_energy(**energy), now=now)
+
+
+# ---- reasons ---------------------------------------------------------------
+
+def test_every_appliance_gets_exactly_one_decision_with_a_known_reason():
+    apps = [
+        _app(name="u", mode=MODE_UNMANAGED, entity_on=True),
+        _app(name="f", mode=MODE_FORCED),
+        _app(name="s", mode=MODE_FULL_SOLAR),
+        _app(name="d", connected=False),
+    ]
+    res = optimize(apps, {}, excess_amps=2.0, peak_amps=None, energy=_energy(), now=T0)
+    assert sorted(d.uid for d in res.decisions) == ["d", "f", "s", "u"]
+    assert all(d.reason in DECISION_REASONS for d in res.decisions)
+    # A decision says "on" exactly for the appliances the result activates
+    # (the unmanaged one reports its own switch).
+    on = {d.uid for d in res.decisions if d.on and d.reason != "unmanaged"}
+    assert on == set(res.active)
+
+
+def test_unmanaged_reports_its_own_switch_state():
+    d = _one(_run(_app(mode=MODE_UNMANAGED, entity_on=True)))
+    assert (d.on, d.reason) == (True, "unmanaged")
+
+
+def test_not_connected():
+    d = _one(_run(_app(connected=False), excess=20.0))
+    assert (d.on, d.reason) == (False, "not_connected")
+
+
+def test_forced_and_soc_forced():
+    d = _one(_run(_app(mode=MODE_FORCED)))
+    assert (d.on, d.reason, d.mode) == (True, "forced", MODE_FORCED)
+    car = _app(mode=MODE_PARTIAL_SOLAR, soc=20.0, force_charge_below_soc=50.0)
+    d = _one(_run(car))
+    assert (d.on, d.reason, d.mode) == (True, "soc_forced", MODE_FORCED)
+
+
+def test_solar_reasons():
+    d = _one(_run(_app(mode=MODE_FULL_SOLAR), excess=3.0))
+    assert (d.on, d.reason) == (False, "no_surplus")
+    d = _one(_run(_app(mode=MODE_PARTIAL_SOLAR), excess=10.0))
+    assert (d.on, d.reason) == (True, "solar")
+    assert d.draw == 6 and d.available == 10.0
+
+
+def test_full_solar_spike_is_named():
+    app = _app(mode=MODE_FULL_SOLAR)
+    states = {"a": ApplianceState()}
+    states["a"].excess_history.extend([0.0] * 17 + [10.0])
+    d = _one(_run(app, states, excess=10.0))
+    assert (d.on, d.reason) == (False, "solar_spike")
+
+
+def test_off_peak_mode_reasons():
+    app = _app(mode=MODE_OFF_PEAK)
+    d = _one(_run(app, off_peak=True))
+    assert (d.on, d.reason) == (True, "off_peak_tariff")
+    d = _one(_run(app, off_peak=False))
+    assert (d.on, d.reason) == (False, "below_breakeven")
+
+
+def test_hysteresis_delays_are_named_with_the_wait():
+    app = _app(mode=MODE_PARTIAL_SOLAR)
+    # Off 30 s ago, surplus is back: the start waits for the rest of the window.
+    states = {"a": ApplianceState(is_on=False, last_change=T0 - timedelta(seconds=30))}
+    d = _one(_run(app, states, excess=10.0))
+    assert (d.on, d.reason, d.wait_seconds) == (False, "start_delayed", 90)
+    # On 30 s ago, surplus gone: the stop waits.
+    states = {"a": ApplianceState(is_on=True, last_change=T0 - timedelta(seconds=30))}
+    d = _one(_run(_app(mode=MODE_PARTIAL_SOLAR, entity_on=True), states, excess=0.0))
+    assert (d.on, d.reason, d.wait_seconds) == (True, "stop_delayed", 90)
+
+
+def test_peak_blocked_when_no_room_to_start():
+    d = _one(_run(_app(mode=MODE_FORCED), excess=-10.0, peak=12.0))
+    assert (d.on, d.reason) == (False, "peak_blocked")
+    assert d.available == 2.0
+
+
+def test_peak_limited_when_the_ceiling_holds_the_setpoint_down():
+    app = _app(mode=MODE_FORCED, has_fixed_amps=True, fixed_amps_value=6)
+    d = _one(_run(app, excess=0.0, peak=10.0))
+    assert (d.on, d.reason) == (True, "peak_limited")
+    assert d.setpoint is not None and d.setpoint < 16
+    # With room for the maximum it is plain "forced".
+    d = _one(_run(app, excess=0.0, peak=30.0))
+    assert (d.on, d.reason) == (True, "forced")
+
+
+def test_peak_throttle_then_pending_then_shed_then_lockout():
+    states = {"a": ApplianceState(is_on=True, last_change=T_LATE - timedelta(hours=1),
+                                  last_fixed_amps=12.0)}
+    app = _app(mode=MODE_FORCED, has_fixed_amps=True, fixed_amps_value=12.0,
+               entity_on=True, measured_amps=12.0)
+    d = _one(_run(app, states, excess=-10.0, peak=12.0, now=T_LATE))
+    assert (d.on, d.reason) == (True, "peak_throttle")
+    # Now at the minimum: the debounce runs, then the shed, then the lockout.
+    at_min = _app(mode=MODE_FORCED, has_fixed_amps=True, fixed_amps_value=6.0,
+                  entity_on=True, measured_amps=6.0)
+    states["a"].last_fixed_amps = 6.0
+    seen = []
+    for i in range(PEAK_GATE_SHED_CYCLES):
+        now = T_LATE + timedelta(seconds=10 * (i + 1))
+        seen.append(_one(_run(at_min, states, excess=-10.0, peak=12.0, now=now)).reason)
+    assert seen[:-1] == ["peak_shed_pending"] * (PEAK_GATE_SHED_CYCLES - 1)
+    assert seen[-1] == "peak_shed"
+    assert states["a"].peak_shed_quarter == quarter_id(T_LATE)
+    off = _app(mode=MODE_FORCED, has_fixed_amps=True, fixed_amps_value=6.0)
+    d = _one(_run(off, states, excess=5.0, peak=12.0, now=T_LATE + timedelta(seconds=50)))
+    assert (d.on, d.reason) == (False, "peak_lockout")
+    assert 0 < d.wait_seconds <= PEAK_SHED_GUARD_SECONDS
+
+
+def test_critical_shed_decisions():
+    apps = [
+        _app(name="hi", has_fixed_amps=True, fixed_amps_value=12.0, entity_on=True),
+        _app(name="min", has_fixed_amps=True, fixed_amps_value=6.0, entity_on=True),
+        _app(name="off"),
+        _app(name="u", mode=MODE_UNMANAGED, entity_on=True),
+    ]
+    res = critical_shed(apps, {}, T0)
+    got = {d.uid: (d.on, d.reason) for d in res.decisions}
+    assert got == {
+        "hi": (True, "critical_throttle"),
+        "min": (False, "critical_off"),
+        "off": (False, "critical_off"),
+        "u": (True, "unmanaged"),
+    }
+
+
+# ---- the log ---------------------------------------------------------------
+
+def _d(reason, on=True, setpoint=None, uid="a"):
+    return ApplianceDecision(uid, on, reason, setpoint=setpoint)
+
+
+def test_log_records_changes_not_cycles():
+    log = DecisionLog()
+    names = {"a": "Car"}
+    for i in range(5):
+        log.record([_d("solar", setpoint=8.0)], names, T0 + timedelta(seconds=10 * i))
+    assert len(log.entries) == 1
+    entry = log.entries[0]
+    assert (entry["appliance"], entry["reason"], entry["time"]) == ("Car", "solar", T0)
+    assert log.current["a"]["since"] == T0
+
+
+def test_log_setpoint_move_is_logged_but_keeps_since():
+    log = DecisionLog()
+    log.record([_d("solar", setpoint=8.0)], {}, T0)
+    t1 = T0 + timedelta(seconds=10)
+    log.record([_d("solar", setpoint=9.0)], {}, t1)
+    assert [e["setpoint"] for e in log.entries] == [8.0, 9.0]
+    assert log.current["a"]["since"] == T0
+
+
+def test_log_reason_change_restarts_since():
+    log = DecisionLog()
+    log.record([_d("solar")], {}, T0)
+    t1 = T0 + timedelta(seconds=10)
+    current = log.record([_d("no_surplus", on=False)], {}, t1)
+    assert current["a"]["since"] == t1
+    assert [e["reason"] for e in log.entries] == ["solar", "no_surplus"]
+
+
+def test_log_drops_removed_appliances_and_is_bounded():
+    log = DecisionLog(maxlen=3)
+    log.record([_d("solar", uid="a"), _d("solar", uid="b")], {}, T0)
+    current = log.record([_d("solar", uid="a")], {}, T0)
+    assert set(current) == {"a"}
+    for i in range(10):
+        log.record([_d("solar", setpoint=float(i))], {}, T0)
+    assert len(log.entries) == 3

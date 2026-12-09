@@ -23,10 +23,18 @@ from .const import (
     PEAK_QUARTER_BUDGET_FACTOR,
     PEAK_SETPOINT_AIM_MARGIN,
     NOT_CONSUMING_AMPS, NOT_CONSUMING_GRACE_SECONDS, SOC_FULL_PERCENT,
+    REASON_UNMANAGED, REASON_NOT_CONNECTED, REASON_FORCED, REASON_SOC_FORCED,
+    REASON_OFF_PEAK_TARIFF, REASON_SOLAR, REASON_PARTIAL_SOLAR, REASON_BREAKEVEN,
+    REASON_NO_SURPLUS, REASON_SOLAR_SPIKE, REASON_BELOW_BREAKEVEN,
+    REASON_START_DELAYED, REASON_STOP_DELAYED,
+    REASON_PEAK_LIMITED, REASON_PEAK_KEEP, REASON_PEAK_THROTTLE,
+    REASON_PEAK_SHED_DEFERRED, REASON_PEAK_SHED_PENDING,
+    REASON_PEAK_BLOCKED, REASON_PEAK_SHED, REASON_PEAK_LOCKOUT,
+    REASON_CRITICAL_THROTTLE, REASON_CRITICAL_OFF,
 )
 from .models import (
     ApplianceInput, ApplianceState, EnergyInput,
-    SetFixedAmps, OptimizeResult, ShedResult,
+    SetFixedAmps, OptimizeResult, ShedResult, ApplianceDecision,
 )
 from .energy import scaled_amps, breakeven
 from . import fixed_amps
@@ -143,11 +151,22 @@ def _basic_condition(
     remaining: float,
     energy: EnergyInput,
     mode: str,
+    trace: dict | None = None,
 ) -> bool:
+    """Whether the appliance's mode wants it running on this budget.
+
+    ``trace`` (optional) receives the reason for the verdict under
+    ``"reason"`` — one of the REASON_* codes — for the decision record.
+    """
     name = app.name
 
+    def why(met: bool, reason: str) -> bool:
+        if trace is not None:
+            trace["reason"] = reason
+        return met
+
     if mode == MODE_FORCED:
-        return True
+        return why(True, REASON_FORCED)
 
     is_off_peak = energy.off_peak
     # off_peak mode runs freely during the CHEAPEST tariff period. Normally that
@@ -162,7 +181,7 @@ def _basic_condition(
             "%s mode=off_peak run-free (is_off_peak=%s, peak_cheaper=%s: peak=%.3f offpeak=%.3f)",
             name, is_off_peak, peak_cheaper, energy.cost_peak, energy.cost_offpeak,
         )
-        return True
+        return why(True, REASON_OFF_PEAK_TARIFF)
 
     # The amps the appliance must be able to draw. Starting carries a fixed
     # ON_OFF_HYSTERESIS_AMPS margin on top of min_amps; staying on needs only
@@ -206,11 +225,13 @@ def _basic_condition(
             "; current covers but sustained avg too low (transient spike) — "
             "waiting for sustained solar" if spike else "",
         )
-        return covered
+        if covered:
+            return why(True, REASON_SOLAR)
+        return why(False, REASON_SOLAR_SPIKE if spike else REASON_NO_SURPLUS)
 
     if remaining >= required_a:
         _LOGGER.debug("%s mode=%s, remaining=%s, required_a=%s", name, mode, remaining, required_a)
-        return True
+        return why(True, REASON_SOLAR)
 
     _LOGGER.debug(
         "%s mode=%s, avg_excess=%s, remaining=%s, off_peak=%s",
@@ -233,16 +254,20 @@ def _basic_condition(
             "%s mode=%s, avg_excess=%s, min_excess=%s, required=%s",
             name, mode, avg_excess, partial_min_amps, partial_required,
         )
-        return avg_excess >= partial_required
+        if avg_excess >= partial_required:
+            return why(True, REASON_PARTIAL_SOLAR)
+        return why(False, REASON_NO_SURPLUS)
     elif mode == MODE_OFF_PEAK:
         be = breakeven(required_a, energy.cost_peak, energy.cost_offpeak, energy.gain_now)
         _LOGGER.debug(
             "%s mode=%s, avg_excess=%s, breakeven=%s (peak=%.3f offpeak=%.3f gain_now=%.3f)",
             name, mode, avg_excess, be, energy.cost_peak, energy.cost_offpeak, energy.gain_now,
         )
-        return avg_excess >= be
+        if avg_excess >= be:
+            return why(True, REASON_BREAKEVEN)
+        return why(False, REASON_BELOW_BREAKEVEN)
 
-    return False
+    return why(False, REASON_NO_SURPLUS)
 
 
 def _should_run(
@@ -253,9 +278,19 @@ def _should_run(
     energy: EnergyInput,
     now,
     mode: str,
+    trace: dict | None = None,
 ) -> bool:
+    """Run condition plus the on/off hysteresis; mutates ``state``.
+
+    ``trace`` (optional) receives ``"reason"`` — why the appliance ends up on
+    or off — and, while the hysteresis holds a wanted change back,
+    ``"wait_seconds"``.
+    """
+    if trace is None:
+        trace = {}
     if not app.connected:
         _LOGGER.debug("%s not connected, skipping", app.name)
+        trace["reason"] = REASON_NOT_CONNECTED
         return False
 
     name = app.name
@@ -265,7 +300,9 @@ def _should_run(
         name, avg_excess, remaining_amps, state.is_on, state.last_change,
     )
 
-    condition_met = _basic_condition(app, state, avg_excess, remaining_amps, energy, mode)
+    condition_met = _basic_condition(
+        app, state, avg_excess, remaining_amps, energy, mode, trace
+    )
     _LOGGER.debug("%s condition_met=%s", name, condition_met)
 
     # Already in the desired state: nothing to do, leave the timer untouched.
@@ -284,6 +321,8 @@ def _should_run(
                 "%s within hysteresis (%ds); holding state=%s",
                 name, int(time_since_change), state.is_on,
             )
+            trace["reason"] = REASON_STOP_DELAYED if state.is_on else REASON_START_DELAYED
+            trace["wait_seconds"] = int(hyst_sec - time_since_change)
             return state.is_on
 
     state.is_on = condition_met
@@ -335,6 +374,7 @@ def optimize(
     active_names: list[str] = []    # display names, for the log lines only
     forced: list[str] = []          # uids overridden to `forced` by the car-SoC rule
     peak_limited: list[str] = []    # uids the peak logic acted on this cycle
+    decisions: list[ApplianceDecision] = []   # what was decided per appliance, and why
     commands: list[SetFixedAmps] = []
     remaining = excess_amps
     decided_amps = 0.0
@@ -471,6 +511,9 @@ def optimize(
         mode = app.mode
         if mode == MODE_UNMANAGED:
             _LOGGER.debug("  - %s: unmanaged, left alone", name)
+            decisions.append(ApplianceDecision(
+                app.uid, app.entity_on, REASON_UNMANAGED, mode=mode,
+            ))
             continue
         state = states.setdefault(app.uid, ApplianceState())
 
@@ -536,6 +579,10 @@ def optimize(
                     "  - %s: OFF, shed for peak this quarter; locked out until the next quarter",
                     name,
                 )
+                decisions.append(ApplianceDecision(
+                    app.uid, False, REASON_PEAK_LOCKOUT, mode=mode,
+                    wait_seconds=seconds_left,
+                ))
                 continue
 
         # Hard peak cap: if the appliance can't reach its minimum from the budget
@@ -592,8 +639,11 @@ def optimize(
         # the current it still draws this cycle. Only a setpoint already at
         # the minimum leaves the shed as the last resort.
         peak_cut = False    # a reduction the peak asks for: skips the write window
+        gate_reason = None  # set when the peak gate keeps a running appliance on
+        available = remaining   # what it may use, for the decision record
         if peak_remaining is not None:
             reachable = forced_budget if forced_additive else remaining + _ceiling()
+            available = reachable
             need = min_a
             setpoint = (
                 state.last_fixed_amps if state.last_fixed_amps is not None
@@ -635,6 +685,7 @@ def optimize(
                 # which even the quarter has no room.
                 state.peak_gate_low_cycles = 0
                 peak_cut = True
+                gate_reason = REASON_PEAK_KEEP
                 peak_limited.append(app.uid)
                 _LOGGER.info(
                     "%s: over the instantaneous ceiling (%.1f A available < %.1f A needed) "
@@ -647,6 +698,7 @@ def optimize(
                 # the shed is not on the table until that has been tried.
                 state.peak_gate_low_cycles = 0
                 peak_cut = True
+                gate_reason = REASON_PEAK_THROTTLE
                 peak_limited.append(app.uid)
                 _LOGGER.info(
                     "%s: budget too low (%.1f A available < %.1f A needed) at a "
@@ -664,6 +716,7 @@ def optimize(
                 # through like the keep branch (setpoint floored at min).
                 state.peak_gate_low_cycles = 0
                 peak_cut = True
+                gate_reason = REASON_PEAK_SHED_DEFERRED
                 peak_limited.append(app.uid)
                 _LOGGER.info(
                     "%s: budget too low (%.1f A available < %.1f A needed), shed "
@@ -673,6 +726,7 @@ def optimize(
             elif state.is_on and state.peak_gate_low_cycles + 1 < PEAK_GATE_SHED_CYCLES:
                 state.peak_gate_low_cycles += 1
                 peak_cut = True
+                gate_reason = REASON_PEAK_SHED_PENDING
                 peak_limited.append(app.uid)
                 _LOGGER.info(
                     "%s: budget too low (%.1f A solar+grid available < %.1f A needed) "
@@ -684,6 +738,11 @@ def optimize(
                     "  - %s (mode=%s): OFF, budget too low (%.1f A solar+grid available < %.1f A needed)",
                     name, mode, reachable, need,
                 )
+                decisions.append(ApplianceDecision(
+                    app.uid, False,
+                    REASON_PEAK_SHED if state.is_on else REASON_PEAK_BLOCKED,
+                    mode=mode, available=reachable,
+                ))
                 if state.is_on:
                     state.is_on = False
                     state.last_change = now
@@ -698,7 +757,8 @@ def optimize(
                 continue
         else:
             state.peak_gate_low_cycles = 0
-        if _should_run(app, state, remaining, excess_amps, energy, now, mode):
+        trace: dict = {}
+        if _should_run(app, state, remaining, excess_amps, energy, now, mode, trace):
             active.append(app.uid)
             active_names.append(name)
 
@@ -823,6 +883,23 @@ def optimize(
                 "off" if peak_remaining is None else f"{peak_remaining:.2f} A",
             )
             decided_amps += used
+            # Why it runs. What the peak gate did to it comes first; then a
+            # setpoint the peak limit holds below what the appliance could
+            # take; otherwise the run condition's own reason.
+            reason = trace.get("reason", REASON_SOLAR)
+            if soc_forced and reason == REASON_FORCED:
+                reason = REASON_SOC_FORCED
+            if gate_reason is not None:
+                reason = gate_reason
+            elif (
+                forced_additive and app.has_fixed_amps
+                and ramp_budget < app.max_amps and reason != REASON_STOP_DELAYED
+            ):
+                reason = REASON_PEAK_LIMITED
+            decisions.append(ApplianceDecision(
+                app.uid, True, reason, mode=mode, setpoint=commanded, draw=used,
+                available=available, wait_seconds=trace.get("wait_seconds"),
+            ))
             # A forced appliance's draw is solar first, grid for the rest; a
             # solar mode's draw comes off the surplus in full (its min-floor
             # top-up is the grid part). Peak headroom is GRID-import allowance
@@ -839,6 +916,10 @@ def optimize(
                     proj_remaining -= grid_used
         else:
             _LOGGER.debug("  - %s (mode=%s): OFF, run condition not met", name, mode)
+            decisions.append(ApplianceDecision(
+                app.uid, False, trace.get("reason", REASON_NO_SURPLUS), mode=mode,
+                available=available, wait_seconds=trace.get("wait_seconds"),
+            ))
             state.forget_setpoint()
 
     # One pass over ALL appliances (unmanaged and peak-gated ones included) so an
@@ -860,6 +941,7 @@ def optimize(
     return OptimizeResult(
         active=active, decided_amps=decided_amps, fixed_amps_commands=commands,
         forced=forced, not_consuming=flagged, peak_limited=peak_limited,
+        decisions=decisions,
     )
 
 
@@ -883,10 +965,19 @@ def critical_shed(
     kept: list[str] = []
     kept_amps = 0.0
     commands: list[SetFixedAmps] = []
+    decisions: list[ApplianceDecision] = []
     for app in appliances:
         name = app.name
         state = states.setdefault(app.uid, ApplianceState())
-        if app.mode == MODE_UNMANAGED or not app.entity_on:
+        if app.mode == MODE_UNMANAGED:
+            decisions.append(ApplianceDecision(
+                app.uid, app.entity_on, REASON_UNMANAGED, mode=app.mode,
+            ))
+            continue
+        if not app.entity_on:
+            decisions.append(ApplianceDecision(
+                app.uid, False, REASON_CRITICAL_OFF, mode=app.mode,
+            ))
             continue
         min_a = app.min_amps
         current = app.fixed_amps_value if app.has_fixed_amps else None
@@ -900,6 +991,10 @@ def critical_shed(
             commands.append(SetFixedAmps(app.uid, float(min_a)))
             kept.append(app.uid)
             kept_amps += min_a
+            decisions.append(ApplianceDecision(
+                app.uid, True, REASON_CRITICAL_THROTTLE, mode=app.mode,
+                setpoint=float(min_a), draw=float(min_a),
+            ))
             _LOGGER.warning(
                 "demand CRITICAL: %s throttled %.1f A -> min %d A (will shed if still critical)",
                 name, current, min_a,
@@ -910,8 +1005,14 @@ def critical_shed(
             state.last_change = now
             state.forget_setpoint()
             state.peak_shed_quarter = this_quarter
+            decisions.append(ApplianceDecision(
+                app.uid, False, REASON_CRITICAL_OFF, mode=app.mode,
+            ))
             _LOGGER.warning(
                 "demand CRITICAL: %s shed (off)%s",
                 name, "" if app.has_fixed_amps else " (no adjustable setpoint)",
             )
-    return ShedResult(kept=kept, kept_amps=kept_amps, fixed_amps_commands=commands)
+    return ShedResult(
+        kept=kept, kept_amps=kept_amps, fixed_amps_commands=commands,
+        decisions=decisions,
+    )

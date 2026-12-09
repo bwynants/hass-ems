@@ -7,8 +7,8 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.const import UnitOfPower, UnitOfElectricCurrent
-from .const import DOMAIN
-from .entity import EMSEntity
+from .const import DOMAIN, CONF_NAME, DECISION_REASONS, get_appliances
+from .entity import EMSEntity, EMSApplianceEntity
 from .coordinator import SolarApplianceCoordinator
 from .demand_coordinator import QuarterlyDemandCoordinator
 
@@ -55,6 +55,13 @@ async def async_setup_entry(hass, entry, async_add_entities):
         for key, translation_key, extra_attrs in _DEMAND_SENSORS
     )
     async_add_entities(entities)
+    # One status sensor per appliance, on the appliance's own device (one call
+    # each: config_subentry_id is per-call).
+    for app in get_appliances(entry):
+        async_add_entities(
+            [ApplianceStatusSensor(coordinator, app)],
+            config_subentry_id=app["subentry_id"],
+        )
 
 
 class SolarApplianceStatusSensor(EMSEntity, SensorEntity):
@@ -94,6 +101,62 @@ class SolarApplianceStatusSensor(EMSEntity, SensorEntity):
             # the reason for a quiet controller is visible without the log.
             "warming_up": bool(data.get("warming_up")),
             "warming_up_waiting_on": data.get("warming_up_waiting_on", []),
+        }
+
+
+class ApplianceStatusSensor(EMSApplianceEntity, SensorEntity):
+    """Why this appliance is on or off right now.
+
+    The state is the reason code of the core's decision for the appliance
+    (``ems_core.const.DECISION_REASONS``), translated for display; the
+    attributes carry the numbers the decision was taken on. The history of
+    changes is in the diagnostics download (the decision log).
+    """
+
+    _attr_translation_key = "appliance_status"
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = list(DECISION_REASONS)
+    _attr_icon = "mdi:comment-question-outline"
+    # These move every cycle; keeping them out of the recorder leaves one
+    # recorded row per change of the reason instead of one per 10 s.
+    _unrecorded_attributes = frozenset(
+        {"setpoint_amps", "draw_amps", "available_amps", "wait_seconds"}
+    )
+
+    def __init__(self, coordinator: SolarApplianceCoordinator, appliance) -> None:
+        super().__init__(coordinator)
+        self._appliance_id = appliance["subentry_id"]
+        self._appliance_name = appliance[CONF_NAME]
+        self._attr_unique_id = f"{DOMAIN}_{self._appliance_id}_status"
+
+    @property
+    def _decision(self) -> dict | None:
+        data = self.coordinator.data or {}
+        return (data.get("decisions") or {}).get(self._appliance_id)
+
+    @property
+    def available(self) -> bool:
+        return bool(super().available and self._decision)
+
+    @property
+    def native_value(self):
+        decision = self._decision
+        return decision["reason"] if decision else None
+
+    @property
+    def extra_state_attributes(self):
+        decision = self._decision
+        if not decision:
+            return None
+        return {
+            "on": decision["on"],
+            "mode": decision["mode"],
+            # When the on/off state or the reason last changed.
+            "since": decision["since"],
+            "setpoint_amps": decision["setpoint"],
+            "draw_amps": decision["draw"],
+            "available_amps": decision["available"],
+            "wait_seconds": decision["wait_seconds"],
         }
 
 

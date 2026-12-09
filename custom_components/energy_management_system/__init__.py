@@ -7,6 +7,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from .coordinator import SolarApplianceCoordinator
 from .demand_coordinator import QuarterlyDemandCoordinator
+from .card import async_setup_card
 from .const import (
     DOMAIN, MANUFACTURER, PLATFORMS, SUBENTRY_TYPE_APPLIANCE,
     CONF_DEBUG_LOG, DEFAULT_DEBUG_LOG, CONF_EV_SOC_SENSOR, CONF_POWER_SENSOR,
@@ -236,6 +237,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
 
+    # The dashboard card and its data commands (once per Home Assistant run).
+    await async_setup_card(hass)
+
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -250,6 +254,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         # the last few minutes of hysteresis/setpoint state.
         if coordinator is not None:
             await coordinator.async_save_state_now()
+            # The new coordinator re-detects whatever still stands.
+            coordinator.issues.clear()
         hass.data[DOMAIN].pop(entry.entry_id, None)
         # Stop the debug log's listener thread and detach its handler.
         await hass.async_add_executor_job(_teardown_debug_file_handler)

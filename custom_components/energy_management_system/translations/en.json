@@ -178,8 +178,56 @@
       }
     }
   },
+  "issues": {
+    "grid_stale": {
+      "title": "Grid sensors have stopped reporting",
+      "description": "None of the grid sensors ({entities}) has reported for more than {minutes} minutes. While this lasts EMS holds the appliance setpoints and does not ramp them up.\n\nCheck the meter and its connection to Home Assistant. This issue clears by itself once a sensor reports again."
+    },
+    "source_unavailable": {
+      "title": "Source entity unavailable: {entity}",
+      "description": "`{entity}` is configured in EMS but has been missing or unavailable for more than {minutes} minutes. EMS decides without it, on its fallback value.\n\nCheck the device or integration behind it, or select another entity in the EMS options. This issue clears by itself once the entity reports again."
+    },
+    "not_consuming": {
+      "title": "{appliance} is switched on but not drawing power",
+      "description": "EMS switched {appliance} on, but it has drawn (almost) nothing for more than {minutes} minutes. For a car charger this means the car is not charging while it should be.\n\nCheck the appliance's own status: a charger fault, the cable, or the car refusing (for example a charge limit set in the car). A car at 95 % or more is not reported. This issue clears by itself once the appliance draws power or EMS switches it off."
+    },
+    "write_failed": {
+      "title": "Commands to {appliance} are failing",
+      "description": "The last {count} commands EMS sent to {appliance} (its switch or its ampere setpoint) failed, so the appliance may not be doing what EMS decided.\n\nCheck that the appliance is reachable and see the Home Assistant log for the error. This issue clears by itself once a command succeeds."
+    }
+  },
   "entity": {
     "sensor": {
+      "appliance_status": {
+        "name": "Status",
+        "state": {
+          "unmanaged": "Unmanaged",
+          "warming_up": "Waiting for sensors after start-up",
+          "auto_switching_off": "Auto switching is off",
+          "not_connected": "Not connected",
+          "forced": "On – forced",
+          "soc_forced": "On – car below the force-charge level",
+          "off_peak_tariff": "On – off-peak tariff",
+          "solar": "On – solar surplus",
+          "partial_solar": "On – partial solar surplus",
+          "breakeven": "On – surplus above breakeven",
+          "no_surplus": "Off – not enough surplus",
+          "solar_spike": "Off – surplus not sustained yet",
+          "below_breakeven": "Off – peak tariff, surplus below breakeven",
+          "start_delayed": "Off – start waits for the switch delay",
+          "stop_delayed": "On – stop waits for the switch delay",
+          "peak_limited": "On – held down by the peak limit",
+          "peak_keep": "On – over the High limit, the quarter still has room",
+          "peak_throttle": "On – cut to minimum for the peak",
+          "peak_shed_deferred": "On – at minimum, shed deferred",
+          "peak_shed_pending": "On – at minimum, about to be shed",
+          "peak_blocked": "Off – no room under the peak limit",
+          "peak_shed": "Off – shed for the peak",
+          "peak_lockout": "Off – shed for the peak until the next quarter",
+          "critical_throttle": "On – demand critical, cut to minimum",
+          "critical_off": "Off – demand critical"
+        }
+      },
       "status": {
         "name": "Status"
       },

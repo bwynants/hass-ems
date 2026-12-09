@@ -76,6 +76,56 @@ DEFAULT_GAIN_OFFPEAK = 0.10
 # the controller starts anyway, so a permanently removed sensor can't freeze it.
 STARTUP_GRACE_SECONDS = 180
 
+# Decision reasons: why an appliance is on or off this cycle. Stable codes —
+# they are the states of the per-appliance status sensor (translated in the
+# shell) and the vocabulary of the decision log.
+REASON_UNMANAGED = "unmanaged"                  # mode unmanaged: left alone
+REASON_WARMING_UP = "warming_up"                # shell: waiting for the sources
+REASON_AUTO_OFF = "auto_switching_off"          # shell: master switch off
+REASON_NOT_CONNECTED = "not_connected"          # connected sensor off
+REASON_FORCED = "forced"                        # on: mode forced
+REASON_SOC_FORCED = "soc_forced"                # on: car SoC below the threshold
+REASON_OFF_PEAK_TARIFF = "off_peak_tariff"      # on: cheap tariff period
+REASON_SOLAR = "solar"                          # on: the surplus covers it
+REASON_PARTIAL_SOLAR = "partial_solar"          # on: averaged surplus over the threshold
+REASON_BREAKEVEN = "breakeven"                  # on: off_peak mode, surplus over breakeven
+REASON_NO_SURPLUS = "no_surplus"                # off: not enough surplus
+REASON_SOLAR_SPIKE = "solar_spike"              # off: surplus not sustained yet
+REASON_BELOW_BREAKEVEN = "below_breakeven"      # off: off_peak mode, peak hours
+REASON_START_DELAYED = "start_delayed"          # off: wants on, inside the hysteresis
+REASON_STOP_DELAYED = "stop_delayed"            # on: wants off, inside the hysteresis
+REASON_PEAK_LIMITED = "peak_limited"            # on: setpoint held down by the peak limit
+REASON_PEAK_KEEP = "peak_keep"                  # on: over the High limit, quarter has room
+REASON_PEAK_THROTTLE = "peak_throttle"          # on: cut to min before any shed
+REASON_PEAK_SHED_DEFERRED = "peak_shed_deferred"  # on: shed waits, house alone still fits
+REASON_PEAK_SHED_PENDING = "peak_shed_pending"  # on: shed debounce running
+REASON_PEAK_BLOCKED = "peak_blocked"            # off: no room under the peak limit to start
+REASON_PEAK_SHED = "peak_shed"                  # off: shed for the peak this cycle
+REASON_PEAK_LOCKOUT = "peak_lockout"            # off: shed earlier this quarter
+REASON_CRITICAL_THROTTLE = "critical_throttle"  # on: demand critical, cut to min
+REASON_CRITICAL_OFF = "critical_off"            # off: demand critical
+DECISION_REASONS = [
+    REASON_UNMANAGED, REASON_WARMING_UP, REASON_AUTO_OFF, REASON_NOT_CONNECTED,
+    REASON_FORCED, REASON_SOC_FORCED, REASON_OFF_PEAK_TARIFF, REASON_SOLAR,
+    REASON_PARTIAL_SOLAR, REASON_BREAKEVEN,
+    REASON_NO_SURPLUS, REASON_SOLAR_SPIKE, REASON_BELOW_BREAKEVEN,
+    REASON_START_DELAYED, REASON_STOP_DELAYED,
+    REASON_PEAK_LIMITED, REASON_PEAK_KEEP, REASON_PEAK_THROTTLE,
+    REASON_PEAK_SHED_DEFERRED, REASON_PEAK_SHED_PENDING,
+    REASON_PEAK_BLOCKED, REASON_PEAK_SHED, REASON_PEAK_LOCKOUT,
+    REASON_CRITICAL_THROTTLE, REASON_CRITICAL_OFF,
+]
+# Entries the decision log keeps (one per change of an appliance's on/off
+# state, reason or setpoint — not one per cycle).
+DECISION_LOG_MAXLEN = 300
+
+# Repairs issues. A source entity (after the warm-up, or one that drops out
+# later) is reported once it has been unavailable for this long — the same
+# patience the start-up gate has. A command to an appliance (its switch or its
+# setpoint) is reported once this many in a row have failed.
+ISSUE_SOURCE_UNAVAILABLE_SECONDS = STARTUP_GRACE_SECONDS
+ISSUE_WRITE_FAILURES = 3
+
 # A grid feed with no report from either direction for this long is treated as
 # frozen: the optimizer then holds appliance setpoints (no ramp-up), so a stale
 # grid reading can't feed a surplus-add-back runaway for appliances with no power

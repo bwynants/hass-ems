@@ -178,8 +178,56 @@
       }
     }
   },
+  "issues": {
+    "grid_stale": {
+      "title": "Netsensoren rapporteren niet meer",
+      "description": "Geen van de netsensoren ({entities}) heeft de laatste {minutes} minuten iets gerapporteerd. Zolang dit duurt houdt EMS de instelwaarden van de toestellen vast en verhoogt ze niet.\n\nControleer de meter en de verbinding met Home Assistant. Deze melding verdwijnt vanzelf zodra een sensor opnieuw rapporteert."
+    },
+    "source_unavailable": {
+      "title": "Bronentiteit niet beschikbaar: {entity}",
+      "description": "`{entity}` is ingesteld in EMS maar ontbreekt of is al meer dan {minutes} minuten niet beschikbaar. EMS beslist zonder deze entiteit, op de terugvalwaarde.\n\nControleer het toestel of de integratie erachter, of kies een andere entiteit in de EMS-opties. Deze melding verdwijnt vanzelf zodra de entiteit opnieuw rapporteert."
+    },
+    "not_consuming": {
+      "title": "{appliance} is ingeschakeld maar verbruikt niets",
+      "description": "EMS heeft {appliance} ingeschakeld, maar het verbruikt al meer dan {minutes} minuten (bijna) niets. Voor een laadpaal betekent dit dat de auto niet laadt terwijl dat wel zou moeten.\n\nControleer de status van het toestel zelf: een fout van de laadpaal, de kabel, of de auto die weigert (bijvoorbeeld een laadlimiet ingesteld in de auto). Een auto op 95 % of meer wordt niet gemeld. Deze melding verdwijnt vanzelf zodra het toestel verbruikt of EMS het uitschakelt."
+    },
+    "write_failed": {
+      "title": "Opdrachten naar {appliance} mislukken",
+      "description": "De laatste {count} opdrachten die EMS naar {appliance} stuurde (de schakelaar of de ampère-instelwaarde) zijn mislukt, dus het toestel doet mogelijk niet wat EMS besliste.\n\nControleer of het toestel bereikbaar is en bekijk de fout in het Home Assistant-logboek. Deze melding verdwijnt vanzelf zodra een opdracht slaagt."
+    }
+  },
   "entity": {
     "sensor": {
+      "appliance_status": {
+        "name": "Status",
+        "state": {
+          "unmanaged": "Niet beheerd",
+          "warming_up": "Wacht op sensoren na het opstarten",
+          "auto_switching_off": "Automatisch schakelen staat uit",
+          "not_connected": "Niet aangesloten",
+          "forced": "Aan – geforceerd",
+          "soc_forced": "Aan – auto onder het niveau voor geforceerd laden",
+          "off_peak_tariff": "Aan – daltarief",
+          "solar": "Aan – zonne-overschot",
+          "partial_solar": "Aan – gedeeltelijk zonne-overschot",
+          "breakeven": "Aan – overschot boven break-even",
+          "no_surplus": "Uit – te weinig overschot",
+          "solar_spike": "Uit – overschot houdt nog niet aan",
+          "below_breakeven": "Uit – piektarief, overschot onder break-even",
+          "start_delayed": "Uit – start wacht op de schakelvertraging",
+          "stop_delayed": "Aan – stop wacht op de schakelvertraging",
+          "peak_limited": "Aan – begrensd door de pieklimiet",
+          "peak_keep": "Aan – boven de hoge limiet, het kwartier heeft nog ruimte",
+          "peak_throttle": "Aan – naar minimum voor de piek",
+          "peak_shed_deferred": "Aan – op minimum, afschakelen uitgesteld",
+          "peak_shed_pending": "Aan – op minimum, wordt zo afgeschakeld",
+          "peak_blocked": "Uit – geen ruimte onder de pieklimiet",
+          "peak_shed": "Uit – afgeschakeld voor de piek",
+          "peak_lockout": "Uit – afgeschakeld voor de piek tot het volgende kwartier",
+          "critical_throttle": "Aan – kwartiervermogen kritiek, naar minimum",
+          "critical_off": "Uit – kwartiervermogen kritiek"
+        }
+      },
       "status": {
         "name": "Status"
       },

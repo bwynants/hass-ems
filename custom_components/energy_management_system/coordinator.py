@@ -16,7 +16,13 @@ from .const import (
     CONF_ENTITY_ID, CONF_POWER_SENSOR, CONF_FIXED_AMPS, CONF_CONNECTED_SENSOR,
     CONF_DEMAND_POWER_CONSUMED_SENSOR, MODE_UNMANAGED, STARTUP_GRACE_SECONDS,
     PEAK_ACTION_HOLD_SECONDS,
-    NOT_CONSUMING_AMPS,
+    NOT_CONSUMING_AMPS, NOT_CONSUMING_GRACE_SECONDS,
+    ISSUE_SOURCE_UNAVAILABLE_SECONDS, ISSUE_WRITE_FAILURES,
+    REASON_UNMANAGED, REASON_WARMING_UP, REASON_AUTO_OFF,
+)
+from .issues import (
+    IssueReporter, ISSUE_GRID_STALE, ISSUE_SOURCE_UNAVAILABLE, ISSUE_WRITE_FAILED,
+    ISSUE_NOT_CONSUMING,
 )
 from .helpers import read_sensor, sensors_stale, not_ready_entities
 from . import control
@@ -100,6 +106,18 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         # cutting or shedding). Published in the data; the demand coordinator
         # holds its High/Critical announcement while it is in the future.
         self._peak_action_until = None
+        # Repairs issues: when each source entity was first seen unavailable,
+        # and each appliance's run of failed commands.
+        self.issues = IssueReporter(hass, entry.entry_id)
+        self._source_missing_since: dict = {}
+        self._write_failures: dict[str, int] = {}
+        # Uids the last optimizer cycle flagged as switched on but not
+        # drawing (the same flag as the "not consuming" binary sensors).
+        self._not_consuming: set[str] = set()
+        # What was decided per appliance and why: the current decision feeds
+        # the per-appliance status sensors, the changes go to the diagnostics.
+        # In memory only — a reload starts a fresh log.
+        self.decision_log = ems_core.DecisionLog()
 
     # ---- Runtime-state persistence -------------------------------------------
 
@@ -342,6 +360,93 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         """
         self._peak_action_until = now + _PEAK_ACTION_HOLD
 
+    # ---- Decisions ------------------------------------------------------------
+
+    @staticmethod
+    def _shell_decisions(inputs, reason: str) -> list:
+        """Decisions for a cycle the core did not decide (warm-up, auto off).
+
+        Nothing is commanded, so each appliance is reported as it stands.
+        """
+        return [
+            ems_core.ApplianceDecision(
+                app.uid, app.entity_on,
+                REASON_UNMANAGED if app.mode == MODE_UNMANAGED else reason,
+                mode=app.mode,
+            )
+            for app in inputs
+        ]
+
+    def _record_decisions(self, decisions, names_by_uid, now) -> dict:
+        """Log this cycle's decisions; returns the current one per uid."""
+        return dict(self.decision_log.record(decisions, names_by_uid, now))
+
+    # ---- Repairs issues -------------------------------------------------------
+
+    def _grid_sources(self, config: dict) -> tuple:
+        """The sensors whose reports prove the grid feed is alive."""
+        return (
+            config.get(CONF_GRID_EXPORT),
+            config.get(CONF_DEMAND_POWER_CONSUMED_SENSOR),
+        )
+
+    def _update_issues(self, config, inputs, raw_by_uid, now, grid_stale: bool) -> None:
+        """Raise / clear the repairs issues for this cycle's picture.
+
+        Runs every cycle, whatever branch the cycle then takes (warm-up,
+        critical, auto-switching off): a dead sensor is a problem in all of
+        them. Failed commands are counted where they are sent
+        (``_note_command_outcomes``) and show up here one cycle later, as
+        does the optimizer's "not consuming" flag.
+        """
+        wanted: dict[str, tuple[str, dict[str, str]]] = {}
+        if grid_stale:
+            wanted[self.issues.issue_id(ISSUE_GRID_STALE)] = (
+                ISSUE_GRID_STALE,
+                {
+                    "entities": ", ".join(e for e in self._grid_sources(config) if e),
+                    "minutes": str(GRID_STALE_SECONDS // 60),
+                },
+            )
+        missing = not_ready_entities(
+            self.hass, self._source_entities(config, inputs, raw_by_uid)
+        )
+        for entity_id in ems_core.overdue(
+            self._source_missing_since, missing, now, ISSUE_SOURCE_UNAVAILABLE_SECONDS
+        ):
+            wanted[self.issues.issue_id(ISSUE_SOURCE_UNAVAILABLE, entity_id)] = (
+                ISSUE_SOURCE_UNAVAILABLE,
+                {
+                    "entity": entity_id,
+                    "minutes": str(ISSUE_SOURCE_UNAVAILABLE_SECONDS // 60),
+                },
+            )
+        # An appliance that was removed or set to unmanaged takes its count
+        # with it.
+        names = {app.uid: app.name for app in inputs if app.mode != MODE_UNMANAGED}
+        for uid in set(self._write_failures) - set(names):
+            del self._write_failures[uid]
+        for uid in ems_core.count_failures(self._write_failures, {}, ISSUE_WRITE_FAILURES):
+            wanted[self.issues.issue_id(ISSUE_WRITE_FAILED, uid)] = (
+                ISSUE_WRITE_FAILED,
+                {"appliance": names[uid], "count": str(self._write_failures[uid])},
+            )
+        # Switched on by EMS but drawing nothing: the same condition, grace
+        # period and exemptions as the "not consuming" binary sensor.
+        for uid in self._not_consuming & set(names):
+            wanted[self.issues.issue_id(ISSUE_NOT_CONSUMING, uid)] = (
+                ISSUE_NOT_CONSUMING,
+                {
+                    "appliance": names[uid],
+                    "minutes": str(NOT_CONSUMING_GRACE_SECONDS // 60),
+                },
+            )
+        self.issues.sync(wanted)
+
+    def _note_command_outcomes(self, outcomes: dict[str, bool]) -> None:
+        """Count this cycle's failed / succeeded commands per appliance."""
+        ems_core.count_failures(self._write_failures, outcomes, ISSUE_WRITE_FAILURES)
+
     # ---- Startup warm-up ------------------------------------------------------
 
     def _source_entities(self, config: dict, inputs, raw_by_uid) -> list:
@@ -455,11 +560,27 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         managed_amps = ems_core.managed_consumption_amps(inputs)
         _LOGGER.debug("managed appliances currently drawing %.2f A", managed_amps)
 
+        # A frozen grid feed makes the surplus add-back unverifiable; the
+        # optimizer then holds setpoints (no ramp-up) so it can't feed a
+        # runaway. Both directions of flow count as proof of life: the
+        # net/export sensor and the meter's import sensor. A signed net sensor
+        # derived from a template only writes state when its value *changes*,
+        # so a flat load can leave it quiet for minutes while the meter behind
+        # it is reporting normally — judging one side alone holds the ramp on a
+        # healthy system.
+        grid_stale = sensors_stale(
+            self.hass, self._grid_sources(config), GRID_STALE_SECONDS, now
+        )
+        self._update_issues(config, inputs, raw_by_uid, now, grid_stale)
+
         # Hold every decision until the source sensors are actually reporting.
         # At HA start this entry is set up before the inverter/meter/power
         # integrations have populated, and a blank reading looks exactly like
         # "no surplus" — which used to switch a running appliance off and then,
         # once the sensors arrived, back on again.
+        # Only an optimizer cycle can flag "not consuming"; every other branch
+        # below (warm-up, critical, auto-switching off) leaves it cleared.
+        self._not_consuming = set()
         if not self._control_started:
             if self._warmup_deadline is None:
                 self._warmup_deadline = now + timedelta(seconds=STARTUP_GRACE_SECONDS)
@@ -484,9 +605,13 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
                 _LOGGER.debug(
                     "==== EMS cycle end: warming up (waiting on %s) ====", ", ".join(missing)
                 )
-                return self._warmup_data(
+                data = self._warmup_data(
                     appliances, inputs, names_by_uid, managed_amps, _kw, missing
                 )
+                data["decisions"] = self._record_decisions(
+                    self._shell_decisions(inputs, REASON_WARMING_UP), names_by_uid, now
+                )
+                return data
             if missing:
                 _LOGGER.warning(
                     "starting control with %s still unavailable (%s)",
@@ -528,15 +653,17 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
                     "demand CRITICAL -> throttling managed appliances to min, then shedding"
                 )
                 shed = ems_core.critical_shed(inputs, self.appliance_states, now)
-                await control.apply_commands(
+                self._note_command_outcomes(await control.apply_commands(
                     self.hass, shed.kept, shed.fixed_amps_commands, inputs, raw_by_uid
-                )
+                ))
                 kept, kept_amps = shed.kept, shed.kept_amps
+                decisions = shed.decisions
                 self._note_peak_action(now)
             else:
                 # Not intervening: nothing is "kept at min", but the appliances
                 # are still drawing — report the real managed draw, not 0.
                 kept, kept_amps = [], managed_amps
+                decisions = self._shell_decisions(inputs, REASON_AUTO_OFF)
                 _LOGGER.warning("demand CRITICAL (auto-switching off; not intervening)")
             self._persist_state()
             kept_names = _names(kept)
@@ -554,6 +681,7 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
                 "appliances": appliances,
                 "auto_switching": self.enabled,
                 "demand_critical": True,
+                "decisions": self._record_decisions(decisions, names_by_uid, now),
                 "peak_limited_appliances": kept_names if self.enabled else [],
                 "peak_action_until": self._peak_action_until,
                 "managed_amps": round(kept_amps, 2),
@@ -579,6 +707,9 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
                 "active_appliances": [],
                 "appliances": appliances,
                 "auto_switching": False,
+                "decisions": self._record_decisions(
+                    self._shell_decisions(inputs, REASON_AUTO_OFF), names_by_uid, now
+                ),
                 "managed_amps": round(managed_amps, 2),
                 "managed_power": _kw(managed_amps),
             }
@@ -590,22 +721,6 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             "off (no demand feature)" if peak_amps is None else f"{peak_amps:.2f} A",
             "" if proj_amps is None else f", projected {proj_amps:.2f} A",
         )
-        # A frozen grid feed makes the surplus add-back unverifiable; hold
-        # setpoints (no ramp-up) so it can't feed a runaway. Both directions of
-        # flow count as proof of life: the net/export sensor and the meter's
-        # import sensor. A signed net sensor derived from a template only writes
-        # state when its value *changes*, so a flat load can leave it quiet for
-        # minutes while the meter behind it is reporting normally — judging one
-        # side alone holds the ramp on a healthy system.
-        grid_stale = sensors_stale(
-            self.hass,
-            (
-                config.get(CONF_GRID_EXPORT),
-                config.get(CONF_DEMAND_POWER_CONSUMED_SENSOR),
-            ),
-            GRID_STALE_SECONDS,
-            now,
-        )
         if grid_stale:
             _LOGGER.warning(
                 "grid sensors stale (no import or export report in >%ds); holding setpoints",
@@ -615,9 +730,10 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             inputs, self.appliance_states, excess_amps, peak_amps, energy, now,
             hold_ramp=grid_stale, proj_amps=proj_amps,
         )
-        await control.apply_commands(
+        self._note_command_outcomes(await control.apply_commands(
             self.hass, result.active, result.fixed_amps_commands, inputs, raw_by_uid
-        )
+        ))
+        self._not_consuming = set(result.not_consuming)
         if result.peak_limited:
             self._note_peak_action(now)
         self._persist_state()
@@ -646,6 +762,8 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             "active_appliances": active_names,
             "appliances": appliances,
             "auto_switching": True,
+            # What was decided per appliance and why (uid -> decision).
+            "decisions": self._record_decisions(result.decisions, names_by_uid, now),
             # Report the draw the optimizer just decided (fresh setpoints), so
             # Managed Consumption updates this cycle instead of lagging one.
             "managed_amps": round(result.decided_amps, 2),

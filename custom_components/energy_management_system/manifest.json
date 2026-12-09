@@ -3,6 +3,7 @@
   "name": "Energy Management System",
   "codeowners": ["@bwynants"],
   "config_flow": true,
+  "dependencies": ["http", "frontend", "websocket_api"],
   "documentation": "https://github.com/bwynants/hass-ems",
   "issue_tracker": "https://github.com/bwynants/hass-ems/issues",
   "iot_class": "calculated",

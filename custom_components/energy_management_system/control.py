@@ -221,7 +221,8 @@ def build_appliance_inputs(hass, appliances, coordinator, voltage: float):
     return inputs, raw_by_uid
 
 
-async def _write_fixed_amps(hass, entity_id: str, value: float, name: str) -> None:
+async def _write_fixed_amps(hass, entity_id: str, value: float, name: str) -> bool:
+    """Write the setpoint; False when the service call failed."""
     # The fixed_amps entity may be an input_number or a number entity; both
     # domains expose an identical set_value service.
     domain = split_entity_id(entity_id)[0]
@@ -231,23 +232,34 @@ async def _write_fixed_amps(hass, entity_id: str, value: float, name: str) -> No
             {"entity_id": entity_id, "value": value}, blocking=True,
         )
         _LOGGER.debug("Updated %s fixed_amps entity to %.1f amps", name, value)
+        return True
     except Exception as err:
         _LOGGER.warning("Failed to update fixed_amps entity %s: %s", entity_id, err)
+        return False
 
 
-async def apply_commands(hass, active, fixed_amps_commands, inputs, raw_by_uid) -> None:
+async def apply_commands(
+    hass, active, fixed_amps_commands, inputs, raw_by_uid
+) -> dict[str, bool]:
     """Apply the core's decisions to Home Assistant.
 
     ``active`` and the commands are keyed by appliance uid (config subentry id),
     so duplicate display names can't misdirect a command. Writes the fixed_amps
     setpoints, then switches managed appliances on/off to match ``active``
     (skipping unmanaged / missing / unavailable entities).
+
+    Returns, for every appliance a command went out to this cycle, whether
+    all of its commands succeeded (uid -> bool). An appliance nothing was
+    sent to is absent. The coordinator turns repeated failures into a
+    repairs issue.
     """
+    outcomes: dict[str, bool] = {}
     for cmd in fixed_amps_commands:
         raw = raw_by_uid.get(cmd.uid)
         entity_id = raw.get(CONF_FIXED_AMPS) if raw else None
         if entity_id:
-            await _write_fixed_amps(hass, entity_id, cmd.value, raw.get(CONF_NAME, cmd.uid))
+            ok = await _write_fixed_amps(hass, entity_id, cmd.value, raw.get(CONF_NAME, cmd.uid))
+            outcomes[cmd.uid] = outcomes.get(cmd.uid, True) and ok
 
     active_set = set(active)
     for app in inputs:
@@ -272,8 +284,12 @@ async def apply_commands(hass, active, fixed_amps_commands, inputs, raw_by_uid) 
             if should_be_on and not currently_on:
                 _LOGGER.info("turning ON %s (%s)", entity_id, app.name)
                 await hass.services.async_call(domain, "turn_on", {"entity_id": entity_id}, blocking=True)
+                outcomes.setdefault(app.uid, True)
             elif not should_be_on and currently_on:
                 _LOGGER.info("turning OFF %s (%s)", entity_id, app.name)
                 await hass.services.async_call(domain, "turn_off", {"entity_id": entity_id}, blocking=True)
+                outcomes.setdefault(app.uid, True)
         except Exception as err:
             _LOGGER.warning("Failed to switch %s (%s): %s", entity_id, app.name, err)
+            outcomes[app.uid] = False
+    return outcomes

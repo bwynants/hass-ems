@@ -19,6 +19,7 @@ from .models import (
     OptimizeResult,
     ShedResult,
     DemandResult,
+    ApplianceDecision,
 )
 from .energy import (
     normalise_power,
@@ -38,6 +39,8 @@ from .optimizer import (
     optimize, critical_shed, record_excess, force_charge_active, effective_mode,
     not_consuming,
 )
+from .issues import overdue, count_failures
+from .decision_log import DecisionLog, decision_dict
 
 __all__ = [
     "ApplianceInput",
@@ -70,4 +73,9 @@ __all__ = [
     "force_charge_active",
     "effective_mode",
     "not_consuming",
+    "overdue",
+    "count_failures",
+    "ApplianceDecision",
+    "DecisionLog",
+    "decision_dict",
 ]
