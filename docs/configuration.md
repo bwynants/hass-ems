@@ -3,8 +3,8 @@
 ## In short
 
 - **Set-up asks for your site's sensors.** Only solar production is required; a net grid power sensor makes the surplus exact, and three demand sensors turn on [peak protection](peak-protection.md).
-- **Each appliance is added separately**, under the integration's options: a switch to control, a number entity for the ampere setpoint, and optional power, connection and car-battery sensors.
-- **An appliance's minimum and maximum amps come from its setpoint entity**, so there are no separate fields for them.
+- **Each appliance is added separately**, under the integration's options: a switch to control, a number entity for the ampere setpoint or a fixed current, and optional power, connection and car-battery sensors.
+- **An appliance that can be throttled** gets its minimum and maximum amps from its setpoint entity; **one that can only be switched** gets a fixed current instead.
 - **The surplus is signed.** Export is a positive budget and import a negative one; what the managed appliances already draw is added back.
 - **Every setting can be changed later** in the options, without removing the integration.
 
@@ -57,7 +57,8 @@ After setup, open the EMS **Options** to add appliances one at a time.
 | `name` | ✅ | Display name (must be unique) |
 | `entity_id` | ✅ | Switch entity to control |
 | `priority` | ❌ | Lower number = higher priority (default: `100`) |
-| `fixed_amps` ("Ampere to use") | ✅ | The number/input_number entity the optimizer dynamically sets based on available excess, scaled between the entity's own **min** and **max**. Those bounds become the appliance's min/max amps — so there are no separate min/max fields (e.g., `input_number.my_amps` with min 6, max 16). Its **step** is used too: the setpoint is quantised to the entity's own step (0.1 A entity → 0.1 A setpoints), falling back to `FIXED_AMPS_STEP` (0.5 A) only when the entity publishes none |
+| `fixed_amps` ("Ampere to use") | ❌ | For an appliance whose current can be throttled. The number/input_number entity the optimizer dynamically sets based on available excess, scaled between the entity's own **min** and **max**. Those bounds become the appliance's min/max amps (e.g., `input_number.my_amps` with min 6, max 16). Its **step** is used too: the setpoint is quantised to the entity's own step (0.1 A entity → 0.1 A setpoints), falling back to `FIXED_AMPS_STEP` (0.5 A) only when the entity publishes none | Leave empty for an on/off appliance and set `fixed_current` instead; one of the two is required |
+| `fixed_current` ("Fixed current") | ❌ | For an appliance that can only be switched on and off (a plug, a charger without current control): the current it draws, in amps. Used when no `fixed_amps` entity is selected. The appliance then starts only when that much is available (plus the 0.5 A start margin), is never throttled, and while running is judged on its measured draw when a `power_sensor` is set |
 | `fixed_amps_hysteresis_seconds` | ❌ | Minimum seconds the `fixed_amps` setpoint is held before it may change to another value, preventing it from switching too often (default: `120`) |
 | `power_sensor` | ❌ | Sensor (W) reporting the appliance's real power draw; when set, the optimizer deducts measured consumption from the budget instead of estimating. Falls back to `fixed_amps` setpoint, then `min_amps` |
 | `partial_min_excess_amps` | ❌ | Minimum averaged excess **amps** required in `partial_solar` mode (default: `4.0`). Compared directly against the averaged surplus current; `0` disables the threshold |

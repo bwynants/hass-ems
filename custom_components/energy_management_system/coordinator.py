@@ -14,6 +14,7 @@ from .const import (
     CONTROLLER_UPDATE_INTERVAL, CONF_GRID_EXPORT, GRID_STALE_SECONDS, get_appliances,
     CONF_SOLAR_PRODUCTION, CONF_HOUSE_LOAD,
     CONF_ENTITY_ID, CONF_POWER_SENSOR, CONF_FIXED_AMPS, CONF_CONNECTED_SENSOR,
+    CONF_EV_SOC_SENSOR,
     CONF_DEMAND_POWER_CONSUMED_SENSOR, MODE_UNMANAGED, STARTUP_GRACE_SECONDS,
     PEAK_ACTION_HOLD_SECONDS,
     NOT_CONSUMING_AMPS, NOT_CONSUMING_GRACE_SECONDS,
@@ -438,8 +439,15 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
                 {"appliance": names[uid], "count": str(self._write_failures[uid])},
             )
         # Switched on by EMS but drawing nothing: the same condition, grace
-        # period and exemptions as the "not consuming" binary sensor.
+        # period and exemptions as the "not consuming" binary sensor — but
+        # only for an appliance that has both a connected sensor and a car
+        # battery sensor. Without them an idle appliance may simply be
+        # unplugged or full, which is not a problem to report; the binary
+        # sensor still shows the bare fact.
         for uid in self._not_consuming & set(names):
+            raw = raw_by_uid.get(uid) or {}
+            if not (raw.get(CONF_CONNECTED_SENSOR) and raw.get(CONF_EV_SOC_SENSOR)):
+                continue
             wanted[self.issues.issue_id(ISSUE_NOT_CONSUMING, uid)] = (
                 ISSUE_NOT_CONSUMING,
                 {

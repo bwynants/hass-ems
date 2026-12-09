@@ -34,6 +34,7 @@ from .const import (
     CONF_ENTITY_ID,
     CONF_PRIORITY,
     CONF_FIXED_AMPS,
+    CONF_FIXED_CURRENT,
     CONF_FIXED_AMPS_HYSTERESIS_SECONDS,
     CONF_POWER_SENSOR,
     CONF_PARTIAL_MIN_EXCESS_AMPS,
@@ -169,10 +170,15 @@ def _appliance_schema(current: dict | None) -> vol.Schema:
         _prefill_marker(CONF_NAME, current, required=True, edit_default="Appliance"): str,
         _prefill_marker(CONF_ENTITY_ID, current, required=True): SWITCH_ENTITY_SELECTOR,
         _default_marker(CONF_PRIORITY, current, DEFAULT_PRIORITY, required=True): vol.All(int, vol.Range(0, 100)),
-        # Required "ampere to use" number entity; its own min/max become the
-        # appliance's amp limits (see control.build_appliance_inputs), so there
-        # are no separate min/max fields.
-        _prefill_marker(CONF_FIXED_AMPS, current, required=True): NUMBER_ENTITY_SELECTOR,
+        # The "ampere to use" number entity of an appliance that can be
+        # throttled; its own min/max become the appliance's amp limits (see
+        # control.build_appliance_inputs). Optional and clearable: an on/off
+        # appliance has none and states its current below instead. One of the
+        # two is required (checked in the flow, see _amps_error).
+        _suggest_marker(CONF_FIXED_AMPS, current): NUMBER_ENTITY_SELECTOR,
+        _suggest_marker(CONF_FIXED_CURRENT, current): vol.All(
+            vol.Coerce(float), vol.Range(min=0.1, max=100)
+        ),
         _default_marker(CONF_FIXED_AMPS_HYSTERESIS_SECONDS, current, DEFAULT_FIXED_AMPS_HYSTERESIS_SECONDS): vol.All(int, vol.Range(min=0)),
         _suggest_marker(CONF_POWER_SENSOR, current): SENSOR_ENTITY_SELECTOR,
         _suggest_marker(CONF_PARTIAL_MIN_EXCESS_AMPS, current): vol.All(vol.Coerce(float), vol.Range(min=0)),
@@ -295,6 +301,17 @@ class SolarApplianceOptionsFlow(OptionsFlow):
 # ---------------------------------------------------------------------------
 # Appliance Subentry Flow (Add / Edit / Remove)
 # ---------------------------------------------------------------------------
+def _amps_error(user_input: dict[str, Any]) -> str | None:
+    """Error key when the form names neither a setpoint entity nor a current.
+
+    EMS must know what an appliance draws: from the setpoint entity's range,
+    or from the fixed current of an appliance that is only switched.
+    """
+    if user_input.get(CONF_FIXED_AMPS) or user_input.get(CONF_FIXED_CURRENT):
+        return None
+    return "setpoint_or_current"
+
+
 class OptionsFlowHandler(ConfigSubentryFlow):
     """Handle appliance subentries (create, reconfigure, remove)."""
 
@@ -326,6 +343,8 @@ class OptionsFlowHandler(ConfigSubentryFlow):
             # appliances by name.
             if str(user_input.get(CONF_NAME, "")).strip().lower() in self._existing_names():
                 errors[CONF_NAME] = "duplicate_name"
+            if (amps_error := _amps_error(user_input)) is not None:
+                errors["base"] = amps_error
             if not errors:
                 self._data.update(user_input)
                 title = self._data.get(CONF_NAME, "Appliance")
@@ -368,10 +387,18 @@ class OptionsFlowHandler(ConfigSubentryFlow):
                     data_schema=_appliance_schema({**self._data, **user_input}),
                     errors={CONF_NAME: "duplicate_name"},
                 )
+            if (amps_error := _amps_error(user_input)) is not None:
+                return self.async_show_form(
+                    step_id="reconfigure_basic",
+                    data_schema=_appliance_schema({**self._data, **user_input}),
+                    errors={"base": amps_error},
+                )
             self._data.update(user_input)
             # Optional entity fields are omitted from user_input when the user
             # clears them. Drop any that were left empty so they can be removed.
             for key in (
+                CONF_FIXED_AMPS,
+                CONF_FIXED_CURRENT,
                 CONF_POWER_SENSOR,
                 CONF_PARTIAL_MIN_EXCESS_AMPS,
                 CONF_CONNECTED_SENSOR,

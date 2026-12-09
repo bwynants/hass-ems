@@ -78,6 +78,9 @@ CONF_PRIORITY = "priority"
 CONF_MIN_AMPS = "min_amps"
 CONF_MAX_AMPS = "max_amps"
 CONF_FIXED_AMPS = "fixed_amps"
+# Current (A) of an appliance that cannot be throttled: used as both its
+# minimum and maximum when no CONF_FIXED_AMPS setpoint entity is configured.
+CONF_FIXED_CURRENT = "fixed_current"
 CONF_FIXED_AMPS_HYSTERESIS_SECONDS = "fixed_amps_hysteresis_seconds"
 CONF_POWER_SENSOR = "power_sensor"
 CONF_PARTIAL_MIN_EXCESS_AMPS = "partial_min_excess_amps"

@@ -521,7 +521,10 @@
       // Draw against the setpoint range of the appliance's own number entity.
       const setpointEntity = this._state(e.setpoint);
       const setAttrs = (setpointEntity && setpointEntity.attributes) || {};
-      const max = Number.isFinite(Number(setAttrs.max)) ? Number(setAttrs.max) : null;
+      // An on/off appliance has no setpoint entity: its fixed current is the
+      // whole scale.
+      const fixed = Number(app.fixed_current) > 0 ? Number(app.fixed_current) : null;
+      const max = Number.isFinite(Number(setAttrs.max)) ? Number(setAttrs.max) : fixed;
       const min = Number.isFinite(Number(setAttrs.min)) ? Number(setAttrs.min) : null;
       const setpoint = attrs.setpoint_amps ?? (attrs.on ? num(setpointEntity) : null);
       const draw = attrs.on ? attrs.draw_amps ?? null : null;
@@ -532,6 +535,7 @@
         const parts = [];
         if (draw !== null) parts.push(`${this._number(draw, 1)} A`);
         if (min !== null) parts.push(`${esc(t.of)} ${this._number(min, 0)}–${this._number(max, 0)} A`);
+        else if (fixed !== null) parts.push(`${esc(t.of)} ${this._number(fixed, 1)} A`);
         if (setpoint !== null && setpoint !== undefined) {
           parts.push(`${esc(t.setpoint)} ${this._number(setpoint, 1)} A`);
         }

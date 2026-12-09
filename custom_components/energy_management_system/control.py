@@ -15,7 +15,7 @@ from homeassistant.core import split_entity_id
 from .const import (
     CONF_GRID_EXPORT, CONF_SOLAR_PRODUCTION, CONF_HOUSE_LOAD,
     CONF_PEAK_TARIFF_SENSOR, CONF_NAME, CONF_ENTITY_ID, CONF_PRIORITY,
-    CONF_MIN_AMPS, CONF_MAX_AMPS, CONF_FIXED_AMPS, CONF_FIXED_AMPS_HYSTERESIS_SECONDS,
+    CONF_MIN_AMPS, CONF_MAX_AMPS, CONF_FIXED_AMPS, CONF_FIXED_CURRENT, CONF_FIXED_AMPS_HYSTERESIS_SECONDS,
     CONF_POWER_SENSOR, CONF_PARTIAL_MIN_EXCESS_AMPS, CONF_CONNECTED_SENSOR,
     CONF_HYSTERESIS_ON_OFF_SECONDS, CONF_AVERAGING_WINDOW,
     CONF_EV_SOC_SENSOR, CONF_FORCE_CHARGE_BELOW_SOC, DEFAULT_FORCE_CHARGE_BELOW_SOC,
@@ -146,8 +146,13 @@ def build_appliance_inputs(hass, appliances, coordinator, voltage: float):
         # separate config fields. Fall back to the configured values (or
         # defaults) for on/off appliances, or if the entity omits bounds.
         bounds = read_number_bounds(hass, fixed_entity) if fixed_entity else None
+        fixed_current = app.get(CONF_FIXED_CURRENT)
         if bounds is not None:
             min_amps, max_amps = bounds
+        elif not fixed_entity and fixed_current:
+            # An on/off appliance with a known draw: it needs exactly that
+            # much to start and cannot be throttled.
+            min_amps = max_amps = float(fixed_current)
         else:
             min_amps = app.get(CONF_MIN_AMPS, DEFAULT_MIN_AMPS)
             max_amps = app.get(CONF_MAX_AMPS, DEFAULT_MAX_AMPS)

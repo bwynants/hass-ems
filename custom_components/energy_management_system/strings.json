@@ -109,6 +109,7 @@
             "min_amps": "Minimum amps",
             "max_amps": "Maximum amps",
             "fixed_amps": "Ampere to use",
+            "fixed_current": "Fixed current (A)",
             "fixed_amps_hysteresis_seconds": "Amps hold time (seconds)",
             "power_sensor": "Power sensor",
             "partial_min_excess_amps": "Minimum excess in partial solar (A)",
@@ -121,7 +122,8 @@
             "priority": "Lower numbers run first when surplus is limited.",
             "min_amps": "Minimum amps the appliance needs to run.",
             "max_amps": "Maximum amps the appliance may draw.",
-            "fixed_amps": "Number entity ('ampere to use') the optimizer sets based on available excess; its own min/max become the appliance's amp limits.",
+            "fixed_amps": "Optional. Number entity the optimizer sets based on available excess, for an appliance whose current can be throttled; its own min/max become the appliance's amp limits. Leave empty for an on/off appliance and fill in 'Fixed current' instead.",
+            "fixed_current": "For an appliance that can only be switched on and off: the current it draws. Used when no 'Ampere to use' entity is selected; the appliance then starts only when this much is available and is never throttled. Leave empty for an appliance with a setpoint entity.",
             "fixed_amps_hysteresis_seconds": "Minimum time the amps setpoint is held before it may change again.",
             "power_sensor": "Optional sensor reporting the appliance's real power draw (W); used for budgeting instead of an estimate.",
             "partial_min_excess_amps": "Minimum averaged excess current (A) required to run in partial_solar mode; 0 disables the threshold. Starting needs this plus the 0.5 A on/off margin.",
@@ -140,6 +142,7 @@
             "min_amps": "Minimum amps",
             "max_amps": "Maximum amps",
             "fixed_amps": "Ampere to use",
+            "fixed_current": "Fixed current (A)",
             "fixed_amps_hysteresis_seconds": "Amps hold time (seconds)",
             "power_sensor": "Power sensor",
             "partial_min_excess_amps": "Minimum excess in partial solar (A)",
@@ -152,7 +155,8 @@
             "priority": "Lower numbers run first when surplus is limited.",
             "min_amps": "Minimum amps the appliance needs to run.",
             "max_amps": "Maximum amps the appliance may draw.",
-            "fixed_amps": "Number entity ('ampere to use') the optimizer sets based on available excess; its own min/max become the appliance's amp limits.",
+            "fixed_amps": "Optional. Number entity the optimizer sets based on available excess, for an appliance whose current can be throttled; its own min/max become the appliance's amp limits. Leave empty for an on/off appliance and fill in 'Fixed current' instead.",
+            "fixed_current": "For an appliance that can only be switched on and off: the current it draws. Used when no 'Ampere to use' entity is selected; the appliance then starts only when this much is available and is never throttled. Leave empty for an appliance with a setpoint entity.",
             "fixed_amps_hysteresis_seconds": "Minimum time the amps setpoint is held before it may change again.",
             "power_sensor": "Optional sensor reporting the appliance's real power draw (W); used for budgeting instead of an estimate.",
             "partial_min_excess_amps": "Minimum averaged excess current (A) required to run in partial_solar mode; 0 disables the threshold. Starting needs this plus the 0.5 A on/off margin.",
@@ -168,7 +172,8 @@
         }
       },
       "error": {
-        "duplicate_name": "An appliance with this name already exists."
+        "duplicate_name": "An appliance with this name already exists.",
+        "setpoint_or_current": "Select an 'Ampere to use' entity, or enter the fixed current the appliance draws."
       },
       "abort": {
         "reconfigure_successful": "Appliance updated.",

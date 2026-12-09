@@ -20,7 +20,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.loader import async_get_integration
 
 from .const import (
-    DOMAIN, CONF_NAME, CONF_PRIORITY, CONF_ENTITY_ID, CONF_FIXED_AMPS,
+    DOMAIN, CONF_NAME, CONF_PRIORITY, CONF_ENTITY_ID, CONF_FIXED_AMPS, CONF_FIXED_CURRENT,
     CONF_POWER_SENSOR, CONF_EV_SOC_SENSOR, CONF_CONNECTED_SENSOR,
     DEFAULT_PRIORITY, MODES, get_appliances,
 )
@@ -111,6 +111,10 @@ def build_layout(hass: HomeAssistant) -> list[dict[str, Any]]:
                 "id": app["subentry_id"],
                 "name": app.get(CONF_NAME),
                 "priority": app.get(CONF_PRIORITY, DEFAULT_PRIORITY),
+                # An on/off appliance: no setpoint entity, a stated current.
+                "fixed_current": (
+                    None if app.get(CONF_FIXED_AMPS) else app.get(CONF_FIXED_CURRENT)
+                ),
                 "entities": entities,
             })
         appliances.sort(key=lambda a: (a["priority"], a["name"] or ""))

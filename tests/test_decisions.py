@@ -301,3 +301,56 @@ def test_after_the_measurement_returns_the_setpoint_ramps_up_gradually():
     res = optimize([back], states, excess_amps=6.0, peak_amps=30.0, energy=_energy(),
                    now=T0 + timedelta(seconds=PEAK_CUT_HOLD_SECONDS + 10))
     assert [c.value for c in res.fixed_amps_commands] == [6.0 + FIXED_AMPS_MAX_STEP_UP]
+
+
+# ---- fixed-current (on/off) appliance ----------------------------------------
+# What the shell builds for an appliance with a fixed current and no setpoint
+# entity: min_amps == max_amps, has_fixed_amps False.
+
+def _plug(**kw):
+    base = dict(name="plug", min_amps=9.0, max_amps=9.0, has_fixed_amps=False,
+                mode=MODE_FULL_SOLAR, has_power_sensor=True)
+    base.update(kw)
+    return _app(**base)
+
+
+def test_fixed_current_appliance_starts_only_when_its_whole_current_fits():
+    # 9.2 A of surplus: under 9 A + the 0.5 A start margin.
+    d = _one(_run(_plug(), excess=9.2))
+    assert (d.on, d.reason) == (False, "no_surplus")
+    res = _run(_plug(), excess=9.6)
+    d = _one(res)
+    assert (d.on, d.reason, d.draw, d.setpoint) == (True, "solar", 9.0, None)
+    # Nothing to write: there is no setpoint.
+    assert res.fixed_amps_commands == []
+
+
+def test_fixed_current_appliance_is_never_throttled_only_shed():
+    # Running at 9 A on grid power, base load leaves 5 A under the limit, in
+    # the last guard period of the quarter: no throttle step, the shed
+    # debounce runs and then it is switched off.
+    states = {"plug": ApplianceState(is_on=True, last_change=T_LATE - timedelta(hours=1))}
+    plug = _plug(mode=MODE_FORCED, entity_on=True, measured_amps=9.0)
+    seen = []
+    for i in range(PEAK_GATE_SHED_CYCLES):
+        res = _run(plug, states, excess=-10.0, peak=15.0,
+                   now=T_LATE + timedelta(seconds=10 * i))
+        assert res.fixed_amps_commands == []
+        seen.append(_one(res).reason)
+    assert "peak_throttle" not in seen
+    assert seen[-1] == "peak_shed"
+    assert states["plug"].is_on is False
+
+
+def test_fixed_current_appliance_is_blocked_when_the_peak_has_no_room():
+    d = _one(_run(_plug(mode=MODE_FORCED), excess=-10.0, peak=15.0))
+    assert (d.on, d.reason) == (False, "peak_blocked")
+    # With room for the whole 9 A it starts.
+    d = _one(_run(_plug(mode=MODE_FORCED), excess=-5.0, peak=15.0))
+    assert (d.on, d.reason) == (True, "forced")
+
+
+def test_fixed_current_appliance_critical_shed_switches_it_off():
+    res = critical_shed([_plug(entity_on=True)], {}, T0)
+    assert res.kept == [] and res.fixed_amps_commands == []
+    assert (_one(res).on, _one(res).reason) == (False, "critical_off")

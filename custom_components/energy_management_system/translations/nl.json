@@ -109,6 +109,7 @@
             "min_amps": "Minimale stroom (A)",
             "max_amps": "Maximale stroom (A)",
             "fixed_amps": "Te gebruiken ampère",
+            "fixed_current": "Vaste stroom (A)",
             "fixed_amps_hysteresis_seconds": "Vasthoudtijd ampère (seconden)",
             "power_sensor": "Vermogenssensor",
             "partial_min_excess_amps": "Minimaal overschot bij gedeeltelijk zon (A)",
@@ -121,7 +122,8 @@
             "priority": "Lagere nummers draaien eerst wanneer het overschot beperkt is.",
             "min_amps": "Minimale stroom die het apparaat nodig heeft om te draaien.",
             "max_amps": "Maximale stroom die het apparaat mag trekken.",
-            "fixed_amps": "Getalentiteit ('te gebruiken ampère') die de optimalisator instelt op basis van het beschikbare overschot; de eigen min/max worden de stroomlimieten van het apparaat.",
+            "fixed_amps": "Optioneel. Getalentiteit ('te gebruiken ampère') die de optimalisator instelt op basis van het beschikbare overschot; de eigen min/max worden de stroomlimieten van het apparaat. Laat leeg voor een aan/uit-toestel en vul dan 'Vaste stroom' in.",
+            "fixed_current": "Voor een toestel dat enkel aan en uit kan: de stroom die het verbruikt. Wordt gebruikt wanneer er geen ampère-instelwaarde gekozen is; het toestel start dan pas wanneer zoveel beschikbaar is en wordt nooit teruggeregeld. Laat leeg voor een toestel met een instelwaarde-entiteit.",
             "fixed_amps_hysteresis_seconds": "Minimale tijd dat het ampère-setpunt wordt vastgehouden voordat het opnieuw mag wijzigen.",
             "power_sensor": "Optionele sensor met het werkelijke vermogen van het apparaat (W); gebruikt voor de budgettering in plaats van een schatting.",
             "partial_min_excess_amps": "Minimaal gemiddeld overschot (A) om te draaien in de modus partial_solar; 0 schakelt de drempel uit. Starten vereist dit plus de aan/uit-marge van 0,5 A.",
@@ -140,6 +142,7 @@
             "min_amps": "Minimale stroom (A)",
             "max_amps": "Maximale stroom (A)",
             "fixed_amps": "Te gebruiken ampère",
+            "fixed_current": "Vaste stroom (A)",
             "fixed_amps_hysteresis_seconds": "Vasthoudtijd ampère (seconden)",
             "power_sensor": "Vermogenssensor",
             "partial_min_excess_amps": "Minimaal overschot bij gedeeltelijk zon (A)",
@@ -152,7 +155,8 @@
             "priority": "Lagere nummers draaien eerst wanneer het overschot beperkt is.",
             "min_amps": "Minimale stroom die het apparaat nodig heeft om te draaien.",
             "max_amps": "Maximale stroom die het apparaat mag trekken.",
-            "fixed_amps": "Getalentiteit ('te gebruiken ampère') die de optimalisator instelt op basis van het beschikbare overschot; de eigen min/max worden de stroomlimieten van het apparaat.",
+            "fixed_amps": "Optioneel. Getalentiteit ('te gebruiken ampère') die de optimalisator instelt op basis van het beschikbare overschot; de eigen min/max worden de stroomlimieten van het apparaat. Laat leeg voor een aan/uit-toestel en vul dan 'Vaste stroom' in.",
+            "fixed_current": "Voor een toestel dat enkel aan en uit kan: de stroom die het verbruikt. Wordt gebruikt wanneer er geen ampère-instelwaarde gekozen is; het toestel start dan pas wanneer zoveel beschikbaar is en wordt nooit teruggeregeld. Laat leeg voor een toestel met een instelwaarde-entiteit.",
             "fixed_amps_hysteresis_seconds": "Minimale tijd dat het ampère-setpunt wordt vastgehouden voordat het opnieuw mag wijzigen.",
             "power_sensor": "Optionele sensor met het werkelijke vermogen van het apparaat (W); gebruikt voor de budgettering in plaats van een schatting.",
             "partial_min_excess_amps": "Minimaal gemiddeld overschot (A) om te draaien in de modus partial_solar; 0 schakelt de drempel uit. Starten vereist dit plus de aan/uit-marge van 0,5 A.",
@@ -168,7 +172,8 @@
         }
       },
       "error": {
-        "duplicate_name": "Er bestaat al een apparaat met deze naam."
+        "duplicate_name": "Er bestaat al een apparaat met deze naam.",
+        "setpoint_or_current": "Kies een entiteit voor de ampère-instelwaarde, of vul de vaste stroom in die het toestel verbruikt."
       },
       "abort": {
         "reconfigure_successful": "Apparaat bijgewerkt.",
