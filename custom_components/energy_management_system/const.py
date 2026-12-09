@@ -70,6 +70,11 @@ CONF_AUTO_SWITCHING = "auto_switching"
 # config dir. Off by default — opt-in, since it forces DEBUG logging + disk I/O.
 CONF_DEBUG_LOG = "debug_log"
 DEFAULT_DEBUG_LOG = False
+# When enabled, write one JSON line per control cycle to ems_cycles.jsonl in
+# the config dir: the decision core's inputs and decisions, for the replay
+# tests (see ems_core.replay). Off by default.
+CONF_RECORD_CYCLES = "record_cycles"
+DEFAULT_RECORD_CYCLES = False
 
 # Appliance configuration
 CONF_NAME = "name"

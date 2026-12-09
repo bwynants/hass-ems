@@ -8,9 +8,10 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from .coordinator import SolarApplianceCoordinator
 from .demand_coordinator import QuarterlyDemandCoordinator
 from .card import async_setup_card
+from .cycle_log import CycleRecorder, CYCLE_LOG_FILENAME
 from .const import (
     DOMAIN, MANUFACTURER, PLATFORMS, SUBENTRY_TYPE_APPLIANCE,
-    CONF_DEBUG_LOG, DEFAULT_DEBUG_LOG, CONF_EV_SOC_SENSOR, CONF_POWER_SENSOR,
+    CONF_DEBUG_LOG, DEFAULT_DEBUG_LOG, CONF_RECORD_CYCLES, DEFAULT_RECORD_CYCLES, CONF_EV_SOC_SENSOR, CONF_POWER_SENSOR,
     get_appliances,
 )
 
@@ -211,6 +212,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     coordinator = SolarApplianceCoordinator(hass, entry)
     coordinator.demand_coordinator = demand_coordinator
+    # Optional cycle recording for the replay tests — opt-in, and opened off
+    # the event loop (file open blocks).
+    if config.get(CONF_RECORD_CYCLES, DEFAULT_RECORD_CYCLES):
+        recorder = CycleRecorder(hass.config.path(CYCLE_LOG_FILENAME))
+        await hass.async_add_executor_job(recorder.start)
+        coordinator.cycle_recorder = recorder
     # ...and the demand coordinator reads the control side's published
     # peak action to hold its announcements while EMS is shedding.
     demand_coordinator.control_coordinator = coordinator
@@ -256,6 +263,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             await coordinator.async_save_state_now()
             # The new coordinator re-detects whatever still stands.
             coordinator.issues.clear()
+            if coordinator.cycle_recorder is not None:
+                await hass.async_add_executor_job(coordinator.cycle_recorder.stop)
+                coordinator.cycle_recorder = None
         hass.data[DOMAIN].pop(entry.entry_id, None)
         # Stop the debug log's listener thread and detach its handler.
         await hass.async_add_executor_job(_teardown_debug_file_handler)

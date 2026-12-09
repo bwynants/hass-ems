@@ -27,6 +27,7 @@ from .issues import (
     ISSUE_NOT_CONSUMING, ISSUE_SWITCH_NOT_FOLLOWED, ISSUE_SETPOINT_NOT_FOLLOWED,
 )
 from .ems_core.verify import SWITCH, SETPOINT
+from .ems_core import replay
 from .helpers import read_sensor, sensors_stale, not_ready_entities
 from . import control
 from . import ems_core
@@ -87,6 +88,8 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         # Set by __init__.py after construction; the fast quarter-hour demand
         # coordinator, read here for peak-aware control.
         self.demand_coordinator = None
+        # Set by __init__.py when cycle recording is switched on.
+        self.cycle_recorder = None
         # Set by __init__.py after construction; registry id of the parent
         # "EMS" device, used as via_device_id by the per-appliance devices.
         self.main_device_id: str | None = None
@@ -752,7 +755,13 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
                 _LOGGER.warning(
                     "demand CRITICAL -> throttling managed appliances to min, then shedding"
                 )
+                snapshot = (
+                    replay.snapshot_critical(inputs, self.appliance_states, now)
+                    if self.cycle_recorder is not None else None
+                )
                 shed = ems_core.critical_shed(inputs, self.appliance_states, now)
+                if snapshot is not None:
+                    self.cycle_recorder.write(replay.with_result(snapshot, shed))
                 self._note_command_outcomes(await control.apply_commands(
                     self.hass, shed.kept, shed.fixed_amps_commands, inputs, raw_by_uid
                 ))
@@ -829,11 +838,21 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
                 "grid sensors stale (no import or export report in >%ds); holding setpoints",
                 GRID_STALE_SECONDS,
             )
+        snapshot = (
+            replay.snapshot_optimize(
+                inputs, self.appliance_states, excess_amps, peak_amps, energy, now,
+                hold_ramp=grid_stale, proj_amps=proj_amps,
+                measurement_lost=measurement_lost,
+            )
+            if self.cycle_recorder is not None else None
+        )
         result = ems_core.optimize(
             inputs, self.appliance_states, excess_amps, peak_amps, energy, now,
             hold_ramp=grid_stale, proj_amps=proj_amps,
             measurement_lost=measurement_lost,
         )
+        if snapshot is not None:
+            self.cycle_recorder.write(replay.with_result(snapshot, result))
         if measurement_lost:
             _LOGGER.warning(
                 "grid measurement lost for >%ds; holding running appliances at "

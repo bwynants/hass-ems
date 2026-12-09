@@ -21,7 +21,8 @@
           "cost_offpeak": "Off-peak import price entity (€/kWh)",
           "gain_peak": "Peak export compensation entity (€/kWh)",
           "gain_offpeak": "Off-peak export compensation entity (€/kWh)",
-          "debug_log": "Write full debug log to ems_debug.log"
+          "debug_log": "Write full debug log to ems_debug.log",
+          "record_cycles": "Record control cycles to ems_cycles.jsonl"
         },
         "data_description": {
           "solar_production_sensor": "Sensor reporting solar production in watts (required).",
@@ -39,7 +40,8 @@
           "cost_peak": "Sensor or number entity with the price you pay per kWh imported during peak hours. Leave empty to use the default (0.40 €/kWh).",
           "cost_offpeak": "Sensor or number entity with the price you pay per kWh imported during off-peak hours. Leave empty to use the default (0.20 €/kWh).",
           "gain_peak": "Sensor or number entity with what you receive per kWh exported during peak hours; leave empty for the default (0.10 €/kWh). Read every cycle, so dynamic tariffs work. Together with the two import prices it drives the off_peak-mode breakeven decision.",
-          "gain_offpeak": "Sensor or number entity with what you receive per kWh exported during off-peak hours; leave empty for the default (0.10 €/kWh). Use the same entity as the peak one when your contract pays a single injection price."
+          "gain_offpeak": "Sensor or number entity with what you receive per kWh exported during off-peak hours; leave empty for the default (0.10 €/kWh). Use the same entity as the peak one when your contract pays a single injection price.",
+          "record_cycles": "Writes one line per 10-second cycle with the controller's inputs and decisions, for turning a real quarter into a regression test. Rotating, about 40 MB at most. Leave off unless you are capturing a scenario."
         }
       }
     },
@@ -69,7 +71,8 @@
           "cost_offpeak": "Off-peak import price entity (€/kWh)",
           "gain_peak": "Peak export compensation entity (€/kWh)",
           "gain_offpeak": "Off-peak export compensation entity (€/kWh)",
-          "debug_log": "Write full debug log to ems_debug.log"
+          "debug_log": "Write full debug log to ems_debug.log",
+          "record_cycles": "Record control cycles to ems_cycles.jsonl"
         },
         "data_description": {
           "solar_production_sensor": "Sensor reporting solar production in watts (required).",
@@ -87,7 +90,8 @@
           "cost_peak": "Sensor or number entity with the price you pay per kWh imported during peak hours. Leave empty to use the default (0.40 €/kWh).",
           "cost_offpeak": "Sensor or number entity with the price you pay per kWh imported during off-peak hours. Leave empty to use the default (0.20 €/kWh).",
           "gain_peak": "Sensor or number entity with what you receive per kWh exported during peak hours; leave empty for the default (0.10 €/kWh). Read every cycle, so dynamic tariffs work. Together with the two import prices it drives the off_peak-mode breakeven decision.",
-          "gain_offpeak": "Sensor or number entity with what you receive per kWh exported during off-peak hours; leave empty for the default (0.10 €/kWh). Use the same entity as the peak one when your contract pays a single injection price."
+          "gain_offpeak": "Sensor or number entity with what you receive per kWh exported during off-peak hours; leave empty for the default (0.10 €/kWh). Use the same entity as the peak one when your contract pays a single injection price.",
+          "record_cycles": "Writes one line per 10-second cycle with the controller's inputs and decisions, for turning a real quarter into a regression test. Rotating, about 40 MB at most. Leave off unless you are capturing a scenario."
         }
       }
     }

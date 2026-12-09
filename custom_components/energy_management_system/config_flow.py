@@ -60,6 +60,8 @@ from .const import (
     CONF_GAIN_EXPORT,
     CONF_DEBUG_LOG,
     DEFAULT_DEBUG_LOG,
+    CONF_RECORD_CYCLES,
+    DEFAULT_RECORD_CYCLES,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -161,6 +163,8 @@ def _global_schema(current: dict | None) -> vol.Schema:
         _suggest_marker(CONF_GAIN_OFFPEAK, current, legacy_key=CONF_GAIN_EXPORT): SENSOR_ENTITY_SELECTOR,
         # Opt-in per-cycle debug log to ems_debug.log (off by default).
         _default_marker(CONF_DEBUG_LOG, current, DEFAULT_DEBUG_LOG): bool,
+        # Opt-in cycle recording to ems_cycles.jsonl, for the replay tests.
+        _default_marker(CONF_RECORD_CYCLES, current, DEFAULT_RECORD_CYCLES): bool,
     })
 
 

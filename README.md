@@ -74,3 +74,4 @@ After installing, go to **Settings → Devices & Services → Add Integration** 
 | [Diagnostics and repairs](docs/diagnostics-and-repairs.md) | The status sensor, the diagnostics download, repairs, the debug log |
 | [Restarts and lost measurements](docs/restarts-and-lost-measurements.md) | Start-up, shutdown, and what happens when the meter stops reporting |
 | [Troubleshooting](docs/troubleshooting.md) | Symptoms and what to check |
+| [Development](docs/development.md) | Tests, replay scenarios, the checks on GitHub |

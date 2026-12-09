@@ -1,0 +1,180 @@
+"""Cut, refresh and generate replay scenarios.
+
+    python tests/scenario_tool.py cut  RECORDING.jsonl FROM TO NAME
+    python tests/scenario_tool.py refresh [NAME ...]
+    python tests/scenario_tool.py check   [NAME ...]
+    python tests/scenario_tool.py synth
+
+cut      copies the lines of a recording (``ems_cycles.jsonl`` from the Home
+         Assistant config directory) whose time lies in [FROM, TO] into
+         tests/scenarios/NAME.jsonl. FROM/TO are ISO times in the recording's
+         own zone (UTC), e.g. 2026-12-09T13:30 2026-12-09T13:45.
+refresh  replays scenarios and overwrites the recorded decisions with what
+         the code decides now. Run it when a change in behaviour is intended;
+         the diff of the scenario file then shows exactly what changed.
+check    replays scenarios and prints the differences (what the test does).
+synth    regenerates the synthetic seed scenario.
+"""
+from __future__ import annotations
+
+import json
+import pathlib
+import sys
+from datetime import datetime, timedelta, timezone
+
+_HERE = pathlib.Path(__file__).resolve().parent
+_INTEGRATION = _HERE.parent / "custom_components" / "energy_management_system"
+if str(_INTEGRATION) not in sys.path:
+    sys.path.append(str(_INTEGRATION))
+
+from ems_core import replay  # noqa: E402
+from ems_core.const import (  # noqa: E402
+    DEMAND_QUARTER_SECONDS, MODE_FORCED, CONTROLLER_UPDATE_INTERVAL,
+)
+from ems_core.models import ApplianceInput, EnergyInput  # noqa: E402
+from ems_core.optimizer import optimize, record_excess  # noqa: E402
+
+SCENARIOS = _HERE / "scenarios"
+
+
+def read(path) -> list[dict]:
+    with open(path, encoding="utf-8") as handle:
+        return [json.loads(line) for line in handle if line.strip()]
+
+
+def write(path, records) -> None:
+    with open(path, "w", encoding="utf-8", newline="\n") as handle:
+        for record in records:
+            handle.write(json.dumps(record, separators=(",", ":")) + "\n")
+
+
+def scenario_paths(names=None) -> list[pathlib.Path]:
+    if names:
+        return [SCENARIOS / (n if n.endswith(".jsonl") else n + ".jsonl") for n in names]
+    return sorted(SCENARIOS.glob("*.jsonl"))
+
+
+def check(path) -> list[str]:
+    """Differences between a scenario's recorded decisions and today's."""
+    problems = []
+    for number, record in enumerate(read(path), start=1):
+        for line in replay.diff(record["result"], replay.replay(record),
+                                replay.record_names(record)):
+            problems.append(f"{path.name} line {number} ({record['now']}): {line}")
+    return problems
+
+
+def _parse(text: str) -> datetime:
+    value = datetime.fromisoformat(text)
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+def cut(recording, start, end, name) -> int:
+    lo, hi = _parse(start), _parse(end)
+    kept = []
+    for record in read(recording):
+        now = datetime.fromisoformat(record["now"])
+        now = now if now.tzinfo else now.replace(tzinfo=timezone.utc)
+        if lo <= now <= hi:
+            kept.append(record)
+    if not kept:
+        print("no lines in that window")
+        return 1
+    target = scenario_paths([name])[0]
+    write(target, kept)
+    print(f"wrote {len(kept)} cycles to {target}")
+    return 0
+
+
+def refresh(names) -> int:
+    for path in scenario_paths(names):
+        records = read(path)
+        changed = 0
+        for record in records:
+            now_result = replay.replay(record)
+            if now_result != record["result"]:
+                record["result"] = now_result
+                changed += 1
+        write(path, records)
+        print(f"{path.name}: {changed} of {len(records)} cycles changed")
+    return 0
+
+
+# ---- the synthetic seed scenario -------------------------------------------
+
+def simulate_base_load_step() -> list[dict]:
+    """One quarter: a car charging in forced mode, a base-load step mid-way.
+
+    A simple closed loop, not a house model: the car draws what it was set to
+    one cycle earlier, the base load steps from 1 to 3.2 kW between minutes 5
+    and 8, and the projected ceiling is worked out from the quarter's energy
+    so far against a 4.2 kW shed limit under a 4.5 kW High limit.
+    """
+    voltage = 230.0
+    high_kw, shed_kw = 4.5, 4.2
+    start = datetime(2026, 12, 1, 18, 0, tzinfo=timezone.utc)
+    states: dict = {}
+    energy = EnergyInput(
+        grid_w=None, solar_w=0.0, house_load_w=0.0, voltage=voltage, off_peak=True,
+        cost_peak=0.40, cost_offpeak=0.20, gain_peak=0.10, gain_offpeak=0.10,
+    )
+    records = []
+    setpoint, on, used_ws = 6.0, False, 0.0
+    cycles = DEMAND_QUARTER_SECONDS // CONTROLLER_UPDATE_INTERVAL
+    for i in range(cycles):
+        seconds = i * CONTROLLER_UPDATE_INTERVAL
+        now = start + timedelta(seconds=seconds)
+        base_w = 3200.0 if 300 <= seconds < 480 else 1000.0
+        car_a = setpoint if on else 0.0
+        grid_w = base_w + car_a * voltage
+        energy.grid_w = grid_w
+        left = DEMAND_QUARTER_SECONDS - seconds
+        proj_kw = None if seconds < 60 else max(
+            (shed_kw * DEMAND_QUARTER_SECONDS - used_ws / 1000.0) / left, 0.0
+        )
+        app = ApplianceInput(
+            uid="car", name="Car", priority=1, min_amps=6, max_amps=16,
+            mode=MODE_FORCED, has_fixed_amps=True,
+            fixed_amps_value=setpoint if on else 6.0, fixed_amps_hold_seconds=120,
+            partial_min_excess_amps=4.0, hysteresis_seconds=120,
+            averaging_window_seconds=180, connected=True, entity_on=on,
+            measured_amps=car_a, has_power_sensor=True,
+        )
+        excess = -grid_w / voltage + car_a
+        record_excess([app], states, excess)
+        snapshot = replay.snapshot_optimize(
+            [app], states, excess, high_kw * 1000 / voltage, energy, now,
+            proj_amps=None if proj_kw is None else proj_kw * 1000 / voltage,
+        )
+        result = optimize(
+            [app], states, excess, high_kw * 1000 / voltage, energy, now,
+            proj_amps=None if proj_kw is None else proj_kw * 1000 / voltage,
+        )
+        records.append(replay.with_result(snapshot, result))
+        used_ws += grid_w * CONTROLLER_UPDATE_INTERVAL
+        on = "car" in result.active
+        for cmd in result.fixed_amps_commands:
+            setpoint = cmd.value
+    return records
+
+
+def main(argv) -> int:
+    if len(argv) >= 2 and argv[1] == "cut" and len(argv) == 6:
+        return cut(*argv[2:6])
+    if len(argv) >= 2 and argv[1] == "refresh":
+        return refresh(argv[2:])
+    if len(argv) >= 2 and argv[1] == "check":
+        problems = [p for path in scenario_paths(argv[2:]) for p in check(path)]
+        print("\n".join(problems) or "all scenarios replay as recorded")
+        return 1 if problems else 0
+    if len(argv) == 2 and argv[1] == "synth":
+        target = SCENARIOS / "synthetic_base_load_step.jsonl"
+        write(target, simulate_base_load_step())
+        print(f"wrote {target}")
+        return 0
+    print(__doc__)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

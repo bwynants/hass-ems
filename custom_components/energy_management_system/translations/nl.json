@@ -21,7 +21,8 @@
           "cost_offpeak": "Entiteit prijs afname daltarief (€/kWh)",
           "gain_peak": "Entiteit injectievergoeding piektarief (€/kWh)",
           "gain_offpeak": "Entiteit injectievergoeding daltarief (€/kWh)",
-          "debug_log": "Volledige debuglog naar ems_debug.log schrijven"
+          "debug_log": "Volledige debuglog naar ems_debug.log schrijven",
+          "record_cycles": "Regelcycli opnemen in ems_cycles.jsonl"
         },
         "data_description": {
           "solar_production_sensor": "Sensor die de zonneproductie in watt rapporteert (verplicht).",
@@ -39,7 +40,8 @@
           "cost_peak": "Sensor- of getalentiteit met de prijs per kWh afgenomen tijdens piekuren. Leeg laten voor de standaardwaarde (0,40 €/kWh).",
           "cost_offpeak": "Sensor- of getalentiteit met de prijs per kWh afgenomen tijdens daluren. Leeg laten voor de standaardwaarde (0,20 €/kWh).",
           "gain_peak": "Sensor- of getalentiteit met de vergoeding per geïnjecteerde kWh tijdens piekuren; leeg laten voor de standaardwaarde (0,10 €/kWh). Elke cyclus opnieuw gelezen, dus dynamische tarieven werken. Samen met de twee afnameprijzen stuurt dit de breakeven-beslissing van de off_peak-modus.",
-          "gain_offpeak": "Sensor- of getalentiteit met de vergoeding per geïnjecteerde kWh tijdens daluren; leeg laten voor de standaardwaarde (0,10 €/kWh). Gebruik dezelfde entiteit als bij piek wanneer je contract één injectieprijs heeft."
+          "gain_offpeak": "Sensor- of getalentiteit met de vergoeding per geïnjecteerde kWh tijdens daluren; leeg laten voor de standaardwaarde (0,10 €/kWh). Gebruik dezelfde entiteit als bij piek wanneer je contract één injectieprijs heeft.",
+          "record_cycles": "Schrijft per cyclus van 10 seconden één regel met de invoer en de beslissingen van de regelaar, om van een echt kwartier een regressietest te maken. Roterend, hoogstens ongeveer 40 MB. Laat uit tenzij je een scenario wil vastleggen."
         }
       }
     },
@@ -69,7 +71,8 @@
           "cost_offpeak": "Entiteit prijs afname daltarief (€/kWh)",
           "gain_peak": "Entiteit injectievergoeding piektarief (€/kWh)",
           "gain_offpeak": "Entiteit injectievergoeding daltarief (€/kWh)",
-          "debug_log": "Volledige debuglog naar ems_debug.log schrijven"
+          "debug_log": "Volledige debuglog naar ems_debug.log schrijven",
+          "record_cycles": "Regelcycli opnemen in ems_cycles.jsonl"
         },
         "data_description": {
           "solar_production_sensor": "Sensor die de zonneproductie in watt rapporteert (verplicht).",
@@ -87,7 +90,8 @@
           "cost_peak": "Sensor- of getalentiteit met de prijs per kWh afgenomen tijdens piekuren. Leeg laten voor de standaardwaarde (0,40 €/kWh).",
           "cost_offpeak": "Sensor- of getalentiteit met de prijs per kWh afgenomen tijdens daluren. Leeg laten voor de standaardwaarde (0,20 €/kWh).",
           "gain_peak": "Sensor- of getalentiteit met de vergoeding per geïnjecteerde kWh tijdens piekuren; leeg laten voor de standaardwaarde (0,10 €/kWh). Elke cyclus opnieuw gelezen, dus dynamische tarieven werken. Samen met de twee afnameprijzen stuurt dit de breakeven-beslissing van de off_peak-modus.",
-          "gain_offpeak": "Sensor- of getalentiteit met de vergoeding per geïnjecteerde kWh tijdens daluren; leeg laten voor de standaardwaarde (0,10 €/kWh). Gebruik dezelfde entiteit als bij piek wanneer je contract één injectieprijs heeft."
+          "gain_offpeak": "Sensor- of getalentiteit met de vergoeding per geïnjecteerde kWh tijdens daluren; leeg laten voor de standaardwaarde (0,10 €/kWh). Gebruik dezelfde entiteit als bij piek wanneer je contract één injectieprijs heeft.",
+          "record_cycles": "Schrijft per cyclus van 10 seconden één regel met de invoer en de beslissingen van de regelaar, om van een echt kwartier een regressietest te maken. Roterend, hoogstens ongeveer 40 MB. Laat uit tenzij je een scenario wil vastleggen."
         }
       }
     }
