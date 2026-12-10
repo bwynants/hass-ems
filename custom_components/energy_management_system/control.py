@@ -103,13 +103,34 @@ def _measured_amps(hass, entity_id: str | None, voltage: float) -> float | None:
     return watts / voltage
 
 
-def build_energy_input(hass, config: dict, voltage: float) -> EnergyInput:
-    """Read the grid/solar snapshot and tariff context into an EnergyInput."""
-    # No sensor OR an unavailable sensor ⇒ assume peak (the conservative
-    # direction: off_peak-mode appliances stay breakeven-gated).
-    is_peak = read_binary(
-        hass, config.get(CONF_PEAK_TARIFF_SENSOR), missing=True, unavailable=True
-    )
+def read_peak_tariff(hass, config: dict) -> bool | None:
+    """The peak-tariff sensor: True in peak hours, None while unavailable.
+
+    No sensor configured reads as peak (the conservative direction:
+    off_peak-mode appliances stay breakeven-gated).
+    """
+    entity_id = config.get(CONF_PEAK_TARIFF_SENSOR)
+    if not entity_id:
+        return True
+    state = hass.states.get(entity_id)
+    if state is None or state.state in UNAVAILABLE_STATES:
+        return None
+    return read_binary(hass, entity_id, missing=True, unavailable=True)
+
+
+def build_energy_input(
+    hass, config: dict, voltage: float, is_peak: bool | None = None
+) -> EnergyInput:
+    """Read the grid/solar snapshot and tariff context into an EnergyInput.
+
+    ``is_peak`` is the tariff period the caller settled on (it holds the last
+    known value across a short dropout of the sensor). Left out, the sensor
+    is read here and an unavailable one counts as peak.
+    """
+    if is_peak is None:
+        is_peak = read_peak_tariff(hass, config)
+    if is_peak is None:
+        is_peak = True
     # Pre-0.5 entries hold one export price under gain_export; it backs both
     # per-period prices until the options flow is saved with the new fields.
     legacy_gain = config.get(CONF_GAIN_EXPORT)

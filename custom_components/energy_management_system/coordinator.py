@@ -20,7 +20,7 @@ from .const import (
     NOT_CONSUMING_AMPS, NOT_CONSUMING_GRACE_SECONDS,
     ISSUE_SOURCE_UNAVAILABLE_SECONDS, ISSUE_WRITE_FAILURES,
     REASON_UNMANAGED, REASON_WARMING_UP, REASON_AUTO_OFF,
-    GRID_LOST_SECONDS, COMMAND_VERIFY_SECONDS,
+    GRID_LOST_SECONDS, TARIFF_HOLD_SECONDS, COMMAND_VERIFY_SECONDS,
 )
 from .issues import (
     IssueReporter, ISSUE_GRID_STALE, ISSUE_SOURCE_UNAVAILABLE, ISSUE_WRITE_FAILED,
@@ -127,6 +127,9 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         self._verifier = ems_core.CommandVerifier()
         # Since when the configured grid sensor has had no usable reading.
         self._grid_lost_since = None
+        # The peak-tariff sensor's last usable reading and when it was taken.
+        self._tariff_last: tuple[bool, object] | None = None
+        self._tariff_held = False
         # What was decided per appliance and why: the current decision feeds
         # the per-appliance status sensors, the changes go to the diagnostics.
         # In memory only — a reload starts a fresh log.
@@ -539,6 +542,38 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             self._grid_lost_since = now
         return (now - self._grid_lost_since).total_seconds() >= GRID_LOST_SECONDS
 
+    def _peak_tariff(self, config, now) -> bool:
+        """Peak hours or not, riding out a short dropout of the tariff sensor.
+
+        An unavailable sensor keeps its last known value for
+        TARIFF_HOLD_SECONDS; after that, or with nothing known yet (just
+        started), it counts as peak hours.
+        """
+        reading = control.read_peak_tariff(self.hass, config)
+        if reading is not None:
+            if self._tariff_held:
+                _LOGGER.warning("peak-tariff sensor is back")
+            self._tariff_held = False
+            self._tariff_last = (reading, now)
+            return reading
+        if self._tariff_last is not None:
+            last, seen = self._tariff_last
+            if (now - seen).total_seconds() < TARIFF_HOLD_SECONDS:
+                if not self._tariff_held:
+                    _LOGGER.warning(
+                        "peak-tariff sensor unavailable; holding the last value "
+                        "(%s) for up to %d s",
+                        "peak" if last else "off-peak", TARIFF_HOLD_SECONDS,
+                    )
+                self._tariff_held = True
+                return last
+            _LOGGER.warning(
+                "peak-tariff sensor unavailable for %d s; assuming peak hours",
+                TARIFF_HOLD_SECONDS,
+            )
+            self._tariff_last = None
+        return True
+
     def _note_command_outcomes(self, outcomes: dict[str, bool]) -> None:
         """Count this cycle's failed / succeeded commands per appliance."""
         ems_core.count_failures(self._write_failures, outcomes, ISSUE_WRITE_FAILURES)
@@ -639,8 +674,10 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         inputs, raw_by_uid = control.build_appliance_inputs(
             self.hass, appliances, self, voltage
         )
-        energy = control.build_energy_input(self.hass, config, voltage)
         now = dt_util.utcnow()
+        energy = control.build_energy_input(
+            self.hass, config, voltage, self._peak_tariff(config, now)
+        )
         # The core keys everything by appliance uid; map back to display names
         # for the user-facing data and logs.
         names_by_uid = {i.uid: i.name for i in inputs}

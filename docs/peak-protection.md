@@ -54,6 +54,14 @@ The projection exists because the High limit alone acts too late: a base-load st
 - Whether it may **stay on** is judged on the projection to the **High limit**, not the shed limit.
 - An **on/off appliance** has nothing to lower and keeps the shed limit.
 
+**The setpoint is planned, not chased.** While such an appliance runs on grid power its setpoint follows what the house *usually* draws: the median of the last three minutes (`PLAN_BASE_SECONDS`), not the reading of this cycle.
+
+- A **short burst** (a kettle) does not move the setpoint. The energy it cost comes back through the projection, spread over the rest of the quarter.
+- A **load that stays** moves it once, after about a minute and a half.
+- The setpoint is left alone inside a **band**: it goes up only for 0.5 A or more, down only for 0.2 A or more. A raise must also be worth it over the quarter, so late in a quarter it takes more (1 A with three minutes left, 3 A with one).
+- In the **last minute** it is not raised past the High limit: what is left of the budget is not worth a sprint that is cut again at the boundary.
+- This holds only while the appliance can still make up for it: as long as running on for another minute and acting then would still end the quarter under the High limit. Past that point the current reading decides and the cut is immediate, as before.
+
 **The setpoint gap.** A charger draws less than the current it is allowed (a Peblar at a 12.5 A limit measured 11.3 A). EMS learns that gap from the power sensor and adds it to the setpoint, so the appliance draws what was budgeted. It is capped at 2 A (`SETPOINT_GAP_MAX_AMPS`): a car that holds back on its own, at its own limit or nearly full, does not wind the setpoint up. Needs a power sensor; without one nothing is corrected.
 
 **Base load counts.** The import the house is already drawing counts against the ceiling in every mode. A charger in `off_peak`, `partial_solar` or `full_solar` is blocked, or once running throttled and then shed, when the base load plus its minimum would exceed the limit, exactly as a `forced` one is. An appliance's own draw is not counted twice.

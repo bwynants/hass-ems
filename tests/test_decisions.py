@@ -136,6 +136,27 @@ def test_peak_blocked_when_no_room_to_start():
     assert d.available == 2.0
 
 
+def test_mode_reason_stays_when_the_peak_has_no_room_either():
+    # Peak hours, no surplus: the mode keeps the charger off. The house load
+    # swinging over the limit and back must not change the reason — each
+    # change is a new entry in the decision log.
+    app = _app(mode=MODE_OFF_PEAK)
+    states, log, seen = {}, DecisionLog(), []
+    for i, excess in enumerate([-2.0, -10.0, -2.0, -10.0, -2.0]):
+        now = T0 + timedelta(seconds=10 * i)
+        res = _run(app, states, excess=excess, peak=12.0, now=now)
+        log.record(res.decisions, {}, now)
+        seen.append(_one(res).reason)
+    assert seen == ["below_breakeven"] * 5
+    assert len(log.entries) == 1
+
+
+def test_peak_blocked_when_the_mode_would_start_it():
+    # Cheap tariff: the mode wants it on, the peak is what keeps it off.
+    d = _one(_run(_app(mode=MODE_OFF_PEAK), excess=-10.0, peak=12.0, off_peak=True))
+    assert (d.on, d.reason) == (False, "peak_blocked")
+
+
 def test_peak_limited_when_the_ceiling_holds_the_setpoint_down():
     app = _app(mode=MODE_FORCED, has_fixed_amps=True, fixed_amps_value=6)
     d = _one(_run(app, excess=0.0, peak=10.0))

@@ -21,7 +21,7 @@ from datetime import datetime
 
 from .const import (
     APPLIANCE_HISTORY_MAXLEN, CONTROLLER_UPDATE_INTERVAL,
-    SETPOINT_UP_AVERAGING_SECONDS,
+    SETPOINT_UP_AVERAGING_SECONDS, PLAN_BASE_SECONDS,
 )
 from .models import ApplianceInput, ApplianceState, EnergyInput
 from .optimizer import optimize, critical_shed
@@ -71,7 +71,10 @@ def _load(cls, data: dict):
 
 def _history_needed(app: ApplianceInput) -> int:
     """Samples of the averaging history a decision for ``app`` can read."""
-    longest = max(app.averaging_window_seconds, SETPOINT_UP_AVERAGING_SECONDS)
+    longest = max(
+        app.averaging_window_seconds, SETPOINT_UP_AVERAGING_SECONDS,
+        PLAN_BASE_SECONDS,
+    )
     return max(1, int(longest / CONTROLLER_UPDATE_INTERVAL))
 
 

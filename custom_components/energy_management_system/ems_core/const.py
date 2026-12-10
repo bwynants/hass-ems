@@ -131,6 +131,16 @@ DECISION_LOG_MAXLEN = 300
 # can fill a quarter in minutes.
 GRID_LOST_SECONDS = 60
 
+# Tariff sensor gone. A configured peak-tariff sensor that turns unavailable
+# keeps its last known value for this long before the controller falls back
+# to "peak hours" (the conservative direction). Without the hold a sensor
+# dropping out during off-peak hours read as peak at once and an `off_peak`
+# charger was told to switch off in the middle of its night charge
+# (Hogeheide, 2026-12-09 23:07:10, a restart). One quarter: long enough for
+# a restart or an integration reload, short enough that a sensor that is
+# really dead does not leave the cheap tariff "on" into the day.
+TARIFF_HOLD_SECONDS = 900
+
 # Command verification. An entity (the appliance's switch or setpoint) that
 # still does not read what EMS commanded this long after the command is a
 # mismatch; ISSUE_WRITE_FAILURES of them in a row raise a repairs issue. The
@@ -301,6 +311,51 @@ DEFAULT_PEAK_AIM_SAFETY = 0.1
 # limit, a nearly full battery) is not the charger's gap, and must not wind
 # the setpoint up.
 SETPOINT_GAP_MAX_AMPS = 2.0
+# Planning the setpoint of a running appliance on grid power. The budget
+# used to be worked out from the surplus of this one cycle, and a shortage
+# was answered at once and in full: a kettle took a charger from 13.9 to
+# 11.6 A, a minute of hold and three writes to get back, in a quarter that
+# had 0.3 kW to spare (hogeheide, 2026-12-09 22:11). Taking the whole dip out
+# of the setpoint assumes the kettle stays on to the end of the quarter.
+#
+# The setpoint is now planned on the MEDIAN surplus of the last
+# PLAN_BASE_SECONDS: what the house usually draws. A burst shorter than half
+# the window does not move it; the energy the burst really cost comes back
+# through the quarter's projection, spread over the time that is left. A
+# load that stays moves the median once, after half the window.
+#
+# That is safe for exactly as long as the appliance itself is the reserve:
+# the plan is used only while running on for one more guard period
+# (PEAK_SHED_GUARD_SECONDS) and acting then would still end the quarter
+# under the limit the appliance is kept on against (see
+# optimizer._cut_can_wait). Past that point the current cycle decides, at
+# once, as before.
+PLAN_BASE_SECONDS = 180
+# While it is planned the setpoint is left alone inside a band: it goes up
+# only for at least PLAN_RAISE_MIN_AMPS and down only for at least
+# PLAN_LOWER_MIN_AMPS. Nothing is lost in the band — what is not drawn (or
+# drawn too much) shows up in the projection, and the difference grows until
+# it is worth a write. Wider upwards: standing a little under the plan costs
+# a few watts, standing over it ends the quarter over the aim.
+PLAN_RAISE_MIN_AMPS = 0.5
+PLAN_LOWER_MIN_AMPS = 0.2
+# A raise must also be worth it over the quarter: at least this many amps as
+# a quarter average, so the later in the quarter the more it takes (0.5 A
+# with six minutes left, 1 A with three, 3 A with one). The projection is
+# worked out from a running average that is up to a cycle old, and that
+# error grows with 1/seconds_left like the projection itself: with 66 s to
+# go it read 1.4 A of room that was not there, the setpoint went from 14.9
+# to 15.6 A and was cut back 40 s later, two quarters in a row (hogeheide,
+# 2026-12-09 23:28 and 23:43). A real shortfall of that size late in a
+# quarter is worth a few watts.
+PLAN_RAISE_WORTH_AMPS = 0.2
+# No raise past the High limit this close to the end of the quarter. What is
+# left of the budget then is small in energy but large in amps (it has to be
+# used in seconds), and the setpoint it sprints to is cut again at the
+# boundary: 16.7 A for 40 seconds, then 12.9 (hogeheide, 2026-12-09 22:29).
+# Up to the High limit a raise stays possible: an appliance throttled to its
+# minimum a moment ago must be able to come back.
+PLAN_NO_SPRINT_SECONDS = 60
 SETPOINT_GAP_SETTLE_SECONDS = 20
 SETPOINT_GAP_SMOOTHING = 0.3
 DEMAND_UPDATE_INTERVAL_SECONDS = 10

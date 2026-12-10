@@ -17,7 +17,7 @@
 | `solar_production_sensor` | ✅ | Entity ID of your solar production sensor (W) |
 | `house_load_sensor` | ❌ | Entity ID of your house load sensor (W) |
 | `grid_export_sensor` | ❌ | Entity ID of your net grid power sensor (W), **import positive / export negative**. The exported (negative) part is used as the surplus budget |
-| `peak_tariff_sensor` | ❌ | Binary sensor — `on` during **peak**-tariff hours (off ⇒ off-peak). When unset or unavailable, EMS assumes peak (the conservative direction) |
+| `peak_tariff_sensor` | ❌ | Binary sensor — `on` during **peak**-tariff hours (off ⇒ off-peak). When unset, EMS assumes peak (the conservative direction). An unavailable sensor keeps its last value for 15 minutes (a restart or reload does not switch a night charge off), then counts as peak |
 | `voltage` | ❌ | Grid voltage in Volts (default: `230`) |
 | `demand_power_current_peak_sensor` | ❌ | Sensor with the running average power over the current 15-min quarter (kW/W). Enables the quarterly-demand feature |
 | `demand_power_consumed_sensor` | ❌ | Current power-consumption sensor, used to project demand to the quarter's end |

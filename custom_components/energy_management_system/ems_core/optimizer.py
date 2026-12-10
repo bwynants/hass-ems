@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 import logging
+import statistics
 
 from .const import (
     MODE_FORCED, MODE_PARTIAL_SOLAR, MODE_FULL_SOLAR, MODE_OFF_PEAK, MODE_UNMANAGED,
@@ -22,6 +23,9 @@ from .const import (
     SETPOINT_UP_AVERAGING_SECONDS,
     PEAK_QUARTER_BUDGET_FACTOR,
     SETPOINT_GAP_MAX_AMPS, SETPOINT_GAP_SETTLE_SECONDS, SETPOINT_GAP_SMOOTHING,
+    PLAN_BASE_SECONDS, PLAN_RAISE_MIN_AMPS, PLAN_LOWER_MIN_AMPS,
+    PLAN_RAISE_WORTH_AMPS,
+    PLAN_NO_SPRINT_SECONDS,
     NOT_CONSUMING_AMPS, NOT_CONSUMING_GRACE_SECONDS, SOC_FULL_PERCENT,
     REASON_UNMANAGED, REASON_NOT_CONNECTED, REASON_FORCED, REASON_SOC_FORCED,
     REASON_OFF_PEAK_TARIFF, REASON_SOLAR, REASON_PARTIAL_SOLAR, REASON_BREAKEVEN,
@@ -83,6 +87,21 @@ def _recent_excess(state: ApplianceState, fallback: float) -> float:
     samples = max(1, int(SETPOINT_UP_AVERAGING_SECONDS / CONTROLLER_UPDATE_INTERVAL))
     recent = list(state.excess_history)[-samples:]
     return sum(recent) / len(recent)
+
+
+def _plan_excess(state: ApplianceState, fallback: float) -> float:
+    """The excess a running appliance's setpoint is planned on: the MEDIAN
+    of the last PLAN_BASE_SECONDS (the current cycle included).
+
+    The median, not the mean: a burst shorter than half the window does not
+    move it at all, and a load that stays moves it once, by its full size,
+    when it has lasted half the window. A mean trickles after both, a write
+    every other cycle on the way down and again on the way back.
+    """
+    if not state.excess_history:
+        return fallback
+    samples = max(1, int(PLAN_BASE_SECONDS / CONTROLLER_UPDATE_INTERVAL))
+    return statistics.median(list(state.excess_history)[-samples:])
 
 
 def _learn_setpoint_gap(app: ApplianceInput, state: ApplianceState, now) -> float:
@@ -536,6 +555,32 @@ def optimize(
             return min(aim, peak_remaining)
         return min(aim, peak_remaining + max(overdrive, 0.0))
 
+    def _cut_can_wait(draw: float, floor: float, base: float) -> bool:
+        """Whether a running appliance's setpoint may be planned, not chased.
+
+        The same reasoning as ``_shed_can_wait`` one step earlier. Suppose
+        the appliance keeps drawing ``draw`` for a guard period and only then
+        goes to ``floor`` (its minimum), the rest of the house drawing what
+        it draws now. If the quarter still ends under the limit the appliance
+        is kept on against, nothing has to happen this cycle and the setpoint
+        can follow the usual surplus (its median) instead of this one reading.
+
+        It can wait as well when the minimum would not save the quarter even
+        if it were set this cycle (a kettle on top of a charger: the two do
+        not fit, at any setpoint). Cutting to the minimum now then buys
+        nothing a cut later does not, the burst is usually over first, and
+        what remains as the answer if it is not is switching the appliance
+        off: so that must still fit after the guard period.
+
+        In the first minute the High limit stands in for the projection.
+        """
+        ceiling = proj_remaining if proj_remaining is not None else peak_remaining
+        room = base + ceiling
+        run_on = draw * guard_seconds / seconds_left
+        if run_on + floor * (seconds_left - guard_seconds) / seconds_left <= room:
+            return True
+        return floor > room and run_on <= room
+
     def _shed_can_wait(draw: float, base: float) -> bool:
         """Whether a running appliance's shed can wait another guard period.
 
@@ -774,6 +819,17 @@ def optimize(
                     "but the quarter has room (%.1f A projected); kept on",
                     name, reachable, need, keep_reachable,
                 )
+            elif above_min and not hold_ramp and _cut_can_wait(
+                app.measured_amps
+                if app.measured_amps is not None and app.entity_on else setpoint,
+                min_a, remaining,
+            ):
+                # No room for it this cycle, but it can still make up for
+                # that later in the quarter (see `_cut_can_wait`): no
+                # throttle to min for what may be a kettle. Falls through to
+                # the planned setpoint below, which a short burst does not
+                # move.
+                state.peak_gate_low_cycles = 0
             elif above_min:
                 # Throttle first: the setpoint goes to min this cycle (the
                 # budget is below min, so `scaled_amps` floors there) and
@@ -829,7 +885,21 @@ def optimize(
                     # (Hogeheide, 2026-12-09 11:54).
                     reason = REASON_NOT_CONNECTED
                 else:
-                    reason = REASON_PEAK_BLOCKED
+                    # The peak is the reason only when the mode would start
+                    # it. A charger its mode keeps off anyway keeps that
+                    # reason: otherwise the decision flipped between "below
+                    # breakeven" and "no room under the peak limit" with every
+                    # swing of the house load, a new log entry each time
+                    # (Hogeheide, 2026-12-10 06:02–07:49).
+                    blocked_trace: dict = {}
+                    wanted = _basic_condition(
+                        app, state, _averaged_excess(app, state, excess_amps),
+                        remaining, energy, mode, blocked_trace,
+                    )
+                    reason = (
+                        REASON_PEAK_BLOCKED if wanted
+                        else blocked_trace.get("reason", REASON_NO_SURPLUS)
+                    )
                 decisions.append(ApplianceDecision(
                     app.uid, False, reason, mode=mode,
                     available=reachable if reason != REASON_NOT_CONNECTED else None,
@@ -853,13 +923,47 @@ def optimize(
             active.append(app.uid)
             active_names.append(name)
 
+            planned = False     # the setpoint follows the plan, not this cycle
             if forced_additive:
-                scaled = scaled_amps(min_a, app.max_amps, ramp_budget)
+                budget = ramp_budget
+                # Plan it on the median surplus while the appliance can
+                # still make up for whatever this cycle shows (see
+                # PLAN_BASE_SECONDS). Not when the peak gate has
+                # already spoken, nor on a stale grid reading.
+                if (
+                    app.has_fixed_amps and state.last_fixed_amps is not None
+                    and gate_reason is None and not hold_ramp
+                    and _cut_can_wait(
+                        app.measured_amps
+                        if app.measured_amps is not None and app.entity_on
+                        else state.last_fixed_amps,
+                        min_a, remaining,
+                    )
+                ):
+                    planned = True
+                    budget += _plan_excess(state, excess_amps) - excess_amps
+                scaled = scaled_amps(min_a, app.max_amps, budget)
                 # What it should DRAW; the setpoint that gets it there is
                 # that plus what the appliance runs under its setpoint. Not
                 # at the minimum: a throttle to min is a throttle to min.
                 if scaled > min_a:
                     scaled = min(scaled + gap, float(app.max_amps))
+                # The band: a planned setpoint moves only when it is worth a
+                # write, and does not sprint for the last of the budget.
+                if planned:
+                    last = state.last_fixed_amps
+                    if scaled > last and seconds_left <= PLAN_NO_SPRINT_SECONDS:
+                        # The rate the High limit allows, as a setpoint.
+                        flat = budget - _ramp_ceiling() + peak_remaining + gap
+                        scaled = max(last, min(scaled, flat))
+                    if scaled >= app.max_amps:
+                        pass    # the maximum is always worth reaching
+                    elif scaled > last:
+                        worth = PLAN_RAISE_WORTH_AMPS * DEMAND_QUARTER_SECONDS / seconds_left
+                        if scaled - last < max(PLAN_RAISE_MIN_AMPS, worth):
+                            scaled = last
+                    elif last - scaled < PLAN_LOWER_MIN_AMPS:
+                        scaled = last
                 # Bound by the grid ceiling rather than by max_amps: a lower
                 # setpoint here is the peak asking for it.
                 if ramp_budget < app.max_amps:
@@ -896,7 +1000,10 @@ def optimize(
             # Up on the lower of now and the recent average, down on now:
             # room that has not lasted a few cycles does not move the
             # setpoint, a shortage does at once.
-            if state.last_fixed_amps is not None and scaled > state.last_fixed_amps:
+            if (
+                not planned
+                and state.last_fixed_amps is not None and scaled > state.last_fixed_amps
+            ):
                 dip = _recent_excess(state, excess_amps) - excess_amps
                 if dip < 0:
                     scaled = max(state.last_fixed_amps, scaled + dip)
