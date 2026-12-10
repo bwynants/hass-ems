@@ -129,6 +129,24 @@ def _learn_setpoint_gap(app: ApplianceInput, state: ApplianceState, now) -> floa
     return state.setpoint_gap
 
 
+def _full_and_idle(app: ApplianceInput) -> bool:
+    """A car that is full and has stopped drawing on its own.
+
+    Switched on, a live power reading under NOT_CONSUMING_AMPS, and a state
+    of charge at or over SOC_FULL_PERCENT. Its setpoint then says nothing
+    about what it draws: the budget it is scaled to stays unused, so the
+    setpoint climbed through every quarter and was cut at the boundary, ten
+    writes a quarter for four hours while the car drew nothing (hogeheide,
+    2026-12-10 02:46-07:00 local). The moment it draws again it is steered as usual.
+    """
+    return (
+        app.has_fixed_amps and app.has_power_sensor and app.entity_on
+        and app.measured_live and app.measured_amps is not None
+        and app.measured_amps < NOT_CONSUMING_AMPS
+        and app.soc is not None and app.soc >= SOC_FULL_PERCENT
+    )
+
+
 def force_charge_active(app: ApplianceInput) -> bool:
     """EV rule: the car is plugged in AND its SoC is below the appliance's threshold.
 
@@ -1199,6 +1217,15 @@ def optimize(
                 dip = _recent_excess(state, excess_amps) - excess_amps
                 if dip < 0:
                     scaled = max(state.last_fixed_amps, scaled + dip)
+
+            # A full car that draws nothing: the setpoint stays where it is
+            # (see `_full_and_idle`). The charger stays switched on, so the
+            # car can still take power (preconditioning, the 12 V battery),
+            # and the gap it learnt while tapering off is the car holding
+            # back, not the charger: it is dropped.
+            if state.last_fixed_amps is not None and _full_and_idle(app):
+                scaled = state.last_fixed_amps
+                state.setpoint_gap = 0.0
 
             # Command the setpoint if a fixed_amps entity is configured.
             commanded = None

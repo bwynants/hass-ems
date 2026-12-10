@@ -66,6 +66,8 @@ The projection exists because the High limit alone acts too late: a base-load st
 
 **The setpoint gap.** A charger draws less than the current it is allowed (a Peblar at a 12.5 A limit measured 11.3 A). EMS learns that gap from the power sensor and adds it to the setpoint, so the appliance draws what was budgeted. It is capped at 2 A (`SETPOINT_GAP_MAX_AMPS`): a car that holds back on its own, at its own limit or nearly full, does not wind the setpoint up. Needs a power sensor; without one nothing is corrected.
 
+**A full car keeps its setpoint.** When the car's SoC is 95 % or more and it draws less than 0.5 A, the setpoint is left where it is and the learnt gap is dropped. The charger stays switched on, so the car can still take power (preconditioning, its 12 V battery). Before this, the unused budget made the setpoint climb through every quarter and drop at the boundary: about ten writes a quarter while the car drew nothing. As soon as the car draws again, the setpoint is steered as usual. Needs a power sensor and an `ev_soc_sensor`.
+
 **Several appliances on grid power share the room, minimum first.** Priority decides who gets what is left, not who runs:
 
 - Every appliance that runs on grid power (`forced`, a force-charged car, `off_peak` at night) has its **minimum set aside**, plus 0.5 A (`RESERVE_MARGIN_AMPS`), before any setpoint is raised. A charger first in priority leaves a second one its minimum and takes the rest; without this it took everything and the second stayed blocked beside unused room.

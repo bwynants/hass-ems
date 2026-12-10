@@ -1589,6 +1589,57 @@ def test_setpoint_is_cut_at_once_when_the_quarter_cannot_wait():
     assert r.fixed_amps_commands == [SetFixedAmps("a", 6.0)]
 
 
+def _full_car(**kw):
+    base = dict(fixed_amps_value=11.5, entity_on=True, has_power_sensor=True,
+                measured_amps=0.0, soc=100.0)
+    base.update(kw)
+    return _charger(**base)
+
+
+def test_full_idle_car_keeps_its_setpoint():
+    # Car full, drawing nothing (hogeheide, 2026-12-10 02:46-07:00 local): the
+    # budget has 1.5 A to spare at the start of a quarter and nothing late
+    # in it, and before the freeze the setpoint went up with the first and
+    # was cut with the second, every quarter. Now neither is written, and
+    # the gap learnt while tapering is dropped.
+    for now, proj in ((T0 + timedelta(seconds=300), None), (T_LATE, _proj(2.0))):
+        states = _running(last=11.5)
+        states["a"].setpoint_gap = 2.0
+        app = _full_car()
+        for _ in range(18):
+            record_excess([app], states, BASE_A + 11.5)
+        r = optimize([app], states, excess_amps=BASE_A + 11.5, peak_amps=PEAK_A,
+                     energy=_energy(), now=now, proj_amps=proj)
+        assert r.active == ["a"]
+        assert r.fixed_amps_commands == []
+        assert states["a"].setpoint_gap == 0.0
+
+
+def test_full_car_that_draws_again_is_steered():
+    # The same full car waking up (preconditioning, 10 A) with the quarter
+    # nearly used up: it is steered as usual, the cut is written at once.
+    states = _running(last=11.5)
+    app = _full_car(measured_amps=10.0)
+    for _ in range(18):
+        record_excess([app], states, BASE_A + 1.5)
+    r = optimize([app], states, excess_amps=BASE_A + 1.5, peak_amps=PEAK_A,
+                 energy=_energy(), now=T_LATE, proj_amps=_proj(2.0))
+    assert r.fixed_amps_commands and r.fixed_amps_commands[0].value < 11.5
+
+
+def test_car_not_yet_full_is_not_frozen():
+    # Drawing nothing below SOC_FULL_PERCENT is not "full": the setpoint is
+    # still steered (and the not-consuming check watches it).
+    states = _running(last=11.5)
+    app = _full_car(soc=80.0)
+    for _ in range(18):
+        record_excess([app], states, BASE_A + 11.5)
+    r = optimize([app], states, excess_amps=BASE_A + 11.5, peak_amps=PEAK_A,
+                 energy=_energy(), now=T0 + timedelta(seconds=300))
+    # The unused budget shows as room, and the setpoint goes after it.
+    assert r.fixed_amps_commands and r.fixed_amps_commands[0].value > 11.5
+
+
 def _steady_quarter(aim_safety=None, gap=0.0, quarters=1, shed_safety=0.2, base_kw=0.7):
     """Closed loop, 10 s cycles: a forced charger on a steady base load.
 
