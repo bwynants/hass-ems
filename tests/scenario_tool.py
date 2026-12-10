@@ -167,6 +167,72 @@ def simulate_base_load_step() -> list[dict]:
     return records
 
 
+def simulate_two_chargers() -> list[dict]:
+    """One quarter: two cars in forced mode, the second plugging in at minute 3.
+
+    The same closed loop as above on a 5.0 kW High limit (shed 4.8, aim 4.9)
+    and a 0.7 kW base load: 18.7 A of room, less than the first car's maximum
+    plus the second's minimum. The first makes room, the second starts, and
+    a 2 kW kettle between minutes 8 and 9 sheds neither.
+    """
+    voltage = 230.0
+    high_kw, shed_kw, aim_kw = 5.0, 4.8, 4.9
+    start = datetime(2026, 12, 1, 19, 0, tzinfo=timezone.utc)
+    states: dict = {}
+    energy = EnergyInput(
+        grid_w=None, solar_w=0.0, house_load_w=0.0, voltage=voltage, off_peak=True,
+        cost_peak=0.40, cost_offpeak=0.20, gain_peak=0.10, gain_offpeak=0.10,
+    )
+    records = []
+    cars = {"car1": dict(setpoint=6.0, on=False), "car2": dict(setpoint=6.0, on=False)}
+    used_ws = 0.0
+    cycles = DEMAND_QUARTER_SECONDS // CONTROLLER_UPDATE_INTERVAL
+    for i in range(cycles):
+        seconds = i * CONTROLLER_UPDATE_INTERVAL
+        now = start + timedelta(seconds=seconds)
+        base_w = 2700.0 if 480 <= seconds < 540 else 700.0
+        draw = {uid: car["setpoint"] if car["on"] else 0.0 for uid, car in cars.items()}
+        grid_w = base_w + sum(draw.values()) * voltage
+        energy.grid_w = grid_w
+        left = DEMAND_QUARTER_SECONDS - seconds
+
+        def rest(limit_kw, boundary=None):
+            if seconds < 60:
+                return boundary
+            kw = max((limit_kw * DEMAND_QUARTER_SECONDS - used_ws / 1000.0) / left, 0.0)
+            return kw * 1000 / voltage
+
+        ceilings = dict(
+            proj_amps=rest(shed_kw),
+            aim_amps=rest(aim_kw, boundary=aim_kw * 1000 / voltage),
+            high_proj_amps=rest(high_kw),
+        )
+        apps = [
+            ApplianceInput(
+                uid=uid, name=uid, priority=n + 1, min_amps=6, max_amps=16,
+                mode=MODE_FORCED, has_fixed_amps=True,
+                fixed_amps_value=car["setpoint"] if car["on"] else 6.0,
+                fixed_amps_hold_seconds=120, partial_min_excess_amps=4.0,
+                hysteresis_seconds=120, averaging_window_seconds=180,
+                connected=uid == "car1" or seconds >= 180, entity_on=car["on"],
+                measured_amps=draw[uid], has_power_sensor=True,
+            )
+            for n, (uid, car) in enumerate(cars.items())
+        ]
+        excess = -grid_w / voltage + sum(draw.values())
+        record_excess(apps, states, excess)
+        args = (apps, states, excess, high_kw * 1000 / voltage, energy, now)
+        snapshot = replay.snapshot_optimize(*args, **ceilings)
+        result = optimize(*args, **ceilings)
+        records.append(replay.with_result(snapshot, result))
+        used_ws += grid_w * CONTROLLER_UPDATE_INTERVAL
+        for uid, car in cars.items():
+            car["on"] = uid in result.active
+        for cmd in result.fixed_amps_commands:
+            cars[cmd.uid]["setpoint"] = cmd.value
+    return records
+
+
 def main(argv) -> int:
     if len(argv) >= 2 and argv[1] == "cut" and len(argv) == 6:
         return cut(*argv[2:6])
@@ -179,6 +245,9 @@ def main(argv) -> int:
     if len(argv) == 2 and argv[1] == "synth":
         target = SCENARIOS / "synthetic_base_load_step.jsonl"
         write(target, simulate_base_load_step())
+        print(f"wrote {target}")
+        target = SCENARIOS / "synthetic_two_chargers.jsonl"
+        write(target, simulate_two_chargers())
         print(f"wrote {target}")
         return 0
     print(__doc__)

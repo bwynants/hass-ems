@@ -73,7 +73,7 @@ On the appliance's device (only for appliances with a car battery sensor):
 |---|---|
 | **Sun hold-back** (select) | `off`, `shadow` or `on` |
 | **Charge target** (number, %) | What the car should reach |
-| **Expected sun for the car** (sensor, kWh) | The estimate. Attributes: `status` (`ok`, `off`, `no_capacity`, `no_forecast`, `learning`), `active`, `grid_charge_until`, `need_kwh`, `needed_by`, `hours` (the hour-by-hour working) and `review` |
+| **Expected sun for the car** (sensor, kWh) | The estimate. Attributes: `status` (`ok`, `off`, `no_capacity`, `no_forecast`, `learning`; with `no_capacity` the estimate is still shown, only `grid_charge_until` is missing, e.g. while no car is plugged in), `active`, `grid_charge_until`, `need_kwh`, `needed_by`, `hours` (the hour-by-hour working) and `review` |
 
 The [dashboard card](dashboard-card.md) has a "Sun hold-back" block on the appliance: the off / shadow / on buttons, the reason when there is no plan, and the plan's figures (expected sun, grid charge until, charge target, needed to target, battery, car needed by). "Details" unfolds the hour-by-hour working and the daily review.
 

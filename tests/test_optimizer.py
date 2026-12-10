@@ -6,6 +6,7 @@ from ems_core.optimizer import (
     optimize, critical_shed, record_excess, force_charge_active, effective_mode,
     not_consuming,
 )
+import pytest
 from ems_core.const import (
     NOT_CONSUMING_GRACE_SECONDS, SOC_FULL_PERCENT, PEAK_GATE_SHED_CYCLES,
     PEAK_CUT_HOLD_SECONDS, FIXED_AMPS_MAX_STEP_UP, PEAK_SHED_GUARD_SECONDS,
@@ -18,6 +19,7 @@ from ems_core.models import (
 from ems_core.optimizer import quarter_id
 from ems_core.const import (
     MODE_FORCED, MODE_PARTIAL_SOLAR, MODE_FULL_SOLAR, MODE_OFF_PEAK, MODE_UNMANAGED,
+    RESERVE_MARGIN_AMPS,
 )
 
 T0 = datetime(2026, 7, 1, 8, 0, 0)
@@ -987,15 +989,24 @@ def test_forced_scales_to_the_full_high_ceiling():
 
 def test_forced_additive_split_seen_by_second_appliance():
     # The forced solar/grid split must leave the correct budgets for the NEXT
-    # appliance: forced draws 16 (10 solar + 6 grid of the 10 headroom), so a
-    # second forced appliance sees 0 solar + 4 grid < min 6 -> capped off.
+    # appliance: with 10 solar + 2 grid there is no room for two minimums, so
+    # the first takes the 12 and the second sees 0 solar + 0 grid -> off.
     f1 = _app(name="f1", uid="f1", priority=1, mode=MODE_FORCED, min_amps=6,
-              max_amps=16, has_fixed_amps=True, fixed_amps_value=16.0)
+              max_amps=16, has_fixed_amps=True, fixed_amps_value=16.0,
+              fixed_amps_step=0.1)
     f2 = _app(name="f2", uid="f2", priority=50, mode=MODE_FORCED, min_amps=6)
     states = {}
-    res = optimize([f1, f2], states, excess_amps=10.0, peak_amps=10.0,
+    res = optimize([f1, f2], states, excess_amps=10.0, peak_amps=2.0,
                    energy=_energy(), now=T0)
     assert res.active == ["f1"]
+    # Room for both minimums (10 solar + 10 grid): the first leaves the
+    # second its minimum plus the margin and both start.
+    states1 = {}
+    res1 = optimize([f1, f2], states1, excess_amps=10.0, peak_amps=10.0,
+                    energy=_energy(), now=T0)
+    assert res1.active == ["f1", "f2"]
+    assert res1.fixed_amps_commands[0].value == pytest.approx(
+        20.0 - 6.0 - RESERVE_MARGIN_AMPS, abs=0.11)
     # With more headroom the second one fits again (0 solar + 10 grid >= 6).
     states2 = {}
     res2 = optimize([f1, f2], states2, excess_amps=10.0, peak_amps=16.0,
@@ -1973,3 +1984,290 @@ def test_lockout_is_cleared_by_a_quarter_change_even_while_on():
                  now=T0, proj_amps=_proj(9.0))
     assert r.active == ["a"]
     assert states["a"].peak_shed_quarter is None
+
+
+# ---- two appliances sharing the quarter --------------------------------------
+
+def _shared_quarters(high_kw, specs, quarters=3, base_kw=0.7, gap=1.4):
+    """Closed loop, 10 s cycles: several forced appliances on one connection.
+
+    ``specs`` are dicts with ``name``, ``priority``, ``throttle`` (a charger
+    with a setpoint, 6-16 A, drawing ``gap`` under it) or not (an 8 A plug),
+    and optionally ``on`` (False: starts off). ``base_kw`` may be a function
+    of the seconds since the start. The limits: aim ``high_kw - 0.1``, shed
+    ``high_kw - 0.2``. Returns per quarter ``{"end": kW, name: {...}}`` with
+    per appliance ``writes``, ``switches``, ``on`` (at the end) and ``low`` /
+    ``high`` (setpoint range while on).
+    """
+    from ems_core.demand import compute_demand
+    volt = 230.0
+    base_at = base_kw if callable(base_kw) else (lambda _t: base_kw)
+    states, setpoint, on = {}, {}, {}
+    for spec in specs:
+        name = spec["name"]
+        on[name] = spec.get("on", True)
+        setpoint[name] = 6.0
+        states[name] = ApplianceState(
+            is_on=on[name], last_change=T0 - timedelta(hours=1),
+            last_fixed_amps=6.0 if spec["throttle"] and on[name] else None,
+            last_fixed_amps_change=T0 - timedelta(hours=1))
+
+    def draw(spec):
+        if not on[spec["name"]]:
+            return 0.0
+        return max(setpoint[spec["name"]] - gap, 0.0) if spec["throttle"] else 8.0
+
+    def amps(kw):
+        return None if kw is None else kw * 1000 / volt
+
+    out = []
+    for q in range(quarters):
+        energy_kws = 0.0
+        stats = {s["name"]: dict(writes=0, switches=0, low=99.0, high=0.0) for s in specs}
+        for sec in range(0, 900, 10):
+            t = q * 900 + sec
+            base = base_at(t)
+            total = base + sum(draw(s) for s in specs) * volt / 1000
+            d = compute_demand(
+                current_so_far=energy_kws / 900, power_consumed=total,
+                month_max_src=high_kw + 0.3, minimal=0.0, high_safety=0.3,
+                crit_safety=0.2, seconds_done=sec, minute_in_quarter=sec // 60,
+                high_on=False, critical_on=False, shed_safety=0.2,
+                aim_safety=0.1, sheddable_on=True,
+            )
+            apps = [
+                _app(name=s["name"], priority=s["priority"], mode=MODE_FORCED,
+                     min_amps=6 if s["throttle"] else 8,
+                     max_amps=16 if s["throttle"] else 8,
+                     has_fixed_amps=s["throttle"],
+                     fixed_amps_value=setpoint[s["name"]] if s["throttle"] else None,
+                     fixed_amps_hold_seconds=0, hysteresis_seconds=0,
+                     measured_amps=draw(s), entity_on=on[s["name"]],
+                     has_power_sensor=True, fixed_amps_step=0.1)
+                for s in specs
+            ]
+            excess = -base * 1000 / volt
+            record_excess(apps, states, excess)
+            r = optimize(apps, states, excess_amps=excess, peak_amps=amps(high_kw),
+                         energy=_energy(), now=T0 + timedelta(seconds=t),
+                         proj_amps=amps(d.projected_ceiling),
+                         aim_amps=amps(d.aim_ceiling),
+                         high_proj_amps=amps(d.high_ceiling))
+            for cmd in r.fixed_amps_commands:
+                setpoint[cmd.uid] = cmd.value
+                stats[cmd.uid]["writes"] += 1
+            for s in specs:
+                name = s["name"]
+                now_on = name in r.active
+                stats[name]["switches"] += now_on != on[name]
+                on[name] = now_on
+                if now_on and s["throttle"]:
+                    stats[name]["low"] = min(stats[name]["low"], setpoint[name])
+                    stats[name]["high"] = max(stats[name]["high"], setpoint[name])
+            energy_kws += (base + sum(draw(s) for s in specs) * volt / 1000) * 10
+        for name in stats:
+            stats[name]["on"] = on[name]
+        out.append({"end": energy_kws / 900, **stats})
+    return out
+
+
+def _car(name, priority, **kw):
+    return dict(name=name, priority=priority, throttle=True, **kw)
+
+
+def _plug8(name, priority, **kw):
+    return dict(name=name, priority=priority, throttle=False, **kw)
+
+
+def test_two_chargers_share_when_the_first_cannot_have_it_all():
+    # 5.0 kW High, 0.7 kW house: 18.7 A of room. The first charger alone
+    # would take 16 and leave 2.7 — under the second's minimum. It leaves
+    # the second its minimum instead and both charge, at the aim limit.
+    quarters = _shared_quarters(5.0, [_car("a", 1), _car("b", 2)])
+    for q in quarters:
+        assert q["a"]["switches"] == q["b"]["switches"] == 0
+        assert q["a"]["on"] and q["b"]["on"]
+        assert abs(q["end"] - 4.9) < 0.06
+    last = quarters[-1]
+    assert last["a"]["low"] > last["b"]["high"]     # the first has the rest
+    assert last["a"]["writes"] + last["b"]["writes"] <= 3
+
+
+def test_second_charger_takes_what_the_first_leaves_at_its_maximum():
+    quarters = _shared_quarters(6.5, [_car("a", 1), _car("b", 2)])
+    last = quarters[-1]
+    assert last["a"]["low"] == 16.0
+    assert abs(last["end"] - 6.4) < 0.06
+
+
+def test_first_charger_makes_room_for_a_second_that_plugs_in():
+    quarters = _shared_quarters(5.0, [_car("a", 1), _car("b", 2, on=False)])
+    assert quarters[0]["b"]["switches"] == 1 and quarters[0]["b"]["on"]
+    assert quarters[0]["a"]["switches"] == 0
+    for q in quarters[1:]:
+        assert q["a"]["switches"] == q["b"]["switches"] == 0
+        assert abs(q["end"] - 4.9) < 0.06
+
+
+def test_lower_priority_charger_goes_first_when_two_minimums_do_not_fit():
+    # 3.2 kW High: 10.9 A of room, two minimums need 12.
+    quarters = _shared_quarters(3.2, [_car("a", 1), _car("b", 2)], gap=0.0)
+    assert not quarters[0]["b"]["on"]
+    for q in quarters:
+        assert q["a"]["on"] and q["a"]["switches"] == 0
+        assert q["end"] < 3.2
+    assert sum(q["b"]["switches"] for q in quarters) == 1   # shed, not restarted
+
+
+def test_plug_ahead_of_a_charger_is_not_shed_for_it():
+    # The charger steers to the limit the plug is judged on. Steering to the
+    # aim limit above it had the plug shed every quarter while the charger,
+    # after it in priority, kept running.
+    quarters = _shared_quarters(5.0, [_plug8("p", 1), _car("a", 2)])
+    for q in quarters:
+        assert q["p"]["on"] and q["p"]["switches"] == 0
+        assert q["a"]["on"] and q["a"]["switches"] == 0
+        assert 4.7 < q["end"] < 4.85            # the shed limit is 4.8
+
+
+def test_charger_ahead_of_a_plug_leaves_it_its_draw():
+    quarters = _shared_quarters(5.0, [_car("a", 1), _plug8("p", 2)])
+    for q in quarters:
+        assert q["p"]["on"] and q["p"]["switches"] == 0
+        assert q["a"]["on"] and q["a"]["switches"] == 0
+        assert 4.7 < q["end"] < 4.85
+
+
+def test_charger_after_a_plug_is_shed_before_the_plug():
+    # A load that stays (2.2 kW from minute 5): room for the plug and under
+    # the charger's minimum. The charger goes, the plug stays.
+    quarters = _shared_quarters(
+        5.0, [_plug8("p", 1), _car("a", 2)], quarters=2,
+        base_kw=lambda t: 0.7 if t < 300 else 2.2)
+    assert quarters[0]["p"]["on"] and quarters[0]["p"]["switches"] == 0
+    assert not quarters[0]["a"]["on"]
+    assert quarters[0]["end"] < 5.0
+    assert quarters[1]["p"]["on"] and quarters[1]["p"]["switches"] == 0
+
+
+def test_two_chargers_ride_out_a_kettle_together():
+    quarters = _shared_quarters(
+        5.0, [_car("a", 1), _car("b", 2)], quarters=2,
+        base_kw=lambda t: 0.7 + (2.0 if 300 <= t < 360 else 0.0))
+    for q in quarters:
+        assert q["a"]["switches"] == q["b"]["switches"] == 0
+        assert q["end"] < 4.95
+
+
+def test_second_charger_is_not_restarted_into_a_quarter_without_room():
+    # A load that stays leaves room for one charger and a bit: the second is
+    # shed, and it is not started again in the first minute of the next
+    # quarter on the High limit alone (that ended quarters at 4.99 kW).
+    quarters = _shared_quarters(
+        5.0, [_car("a", 1), _car("b", 2)], quarters=3, gap=0.0,
+        base_kw=lambda t: 0.7 if t < 300 else 2.2)
+    assert sum(q["b"]["switches"] for q in quarters) == 1
+    assert not quarters[-1]["b"]["on"]
+    for q in quarters:
+        assert q["a"]["on"] and q["a"]["switches"] == 0
+        assert q["end"] < 4.96
+
+
+# ---- two appliances sharing the surplus ---------------------------------------
+
+def _solar_hour(surplus, modes=(MODE_FULL_SOLAR, MODE_FULL_SOLAR), on=(False, False),
+                minutes=60):
+    """Closed loop, 10 s cycles: two chargers (6-16 A) on a solar surplus.
+
+    ``surplus`` is the surplus before the two draw anything, in amps (may be
+    a function of the seconds since the start). No peak limit. Returns
+    ``{"import": Ah, "export": Ah, "a": {...}, "b": {...}}`` with per
+    appliance ``switches``, ``writes``, ``on`` (at the end) and ``amps`` (the
+    last setpoint).
+    """
+    names = ["a", "b"]
+    states = {
+        n: ApplianceState(is_on=o, last_change=T0 - timedelta(hours=1),
+                          last_fixed_amps=6.0 if o else None,
+                          last_fixed_amps_change=T0 - timedelta(hours=1))
+        for n, o in zip(names, on)
+    }
+    setpoint = {n: 6.0 for n in names}
+    is_on = dict(zip(names, on))
+    stats = {n: dict(switches=0, writes=0) for n in names}
+    imported = exported = 0.0
+    for sec in range(0, minutes * 60, 10):
+        sun = surplus(sec) if callable(surplus) else surplus
+        apps = [
+            _app(name=n, priority=i + 1, mode=m, min_amps=6, max_amps=16,
+                 has_fixed_amps=True, fixed_amps_value=setpoint[n],
+                 measured_amps=setpoint[n] if is_on[n] else 0.0,
+                 entity_on=is_on[n], has_power_sensor=True, fixed_amps_step=0.1)
+            for i, (n, m) in enumerate(zip(names, modes))
+        ]
+        record_excess(apps, states, sun)
+        r = optimize(apps, states, excess_amps=sun, peak_amps=None,
+                     energy=_energy(solar_w=3000.0), now=T0 + timedelta(seconds=sec))
+        for cmd in r.fixed_amps_commands:
+            setpoint[cmd.uid] = cmd.value
+            stats[cmd.uid]["writes"] += 1
+        for n in names:
+            now_on = n in r.active
+            stats[n]["switches"] += now_on != is_on[n]
+            is_on[n] = now_on
+        net = sun - sum(setpoint[n] for n in names if is_on[n])
+        imported += max(-net, 0.0) * 10 / 3600
+        exported += max(net, 0.0) * 10 / 3600
+    for n in names:
+        stats[n].update(on=is_on[n], amps=setpoint[n])
+    return {"import": imported, "export": exported, **stats}
+
+
+def test_two_solar_chargers_share_the_surplus_minimum_first():
+    # 14 A of sun: the first took it all and the second stayed off. Now the
+    # first leaves the second its minimum; nothing is imported or exported.
+    hour = _solar_hour(14.0)
+    assert hour["a"]["on"] and hour["b"]["on"]
+    assert hour["a"]["switches"] == hour["b"]["switches"] == 1
+    assert hour["a"]["amps"] + hour["b"]["amps"] == pytest.approx(14.0, abs=0.11)
+    assert hour["b"]["amps"] == pytest.approx(6.5, abs=0.11)
+    assert hour["import"] < 0.01 and hour["export"] < 0.1
+
+
+def test_second_solar_charger_uses_what_the_first_cannot():
+    # 18 A: more than the first's 16 A, less than 16 + a minimum. 2 A went
+    # to the grid; now both run.
+    hour = _solar_hour(18.0)
+    assert hour["a"]["on"] and hour["b"]["on"]
+    assert hour["import"] < 0.01 and hour["export"] < 0.1
+
+
+def test_full_solar_does_not_import_for_a_second_charger():
+    # Both on, the sun covers one minimum and a bit. The second stayed on at
+    # its minimum on imported power (its run condition looked at the surplus
+    # of the whole house); it is the one that stops.
+    hour = _solar_hour(10.0, on=(True, True))
+    assert hour["a"]["on"] and hour["a"]["switches"] == 0
+    assert not hour["b"]["on"] and hour["b"]["switches"] == 1
+    # One hysteresis window (120 s) at 2 A short, nothing after.
+    assert hour["import"] < 0.1
+
+
+def test_second_solar_charger_does_not_start_into_the_first_ones_ramp():
+    # The sun steps from 8 to 15 A. The first's setpoint follows after its
+    # hold window; meanwhile the second saw 7 A free, started, and then ran
+    # on imported power for the rest of the hour.
+    hour = _solar_hour(lambda t: 8.0 if t < 600 else 15.0)
+    assert hour["a"]["on"] and hour["b"]["on"]
+    assert hour["import"] < 0.05
+
+
+def test_partial_solar_shares_and_judges_the_second_on_its_own_share():
+    both = (MODE_PARTIAL_SOLAR, MODE_PARTIAL_SOLAR)
+    hour = _solar_hour(14.0, modes=both)
+    assert hour["a"]["on"] and hour["b"]["on"]
+    assert hour["import"] < 0.01
+    # 9 A: one minimum, and 3 A beside it — under the second's 4 A threshold.
+    hour = _solar_hour(9.0, modes=both)
+    assert hour["a"]["on"] and not hour["b"]["on"]
+    assert hour["import"] < 0.01

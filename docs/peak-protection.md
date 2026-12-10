@@ -53,6 +53,8 @@ The projection exists because the High limit alone acts too late: a base-load st
 - Its setpoint steers the quarter to the **aim limit** (`peak_aim_safety` under High). In the first minute, without a projection, it holds the aim limit as a flat rate, so the setpoint carries over the quarter boundary.
 - Whether it may **stay on** is judged on the projection to the **High limit**, not the shed limit.
 - An **on/off appliance** has nothing to lower and keeps the shed limit.
+- While an on/off appliance runs on grid power **beside** it, the appliance with a setpoint steers to the shed limit too and is judged on it. Steering to the aim limit above it would use up the room the on/off appliance is judged on.
+- A **start** is always judged on the shed limit (the aim limit in the first minute of a quarter), never on the High limit.
 
 **The setpoint is planned, not chased.** While such an appliance runs on grid power its setpoint follows what the house *usually* draws: the median of the last three minutes (`PLAN_BASE_SECONDS`), not the reading of this cycle.
 
@@ -63,6 +65,13 @@ The projection exists because the High limit alone acts too late: a base-load st
 - This holds only while the appliance can still make up for it: as long as running on for another minute and acting then would still end the quarter under the High limit. Past that point the current reading decides and the cut is immediate, as before.
 
 **The setpoint gap.** A charger draws less than the current it is allowed (a Peblar at a 12.5 A limit measured 11.3 A). EMS learns that gap from the power sensor and adds it to the setpoint, so the appliance draws what was budgeted. It is capped at 2 A (`SETPOINT_GAP_MAX_AMPS`): a car that holds back on its own, at its own limit or nearly full, does not wind the setpoint up. Needs a power sensor; without one nothing is corrected.
+
+**Several appliances on grid power share the room, minimum first.** Priority decides who gets what is left, not who runs:
+
+- Every appliance that runs on grid power (`forced`, a force-charged car, `off_peak` at night) has its **minimum set aside**, plus 0.5 A (`RESERVE_MARGIN_AMPS`), before any setpoint is raised. A charger first in priority leaves a second one its minimum and takes the rest; without this it took everything and the second stayed blocked beside unused room.
+- An appliance that is **off** gets that only when its minimum still fits beside the minimums of the appliances ahead of it. Those lower their setpoint first; it starts once the room is really there.
+- When the minimums do **not** fit, the appliance last in priority goes first: it is throttled to its minimum and then shed. An appliance is not shed while one after it in priority is still on.
+- A short burst sheds neither: the appliances wait it out together, as a single one does.
 
 **Base load counts.** The import the house is already drawing counts against the ceiling in every mode. A charger in `off_peak`, `partial_solar` or `full_solar` is blocked, or once running throttled and then shed, when the base load plus its minimum would exceed the limit, exactly as a `forced` one is. An appliance's own draw is not counted twice.
 

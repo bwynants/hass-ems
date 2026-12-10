@@ -24,7 +24,10 @@ Each appliance gets a **Select** entity to change its mode from the HA UI. Modes
 
 ## Rules that apply in every mode
 
-- **Priority.** Appliances are served in priority order (lower number first). Each takes what it can use from the surplus; the next gets what is left.
+- **Priority.** Appliances are served in priority order (lower number first). Each first gets its **minimum**, in priority order; what is left goes to the first in priority, then the next.
+  - A charger first in priority leaves a running second one its minimum plus 0.5 A, and takes the rest. It also makes room for a second one that is off, once the averaged surplus covers both minimums; that one starts when the room is really there.
+  - When the surplus no longer covers the minimums, the **last in priority stops**. Its run condition is judged on the averaged surplus less the minimums of the appliances ahead of it, so a second `full_solar` charger does not stay on at its minimum on imported power, and a second `partial_solar` one needs its threshold from its own share.
+  - On grid power under the peak limit the same holds, with the room under the limit in place of the surplus; see [peak protection](peak-protection.md).
 - **Switch delay.** After a change, an appliance holds its on/off state for its `hysteresis_seconds` (default 120) before it may change again.
 - **Start margin.** An appliance that is off starts only once `min_amps` + 0.5 A is available; once on it stays on down to `min_amps`.
 - **Averaging.** The surplus a mode judges on is averaged over the appliance's `averaging_window_seconds` (default 180), so a passing cloud or a kettle does not flip it.

@@ -8,6 +8,7 @@ touch no Home Assistant APIs.
 """
 from __future__ import annotations
 
+import dataclasses
 from datetime import timedelta
 import logging
 import statistics
@@ -35,7 +36,7 @@ from .const import (
     REASON_PEAK_SHED_DEFERRED, REASON_PEAK_SHED_PENDING,
     REASON_PEAK_BLOCKED, REASON_PEAK_SHED, REASON_PEAK_LOCKOUT,
     REASON_CRITICAL_THROTTLE, REASON_CRITICAL_OFF, REASON_MEASUREMENT_LOST,
-    REASON_SUN_HOLDBACK,
+    REASON_SUN_HOLDBACK, RESERVE_MARGIN_AMPS,
 )
 from .models import (
     ApplianceInput, ApplianceState, EnergyInput,
@@ -343,8 +344,12 @@ def _should_run(
     now,
     mode: str,
     trace: dict | None = None,
+    avg_offset: float = 0.0,
 ) -> bool:
     """Run condition plus the on/off hysteresis; mutates ``state``.
+
+    ``avg_offset`` comes off the averaged surplus: what the appliances
+    ahead of this one need at their minimum (see the sharing in ``optimize``).
 
     ``trace`` (optional) receives ``"reason"`` — why the appliance ends up on
     or off — and, while the hysteresis holds a wanted change back,
@@ -358,7 +363,7 @@ def _should_run(
         return False
 
     name = app.name
-    avg_excess = _averaged_excess(app, state, cycle_excess)
+    avg_excess = _averaged_excess(app, state, cycle_excess) - avg_offset
     _LOGGER.debug(
         "evaluating %s: avg_excess=%s, remaining=%s, is_on=%s, last_change=%s",
         name, avg_excess, remaining_amps, state.is_on, state.last_change,
@@ -393,6 +398,21 @@ def _should_run(
     state.last_change = now
     _LOGGER.debug("%s transitioning to %s", name, "on" if condition_met else "off")
     return condition_met
+
+
+def _on_grid_power(app: ApplianceInput, energy: EnergyInput) -> bool:
+    """Whether the appliance's mode runs it on grid power up to the peak
+    limit this cycle: ``forced`` (the car-SoC override included), or
+    ``off_peak`` on the cheap tariff after sundown and not held back."""
+    if app.mode == MODE_UNMANAGED:
+        return False
+    if app.mode == MODE_FORCED or force_charge_active(app):
+        return True
+    return (
+        app.mode == MODE_OFF_PEAK and energy.off_peak
+        and energy.solar_w <= SUNDOWN_SOLAR_W
+        and not held_back_for_sun(app)
+    )
 
 
 def optimize(
@@ -613,6 +633,130 @@ def optimize(
     # demand feature (an instantaneous ceiling) on.
     this_quarter = quarter_id(now) if peak_remaining is not None else None
 
+    # Sharing the grid room between appliances. The loop below hands it out
+    # in priority order, and left to itself the first appliance with a
+    # setpoint takes all of it: a second charger was pushed out and then
+    # blocked while 0.85 kW of the quarter stayed unused (simulated,
+    # 2026-12-10). So before anything is handed out, every appliance that
+    # runs on grid power gets its MINIMUM set aside, in priority order:
+    #   * one that is running, always — whether it can stay is its own
+    #     gate's call, on the real budget;
+    #   * one that is off, when its minimum (plus the start margin) still
+    #     fits beside the minimums of those ahead of it. The appliances
+    #     ahead lower their setpoint first; it starts once the room is
+    #     really there.
+    # `reserve_below[uid]` is what the appliances after `uid` have set aside:
+    # it comes off the budget its setpoint is scaled to, never off what its
+    # own gate judges on (the higher priority keeps the first claim on its
+    # minimum). `lower_running[uid]`: an appliance after it is on — that one
+    # gives way first (see the gate).
+    reserve_below: dict[str, float] = {}
+    lower_running: dict[str, bool] = {}
+    reserved: set[str] = set()      # uids whose minimum is set aside
+    # What the appliances handled so far draw above their minimum on grid
+    # power with a setpoint: room they give up when asked. A running
+    # appliance whose minimum is set aside is judged with it — the question
+    # for it is whether the minimums fit, not whether the appliance ahead
+    # has already come down this cycle.
+    give = 0.0
+    # An on/off appliance on grid power is running or about to: it is
+    # judged on the shed limit and cannot be throttled, so the appliances
+    # with a setpoint steer to that limit too and are judged on it. Steering
+    # to the aim limit above it took the plug's room away and had it shed
+    # every quarter, whatever its priority.
+    mixed = False
+    if peak_amps is not None:
+        start_proj = proj_amps if proj_amps is not None else aim_amps
+        fit_room = excess_amps + max(
+            peak_amps if start_proj is None else min(peak_amps, start_proj), 0.0
+        )
+        claimed = 0.0
+        set_aside: list[tuple[str, float, bool]] = []
+        for app in sorted_apps:
+            if app.mode == MODE_UNMANAGED or not app.connected:
+                continue
+            st = states.get(app.uid)
+            is_on = st is not None and st.is_on
+            amount = 0.0
+            if _on_grid_power(app, energy):
+                floor = float(app.min_amps)
+                if (
+                    not app.has_fixed_amps and is_on and app.entity_on
+                    and app.measured_amps is not None
+                ):
+                    floor = max(floor, app.measured_amps)
+                locked = (
+                    st is not None and not is_on
+                    and st.peak_shed_quarter == this_quarter
+                )
+                fits = claimed + floor + ON_OFF_HYSTERESIS_AMPS + RESERVE_MARGIN_AMPS <= fit_room
+                if is_on or (fits and not locked):
+                    amount = floor + RESERVE_MARGIN_AMPS
+                    claimed += floor
+                    reserved.add(app.uid)
+                    if not app.has_fixed_amps:
+                        mixed = True
+            set_aside.append((app.uid, amount, is_on))
+        below, running_below = 0.0, False
+        for uid, amount, is_on in reversed(set_aside):
+            reserve_below[uid] = below
+            lower_running[uid] = running_below
+            below += amount
+            running_below = running_below or is_on
+
+    # The same for the appliances that run on the surplus (the solar modes,
+    # and `off_peak` by day), with the surplus as the room. Without it the
+    # first one took the whole surplus and the next either stayed off beside
+    # power going to the grid, or — once on, its run condition looking at
+    # the surplus of the whole house — stayed on at its minimum on imported
+    # power: two `full_solar` chargers on a steady 10 A surplus imported 6 A
+    # for as long as it lasted (simulated, 2026-12-10).
+    #   * `solar_claimed_above[uid]`: the minimums of the solar appliances
+    #     ahead of it. It comes off the AVERAGED surplus its run condition
+    #     is judged on, so the last in priority is the one that stops when
+    #     the minimums no longer fit.
+    #   * `solar_reserve_below[uid]`: what those after it have set aside; it
+    #     comes off the surplus its setpoint is scaled to. A running one
+    #     always sets its minimum aside; one that is off, when its own run
+    #     condition holds on what the minimums ahead of it leave (averaged,
+    #     so a cloud gap does not move the others' setpoints). Outside
+    #     `full_solar` never more than that average: an appliance that tops
+    #     up from the grid does not take surplus the sun is not supplying.
+    solar_claimed_above: dict[str, float] = {}
+    solar_reserve_below: dict[str, float] = {}
+    solar_claimed = 0.0
+    solar_held: list[tuple[str, float]] = []
+    for app in sorted_apps:
+        if app.mode == MODE_UNMANAGED or not app.connected:
+            continue
+        if peak_amps is not None and _on_grid_power(app, energy):
+            continue
+        st = states.get(app.uid) or ApplianceState()
+        solar_claimed_above[app.uid] = solar_claimed
+        avg = _averaged_excess(app, st, excess_amps) - solar_claimed
+        amount = float(app.min_amps) + RESERVE_MARGIN_AMPS
+        if st.is_on:
+            wanted = True
+        else:
+            # A start needs the on/off margin on top.
+            amount += ON_OFF_HYSTERESIS_AMPS
+            wanted = _basic_condition(
+                # A copy: the probe must not touch the spike bookkeeping.
+                app, dataclasses.replace(st, full_solar_spike=True),
+                avg - RESERVE_MARGIN_AMPS,
+                excess_amps - solar_claimed - RESERVE_MARGIN_AMPS,
+                energy, MODE_FORCED if force_charge_active(app) else app.mode,
+            )
+        if wanted:
+            if app.mode != MODE_FULL_SOLAR:
+                amount = min(amount, max(avg, 0.0))
+            solar_claimed += float(app.min_amps)
+            solar_held.append((app.uid, amount))
+    below = 0.0
+    for uid, amount in reversed(solar_held):
+        solar_reserve_below[uid] = below
+        below += amount
+
     _LOGGER.debug(
         "optimize: %d appliance(s) in priority order | excess=%.2f A | peak headroom=%s",
         len(sorted_apps), remaining,
@@ -632,12 +776,22 @@ def optimize(
         state = states.setdefault(app.uid, ApplianceState())
         # The projection this appliance is judged on: the High limit for one
         # with a setpoint (it can be lowered, so it is its own reserve), the
-        # shed limit for an on/off one.
-        throttlable = app.has_fixed_amps
+        # shed limit for an on/off one — and for all of them while an on/off
+        # one runs on grid power (`mixed`).
+        throttlable = app.has_fixed_amps and not mixed
+        # Only while it runs: a start is judged on the shed limit like any
+        # other (started against the High limit, two chargers at their
+        # minimum ended a quarter at 4.99 kW on a 5.0 kW High limit).
         proj_remaining = (
-            high_remaining if throttlable and high_remaining is not None
+            high_remaining
+            if throttlable and state.is_on and high_remaining is not None
             else shed_remaining
         )
+        # A start in the first minute of a quarter, where the shed
+        # projection has not begun: the aim limit (flat there) stands in,
+        # not the High limit alone.
+        if not state.is_on and proj_remaining is None and aim_remaining is not None:
+            proj_remaining = aim_remaining
         gap = _learn_setpoint_gap(app, state, now)
 
         # Car-SoC override: resolved ONCE here and threaded down into the run
@@ -686,12 +840,19 @@ def optimize(
             # allows it (see _ramp_ceiling). The gate below keeps judging on
             # `forced_budget`, so a start is never granted the extra and a
             # draw over the High limit stays visible as peak-limited.
+            # Less what the appliances after it have set aside (their
+            # minimum), so it does not ramp into their room.
+            reserve = reserve_below.get(app.uid, 0.0)
             ramp_budget = (
                 remaining + max(_ramp_ceiling(), 0.0) if state.is_on else forced_budget
-            )
+            ) - reserve
         else:
             forced_budget = None
             ramp_budget = None
+            reserve = 0.0
+        # What the solar appliances ahead of it need at their minimum: off
+        # the averaged surplus its run condition is judged on.
+        solar_claimed = 0.0 if forced_additive else solar_claimed_above.get(app.uid, 0.0)
 
         # Shed for peak earlier this quarter: stay off until the next one. A
         # restart would meet the same tight projection and be shed again a
@@ -765,11 +926,14 @@ def optimize(
         # judged on min_amps, the draw it is being brought down to, not on
         # the current it still draws this cycle. Only a setpoint already at
         # the minimum leaves the shed as the last resort.
+        yielded = 0.0       # room the appliances ahead give up for this one
         peak_cut = False    # a reduction the peak asks for: skips the write window
         gate_reason = None  # set when the peak gate keeps a running appliance on
         available = remaining   # what it may use, for the decision record
         if peak_remaining is not None:
             reachable = forced_budget if forced_additive else remaining + _ceiling()
+            yielded = give if state.is_on and app.uid in reserved else 0.0
+            reachable += yielded
             available = reachable
             need = min_a
             setpoint = (
@@ -798,9 +962,9 @@ def optimize(
             if keep is None:
                 keep_reachable = None
             elif forced_additive:
-                keep_reachable = remaining + max(keep, 0.0)
+                keep_reachable = remaining + max(keep, 0.0) + yielded
             else:
-                keep_reachable = remaining + keep
+                keep_reachable = remaining + keep + yielded
             if reachable >= need:
                 state.peak_gate_low_cycles = 0
             elif state.is_on and keep_reachable is not None and keep_reachable >= need:
@@ -822,7 +986,7 @@ def optimize(
             elif above_min and not hold_ramp and _cut_can_wait(
                 app.measured_amps
                 if app.measured_amps is not None and app.entity_on else setpoint,
-                min_a, remaining,
+                min_a, remaining - reserve + yielded,
             ):
                 # No room for it this cycle, but it can still make up for
                 # that later in the quarter (see `_cut_can_wait`): no
@@ -830,6 +994,21 @@ def optimize(
                 # the planned setpoint below, which a short burst does not
                 # move.
                 state.peak_gate_low_cycles = 0
+            elif state.is_on and lower_running.get(app.uid):
+                # No room for it, but an appliance after it in priority is
+                # still on: that one gives way first (its own gate sees an
+                # even shorter budget and throttles, then sheds it). This one
+                # goes to its minimum meanwhile and is not shed, and its
+                # shed debounce does not count, until the other is off.
+                state.peak_gate_low_cycles = 0
+                peak_cut = True
+                gate_reason = REASON_PEAK_THROTTLE if above_min else REASON_PEAK_SHED_DEFERRED
+                peak_limited.append(app.uid)
+                _LOGGER.info(
+                    "%s: budget too low (%.1f A available < %.1f A needed); a "
+                    "lower-priority appliance is still on and gives way first",
+                    name, reachable, need,
+                )
             elif above_min:
                 # Throttle first: the setpoint goes to min this cycle (the
                 # budget is below min, so `scaled_amps` floors there) and
@@ -847,7 +1026,7 @@ def optimize(
                 # What it really draws (the setpoint is at min here; the
                 # charger may still be on its way down to it).
                 max(need, app.measured_amps or 0.0) if app.entity_on else need,
-                remaining,
+                remaining + yielded,
             ):
                 # No room for it to the end of the quarter, but the house
                 # alone still leaves some: shed as late as possible. Falls
@@ -893,7 +1072,8 @@ def optimize(
                     # (Hogeheide, 2026-12-10 06:02–07:49).
                     blocked_trace: dict = {}
                     wanted = _basic_condition(
-                        app, state, _averaged_excess(app, state, excess_amps),
+                        app, state,
+                        _averaged_excess(app, state, excess_amps) - solar_claimed,
                         remaining, energy, mode, blocked_trace,
                     )
                     reason = (
@@ -919,7 +1099,10 @@ def optimize(
         else:
             state.peak_gate_low_cycles = 0
         trace: dict = {}
-        if _should_run(app, state, remaining, excess_amps, energy, now, mode, trace):
+        if _should_run(
+            app, state, remaining, excess_amps, energy, now, mode, trace,
+            avg_offset=solar_claimed,
+        ):
             active.append(app.uid)
             active_names.append(name)
 
@@ -937,7 +1120,7 @@ def optimize(
                         app.measured_amps
                         if app.measured_amps is not None and app.entity_on
                         else state.last_fixed_amps,
-                        min_a, remaining,
+                        min_a, remaining - reserve + yielded,
                     )
                 ):
                     planned = True
@@ -969,7 +1152,11 @@ def optimize(
                 if ramp_budget < app.max_amps:
                     peak_cut = True
             else:
-                scaled = scaled_amps(min_a, app.max_amps, remaining)
+                # Less the minimum of the solar appliances after it.
+                scaled = scaled_amps(
+                    min_a, app.max_amps,
+                    remaining - solar_reserve_below.get(app.uid, 0.0),
+                )
                 if peak_remaining is not None:
                     # Same signed surplus-plus-grid bound as the gate above — NOT
                     # the grid headroom alone, which would throttle a setpoint
@@ -994,7 +1181,12 @@ def optimize(
             # load that caused it is usually still there, so the setpoint is
             # not chased back up for PEAK_CUT_HOLD_SECONDS.
             in_cut_hold = state.peak_cut_at is not None and now < state.peak_cut_at + _PEAK_CUT_HOLD
-            if (hold_ramp or in_cut_hold) and state.last_fixed_amps is not None:
+            # Beside an on/off appliance the first minute of a quarter has no
+            # ceiling at its limit (the shed projection starts after it, and
+            # the High limit that stands in is above it): the setpoint keeps
+            # the rate it ended the last quarter on.
+            no_shed_ceiling = mixed and forced_additive and shed_remaining is None
+            if (hold_ramp or in_cut_hold or no_shed_ceiling) and state.last_fixed_amps is not None:
                 scaled = min(scaled, state.last_fixed_amps)
 
             # Up on the lower of now and the recent average, down on now:
@@ -1112,6 +1304,8 @@ def optimize(
             # (forced) appliances of grid headroom that is actually untouched.
             solar_used = min(used, solar_avail)
             grid_used = max(used - solar_used, 0.0)
+            if forced_additive and app.has_fixed_amps:
+                give += max(min(grid_used, used - min_a), 0.0)
             remaining -= solar_used if forced_additive else used
             if peak_remaining is not None:
                 peak_remaining -= grid_used

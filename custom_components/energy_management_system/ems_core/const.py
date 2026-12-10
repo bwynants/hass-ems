@@ -356,6 +356,12 @@ PLAN_RAISE_WORTH_AMPS = 0.2
 # Up to the High limit a raise stays possible: an appliance throttled to its
 # minimum a moment ago must be able to come back.
 PLAN_NO_SPRINT_SECONDS = 60
+
+# Sharing the grid room: what is set aside for a lower-priority appliance on
+# top of its minimum, so the appliance ahead of it does not steer to the amp
+# and leave its gate on the edge (a charger's draw wanders a few tenths of
+# an amp around its setpoint). An appliance with a setpoint simply uses it.
+RESERVE_MARGIN_AMPS = 0.5
 SETPOINT_GAP_SETTLE_SECONDS = 20
 SETPOINT_GAP_SMOOTHING = 0.3
 DEMAND_UPDATE_INTERVAL_SECONDS = 10

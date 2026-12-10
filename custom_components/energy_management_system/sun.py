@@ -261,22 +261,21 @@ class SunPlanner:
             }
             if mode == holdback.MODE_OFF:
                 plan["status"] = holdback.STATUS_OFF
-            elif capacity is None:
-                plan["status"] = holdback.STATUS_NO_CAPACITY
             elif forecast is None:
                 plan["status"] = holdback.STATUS_NO_FORECAST
             else:
+                # The estimate needs no capacity: it is kWh of sun, not % of
+                # battery. Only the limit does, so with no car plugged in (a
+                # capacity sensor that follows the connected car reads
+                # unknown) the expected sun is still shown.
                 needed_by = self._needed_by(raw, local_now)
                 estimate = holdback.expected_sun(
                     local_now, holdback.horizon_end(local_now, needed_by, forecast), forecast,
                     self.house, self.presence.get(app.uid) if has_presence else None,
                     min_kw, max_kw,
                 )
-                limit = holdback.grid_soc_limit(target, capacity, estimate.kwh)
                 plan.update(
                     expected_kwh=round(estimate.kwh, 2),
-                    need_kwh=holdback.need_kwh(app.soc, target, capacity),
-                    grid_soc_limit=round(limit, 1),
                     needed_by=needed_by,
                     hours=[
                         {"hour": start.isoformat(), "solar_kwh": solar, "house_kw": house,
@@ -286,6 +285,14 @@ class SunPlanner:
                 )
                 if not estimate.complete and estimate.kwh == 0:
                     plan["status"] = holdback.STATUS_LEARNING
+                elif capacity is None:
+                    plan["status"] = holdback.STATUS_NO_CAPACITY
+            if plan["expected_kwh"] is not None and capacity is not None:
+                limit = holdback.grid_soc_limit(target, capacity, estimate.kwh)
+                plan.update(
+                    need_kwh=holdback.need_kwh(app.soc, target, capacity),
+                    grid_soc_limit=round(limit, 1),
+                )
                 if mode == holdback.MODE_ON:
                     app.grid_soc_limit = limit
                     plan["active"] = True
