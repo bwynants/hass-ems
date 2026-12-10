@@ -277,14 +277,32 @@ SETPOINT_UP_AVERAGING_SECONDS = 30
 # connection: the main fuse is not configured anywhere, so the momentary
 # draw is kept within a quarter above what the High limit already allows.
 PEAK_QUARTER_BUDGET_FACTOR = 1.25
-# A running appliance's setpoint does not aim the quarter at the shed limit
-# itself but this fraction of the High limit below it. Aiming at the limit
-# ends over it: the first minute of a quarter runs without a projection, and
-# the meter and the setpoint lag each other, so six full-charge quarters in a
-# row ended 0.05-0.07 kW over a 3.5 kW shed limit and set a new month peak
-# (hogeheide, 2026-12-06). The shed decisions keep judging on the shed limit
-# itself, so the margin also separates "throttle" from "shed".
-PEAK_SETPOINT_AIM_MARGIN = 0.05
+# Where a running appliance WITH A SETPOINT steers the quarter: this many kW
+# under the High limit (the aim limit). Such an appliance is its own reserve
+# — as long as it runs above its minimum, a peak elsewhere in the house is
+# answered by lowering it — so it does not need the shed margin as well.
+# Stacked, the margins cost a fifth of the charging power: on a 3.7 kW High
+# limit the quarters of a full charge ended at 3.2-3.3 kW (hogeheide,
+# 2026-12-09). The margin that is left covers what the setpoint cannot see
+# coming: the lag between a write and the meter, and a quarter that ends a
+# few hundredths over where it was aimed (0.05-0.07 kW, hogeheide
+# 2026-12-06). Whether such an appliance may stay on is judged on the High
+# limit itself; an on/off appliance keeps the shed limit.
+DEFAULT_PEAK_AIM_SAFETY = 0.1
+# The setpoint gap. A charger draws less than the current it is allowed (a
+# Peblar at a 12.5 A limit measured 11.3 A; the same 1.2 A at 16.7 A), and
+# the setpoint used to be the budget itself, so the appliance ran that much
+# under it for the whole quarter. The unused budget then piled up in the
+# projection and the setpoint crept after it, 0.1 A at a time, to a sprint
+# in the last minute and a drop at the boundary. The gap between setpoint
+# and measured draw is learned (smoothed over the cycles in which the
+# setpoint has been standing for SETPOINT_GAP_SETTLE_SECONDS) and added to
+# the wanted draw. Capped: a car that takes less than it is offered (its own
+# limit, a nearly full battery) is not the charger's gap, and must not wind
+# the setpoint up.
+SETPOINT_GAP_MAX_AMPS = 2.0
+SETPOINT_GAP_SETTLE_SECONDS = 20
+SETPOINT_GAP_SMOOTHING = 0.3
 DEMAND_UPDATE_INTERVAL_SECONDS = 10
 # How long held (last-known) demand readings may bridge a source dropout
 # before the feature reports itself unavailable instead of acting on stale

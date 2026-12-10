@@ -25,7 +25,8 @@
 | `minimal_peak_warning` | ❌ | Floor for the monthly peak, kW (default: `4`) — limits never drop below this |
 | `peak_high_safety` | ❌ | kW below the monthly peak for the **High** limit (default: `0.4`) |
 | `peak_critical_safety` | ❌ | kW below the monthly peak for the **Critical** limit (default: `0.2`) |
-| `peak_shed_safety` | ❌ | kW below the **High** limit the optimizer aims for over the rest of the quarter (default: `0.3`) — see [Peak protection](peak-protection.md) |
+| `peak_shed_safety` | ❌ | kW below the **High** limit an on/off appliance is kept on against (default: `0.3`) — see [Peak protection](peak-protection.md) |
+| `peak_aim_safety` | ❌ | kW below the **High** limit where an appliance with an adjustable current steers the quarter to end (default: `0.1`) |
 | `cost_peak` | ❌ | Sensor/number entity with the import price during peak hours, €/kWh (unset: `0.40`) |
 | `cost_offpeak` | ❌ | Sensor/number entity with the import price during off-peak hours, €/kWh (unset: `0.20`) |
 | `gain_peak` | ❌ | Sensor/number entity with the compensation per exported kWh during peak hours, €/kWh (unset: `0.10`). Read every cycle (dynamic tariffs work); with the two import prices it drives the `off_peak`-mode breakeven decision during peak hours |

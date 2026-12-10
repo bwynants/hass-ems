@@ -841,6 +841,8 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
 
         peak_amps = self._demand_amps("high_limit", voltage)
         proj_amps = self._demand_amps("projected_ceiling", voltage)
+        aim_amps = self._demand_amps("aim_ceiling", voltage)
+        high_proj_amps = self._demand_amps("high_ceiling", voltage)
         _LOGGER.debug(
             "peak headroom: %s%s",
             "off (no demand feature)" if peak_amps is None else f"{peak_amps:.2f} A",
@@ -855,6 +857,7 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             replay.snapshot_optimize(
                 inputs, self.appliance_states, excess_amps, peak_amps, energy, now,
                 hold_ramp=grid_stale, proj_amps=proj_amps,
+                aim_amps=aim_amps, high_proj_amps=high_proj_amps,
                 measurement_lost=measurement_lost,
             )
             if self.cycle_recorder is not None else None
@@ -862,6 +865,7 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         result = ems_core.optimize(
             inputs, self.appliance_states, excess_amps, peak_amps, energy, now,
             hold_ramp=grid_stale, proj_amps=proj_amps,
+            aim_amps=aim_amps, high_proj_amps=high_proj_amps,
             measurement_lost=measurement_lost,
         )
         if snapshot is not None:

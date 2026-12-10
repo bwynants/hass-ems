@@ -28,10 +28,12 @@ from .const import (
     CONF_PEAK_HIGH_SAFETY,
     CONF_PEAK_CRITICAL_SAFETY,
     CONF_PEAK_SHED_SAFETY,
+    CONF_PEAK_AIM_SAFETY,
     DEFAULT_MINIMAL_PEAK_WARNING,
     DEFAULT_PEAK_HIGH_SAFETY,
     DEFAULT_PEAK_CRITICAL_SAFETY,
     DEFAULT_PEAK_SHED_SAFETY,
+    DEFAULT_PEAK_AIM_SAFETY,
     DEMAND_UPDATE_INTERVAL_SECONDS,
     DEMAND_STALE_SECONDS,
     DEMAND_QUARTER_SECONDS,
@@ -150,6 +152,9 @@ class QuarterlyDemandCoordinator(DataUpdateCoordinator):
             "alerts": [],
             "shed_limit": None,
             "projected_ceiling": None,
+            "aim_limit": None,
+            "aim_ceiling": None,
+            "high_ceiling": None,
         }
 
     def _emit_alert(self, alerts: list[dict], alert_type: str, **attrs) -> None:
@@ -227,6 +232,7 @@ class QuarterlyDemandCoordinator(DataUpdateCoordinator):
         high_safety = float(config.get(CONF_PEAK_HIGH_SAFETY, DEFAULT_PEAK_HIGH_SAFETY))
         crit_safety = float(config.get(CONF_PEAK_CRITICAL_SAFETY, DEFAULT_PEAK_CRITICAL_SAFETY))
         shed_safety = float(config.get(CONF_PEAK_SHED_SAFETY, DEFAULT_PEAK_SHED_SAFETY))
+        aim_safety = float(config.get(CONF_PEAK_AIM_SAFETY, DEFAULT_PEAK_AIM_SAFETY))
 
         # While the controller still has a managed appliance drawing power,
         # High must not latch: the controller cuts or sheds that load first
@@ -252,6 +258,7 @@ class QuarterlyDemandCoordinator(DataUpdateCoordinator):
             high_on=self._high_on,
             critical_on=self._critical_on,
             shed_safety=shed_safety,
+            aim_safety=aim_safety,
             sheddable_on=sheddable_on,
             sheddable_kw=float(control_data.get("peak_sheddable_kw") or 0.0),
             held_seconds=(
@@ -381,4 +388,11 @@ class QuarterlyDemandCoordinator(DataUpdateCoordinator):
             "projected_ceiling": (
                 round(r.projected_ceiling, 2) if r.projected_ceiling is not None else None
             ),
+            # For an appliance with a setpoint: where it steers the quarter
+            # (the aim limit) and what it is kept on against (the High
+            # limit), as the draw for the rest of the quarter. Unrounded on
+            # purpose: late in a quarter a hundredth of a kW is amps.
+            "aim_limit": round(r.aim_limit, 2),
+            "aim_ceiling": r.aim_ceiling,
+            "high_ceiling": r.high_ceiling,
         }

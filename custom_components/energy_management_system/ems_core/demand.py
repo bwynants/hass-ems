@@ -36,6 +36,7 @@ def compute_demand(
     sheddable_on: bool = False,
     held_seconds: float = 0.0,
     sheddable_kw: float = 0.0,
+    aim_safety: float | None = None,
 ) -> DemandResult:
     """Project quarter-hour demand and derive High/Critical state.
 
@@ -45,7 +46,16 @@ def compute_demand(
     ``high_on``/``critical_on`` are the previous latched flags (for hysteresis);
     the returned ``high``/``critical`` are the new latch state. ``shed_safety``
     (kW under the High limit) sets the shed limit the projected ceiling aims
-    for.
+    for. ``aim_safety`` (kW under the High limit) sets the aim limit, where
+    an appliance with a setpoint steers the quarter; None leaves it at the
+    shed limit.
+
+    All three ceilings (shed, aim, High) come from this one call, so they
+    share one clock. The optimizer used to derive the aim from the shed
+    ceiling with its own ``seconds_left``, ten seconds later than the
+    snapshot the ceiling came from; both terms grow with 1/seconds_left, and
+    with 13 s to go the difference of the two took a charger from 16 A to
+    its minimum (hogeheide, 2026-12-09 22:14:47).
 
     ``sheddable_on`` is True while the controller still has a managed
     appliance drawing power. High then never latches (and a latched High is
@@ -80,6 +90,7 @@ def compute_demand(
     high_limit = max(month_max - high_safety, 0.0)
     critical_limit = max(month_max - crit_safety, 0.0)
     shed_limit = max(high_limit - shed_safety, 0.0)
+    aim_limit = shed_limit if aim_safety is None else max(high_limit - aim_safety, 0.0)
 
     estimate = current_so_far + power_consumed * seconds_remaining / DEMAND_QUARTER_SECONDS
 
@@ -91,9 +102,20 @@ def compute_demand(
     # of a quarter: the current-average source lags the boundary by a few
     # seconds, and the finished quarter's value with ~900 s remaining projects
     # a ceiling that is nonsense in either direction.
+    boundary = seconds_done < DEMAND_PROJECTION_SKIP_SECONDS
     projected_ceiling = (
-        None if seconds_done < DEMAND_PROJECTION_SKIP_SECONDS
+        None if boundary
         else rest_of_quarter_kw(current_so_far, seconds_remaining, shed_limit)
+    )
+    high_ceiling = (
+        None if boundary
+        else rest_of_quarter_kw(current_so_far, seconds_remaining, high_limit)
+    )
+    # At the boundary the aim is the flat rate: a quarter held at the aim
+    # limit from its first second ends there, whatever the average says.
+    aim_ceiling = (
+        aim_limit if boundary
+        else rest_of_quarter_kw(current_so_far, seconds_remaining, aim_limit)
     )
 
     # High / Critical binary states with a measurement-window gate and a kW
@@ -137,4 +159,7 @@ def compute_demand(
         critical_held=critical_held,
         shed_limit=shed_limit,
         projected_ceiling=projected_ceiling,
+        aim_limit=aim_limit,
+        aim_ceiling=aim_ceiling,
+        high_ceiling=high_ceiling,
     )

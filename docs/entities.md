@@ -51,7 +51,7 @@ When the quarterly-demand sources are configured, these EMS-wide entities are al
 | `Quarterly Demand High Limit` | Sensor | `month_max − peak_high_safety` |
 | `Quarterly Demand Critical Limit` | Sensor | `month_max − peak_critical_safety` |
 | `Max Power To Peak Limit` | Sensor | Additional power that can be drawn now without exceeding the High limit *by the end of the current quarter* (cap 40 kW). Monitoring only — the optimizer scales against the lower of the High limit and the projected ceiling (which aims `peak_shed_safety` lower and is skipped at the quarter boundary) |
-| `Quarterly Demand Shed Limit` | Sensor | `High limit − peak_shed_safety`: what the projected ceiling aims for |
+| `Quarterly Demand Shed Limit` | Sensor | `High limit − peak_shed_safety`: what the projected ceiling aims for, and what an on/off appliance is kept on against. An appliance with a setpoint steers to `High limit − peak_aim_safety` instead |
 | `Projected Ceiling` | Sensor | Average grid draw from now to the quarter's end that ends the quarter at the shed limit — the optimizer's second grid ceiling (the lower of this and the High limit binds). Unknown during the first minute of a quarter, when the projection is skipped |
 | `Quarterly Demand High` | Binary | Estimate ≥ High limit (after 6 min, 0.2 kW hysteresis) **and** no managed appliance drawing power — a peak risk EMS cannot remove by cutting or shedding |
 | `Quarterly Demand Critical` | Binary | Estimate ≥ Critical limit (after 8 min, 0.2 kW hysteresis) **and** High is on — not while a managed appliance is still drawing power, unless that has lasted 60 s |

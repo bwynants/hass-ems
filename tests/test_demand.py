@@ -86,6 +86,32 @@ def test_projected_ceiling_aims_at_the_shed_limit():
     assert round(r.projected_ceiling, 3) == 3.0
 
 
+def test_aim_and_high_ceilings_share_the_projection():
+    # so far 2.6 kW with 300 s left; High 3.6, aim 0.1 under it.
+    r = _demand(month_max_src=4.0, current_so_far=2.6, seconds_done=600,
+                minute_in_quarter=10, shed_safety=0.3, aim_safety=0.1)
+    assert round(r.aim_limit, 3) == 3.5
+    assert round(r.aim_ceiling, 3) == 2.7       # (3.5 - 2.6) * 900 / 300
+    assert round(r.high_ceiling, 3) == 3.0      # (3.6 - 2.6) * 900 / 300
+    assert r.projected_ceiling < r.aim_ceiling < r.high_ceiling
+
+
+def test_without_an_aim_safety_the_aim_is_the_shed_limit():
+    r = _demand(month_max_src=4.0, current_so_far=2.6, seconds_done=600,
+                minute_in_quarter=10, shed_safety=0.3)
+    assert r.aim_limit == r.shed_limit
+    assert r.aim_ceiling == r.projected_ceiling
+
+
+def test_aim_ceiling_is_the_flat_rate_in_the_first_minute():
+    # No projection yet (the source may hold last quarter's value), but the
+    # rate that ends a whole quarter at the aim limit is known: the limit.
+    r = _demand(month_max_src=4.0, current_so_far=3.0, seconds_done=10,
+                minute_in_quarter=0, shed_safety=0.3, aim_safety=0.1)
+    assert r.projected_ceiling is None and r.high_ceiling is None
+    assert round(r.aim_ceiling, 3) == 3.5
+
+
 def test_projected_ceiling_skipped_in_the_first_minute():
     # the source may still hold last quarter's value: no projection yet
     stale = _demand(month_max_src=4.0, current_so_far=3.0, seconds_done=10,

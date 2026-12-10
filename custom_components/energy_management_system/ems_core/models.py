@@ -113,6 +113,10 @@ class ApplianceState:
     # or the quarter tightening). Upward writes are held for
     # PEAK_CUT_HOLD_SECONDS after it. Transient.
     peak_cut_at: datetime | None = None
+    # How far the measured draw runs under the setpoint (amps, smoothed):
+    # added to the wanted draw so the appliance really draws it. See
+    # SETPOINT_GAP_MAX_AMPS. Transient; relearned within a minute.
+    setpoint_gap: float = 0.0
 
     def forget_setpoint(self) -> None:
         """Drop the setpoint tracking when the appliance goes off.
@@ -126,6 +130,7 @@ class ApplianceState:
         self.last_fixed_amps_change = None
         self.peak_cut_at = None
         self.peak_gate_low_cycles = 0
+        self.setpoint_gap = 0.0
 
 
 @dataclass
@@ -254,3 +259,13 @@ class DemandResult:
     # Average draw from now to the quarter's end that ends it at shed_limit;
     # the optimizer's second grid ceiling. None at the quarter boundary.
     projected_ceiling: float | None = None
+    # High limit minus the aim safety: where an appliance with a setpoint
+    # steers the quarter.
+    aim_limit: float = 0.0
+    # Average draw from now to the quarter's end that ends it at aim_limit.
+    # At the quarter boundary (no projection yet) the aim limit itself: the
+    # rate that ends a quarter there when held from its first second.
+    aim_ceiling: float | None = None
+    # The same for the High limit itself: what an appliance with a setpoint
+    # is kept on against. None at the quarter boundary.
+    high_ceiling: float | None = None

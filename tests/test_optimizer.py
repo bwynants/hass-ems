@@ -9,7 +9,7 @@ from ems_core.optimizer import (
 from ems_core.const import (
     NOT_CONSUMING_GRACE_SECONDS, SOC_FULL_PERCENT, PEAK_GATE_SHED_CYCLES,
     PEAK_CUT_HOLD_SECONDS, FIXED_AMPS_MAX_STEP_UP, PEAK_SHED_GUARD_SECONDS,
-    PEAK_CUT_SETTLE_SECONDS, PEAK_SETPOINT_AIM_MARGIN,
+    PEAK_CUT_SETTLE_SECONDS, SETPOINT_GAP_MAX_AMPS,
     DEMAND_QUARTER_SECONDS,
 )
 from ems_core.models import (
@@ -1556,43 +1556,142 @@ def test_setpoint_goes_up_on_the_recent_average_and_down_at_once():
                  energy=_energy(), now=T0 + timedelta(seconds=70))
     assert r.fixed_amps_commands == [SetFixedAmps("a", 7.5)]
 
-def test_steady_forced_quarter_stays_under_high_without_a_reserve():
-    # Closed loop over one quarter, 10 s cycles: a forced charger on a steady
-    # 0.7 kW base load, the demand side projecting toward a shed limit 0.2 kW
-    # under High. With no reserve on the instantaneous ceiling the estimate
-    # must still stay under High all quarter, and the quarter end at the aim
-    # margin under the shed limit (PEAK_SETPOINT_AIM_MARGIN of High), not on
-    # the limit itself and not far below it.
+def _steady_quarter(aim_safety=None, gap=0.0, quarters=1, shed_safety=0.2, base_kw=0.7):
+    """Closed loop, 10 s cycles: a forced charger on a steady base load.
+
+    The charger draws ``gap`` amps less than its setpoint (never under what
+    it draws at min) and its power sensor shows that. Returns per quarter
+    ``(final kW, worst estimate kW, setpoint writes)``.
+    """
     from ems_core.demand import compute_demand
-    base_kw, volt, shed_safety = 0.7, 230.0, 0.2
+    volt = 230.0
     month_max = HIGH_KW + 0.3
-    app_kw = dict(fixed_amps_step=0.1) if "fixed_amps_step" in ApplianceInput.__dataclass_fields__ else {}
     states = _running(last=6.0)
-    setpoint, energy_kws, worst = 6.0, 0.0, 0.0
-    for sec in range(0, 900, 10):
-        draw_kw = base_kw + setpoint * volt / 1000
-        so_far = energy_kws / 900
-        d = compute_demand(
-            current_so_far=so_far, power_consumed=draw_kw, month_max_src=month_max,
-            minimal=0.0, high_safety=0.3, crit_safety=0.2, seconds_done=sec,
-            minute_in_quarter=sec // 60, high_on=False, critical_on=False,
-            shed_safety=shed_safety,
-        )
-        assert d.high is False
-        worst = max(worst, d.estimate)
-        proj = None if d.projected_ceiling is None else d.projected_ceiling * 1000 / volt
-        r = optimize([_charger(fixed_amps_value=setpoint, measured_amps=setpoint, **app_kw)],
-                     states, excess_amps=-base_kw * 1000 / volt, peak_amps=PEAK_A,
-                     energy=_energy(), now=T0 + timedelta(seconds=sec), proj_amps=proj)
-        assert r.active == ["a"]
+    setpoint, out = 6.0, []
+
+    def car(sp):
+        return max(sp - gap, 0.0)
+
+    for q in range(quarters):
+        energy_kws, worst, writes = 0.0, 0.0, 0
+        for sec in range(0, 900, 10):
+            draw_kw = base_kw + car(setpoint) * volt / 1000
+            d = compute_demand(
+                current_so_far=energy_kws / 900, power_consumed=draw_kw,
+                month_max_src=month_max, minimal=0.0, high_safety=0.3,
+                crit_safety=0.2, seconds_done=sec, minute_in_quarter=sec // 60,
+                high_on=False, critical_on=False, shed_safety=shed_safety,
+                aim_safety=aim_safety,
+            )
+            assert d.high is False
+            worst = max(worst, d.estimate)
+            amps = lambda kw: None if kw is None else kw * 1000 / volt
+            extra = {} if aim_safety is None else dict(
+                aim_amps=amps(d.aim_ceiling), high_proj_amps=amps(d.high_ceiling))
+            app = _charger(fixed_amps_value=setpoint, measured_amps=car(setpoint),
+                           entity_on=True, has_power_sensor=True, fixed_amps_step=0.1)
+            r = optimize([app], states, excess_amps=-base_kw * 1000 / volt,
+                         peak_amps=PEAK_A, energy=_energy(),
+                         now=T0 + timedelta(seconds=q * 900 + sec),
+                         proj_amps=amps(d.projected_ceiling), **extra)
+            assert r.active == ["a"]
+            if r.fixed_amps_commands:
+                setpoint = r.fixed_amps_commands[0].value
+                writes += 1
+            energy_kws += (base_kw + car(setpoint) * volt / 1000) * 10
+        out.append((energy_kws / 900, worst, writes))
+    return out
+
+
+def test_steady_forced_quarter_without_an_aim_ends_at_the_shed_limit():
+    # No aim limit given (an old recording, a caller that has none): the
+    # setpoint steers on the shed projection, as an on/off appliance is
+    # judged, and the estimate stays under High all quarter.
+    (final, worst, _), = _steady_quarter()
+    assert worst < HIGH_KW
+    assert abs(final - (HIGH_KW - 0.2)) < 0.05
+
+
+def test_steady_forced_quarters_end_at_the_aim_limit_under_high():
+    # With the aim limit 0.1 kW under High the quarters end there: over the
+    # shed limit (a charger above its minimum is its own reserve), under
+    # High. The first quarter starts from 6 A, so judge the ones after it.
+    quarters = _steady_quarter(aim_safety=0.1, quarters=3)
+    for final, worst, _ in quarters[1:]:
+        assert abs(final - (HIGH_KW - 0.1)) < 0.03
+        assert final < HIGH_KW
+        assert worst < HIGH_KW + 0.05
+
+
+def test_a_charger_drawing_under_its_setpoint_still_ends_at_the_aim():
+    # The charger draws 1.2 A less than it is allowed (hogeheide,
+    # 2026-12-09: 11.3 A at a 12.5 A limit). Uncorrected that is 0.28 kW
+    # left unused all quarter, the projection piling it up and the setpoint
+    # creeping after it. With the gap learned the quarter ends at the aim
+    # and the setpoint stands still: a handful of writes, not one every
+    # other cycle.
+    quarters = _steady_quarter(aim_safety=0.1, gap=1.2, quarters=3)
+    for final, worst, writes in quarters[1:]:
+        assert abs(final - (HIGH_KW - 0.1)) < 0.03
+        assert final < HIGH_KW
+        assert writes <= 6
+
+
+def test_setpoint_gap_is_capped_for_a_car_that_holds_back():
+    # The car takes 8 A whatever it is offered (its own limit, a nearly full
+    # battery). That is not the charger's gap: the learned gap stops at the
+    # cap, so the setpoint ends that much over the budget (-3 + 15.65 =
+    # 12.65 A) and no further.
+    states = _running(last=12.0)
+    setpoint = 12.0
+    for i in range(60):
+        app = _charger(fixed_amps_value=setpoint, measured_amps=8.0, entity_on=True,
+                       has_power_sensor=True)
+        r = optimize([app], states, excess_amps=BASE_A, peak_amps=PEAK_A,
+                     energy=_energy(), now=T0 + timedelta(seconds=10 * i))
         if r.fixed_amps_commands:
             setpoint = r.fixed_amps_commands[0].value
-        energy_kws += (base_kw + setpoint * volt / 1000) * 10
-    final = energy_kws / 900
-    assert worst < HIGH_KW
-    aim = HIGH_KW - shed_safety - PEAK_SETPOINT_AIM_MARGIN * HIGH_KW
-    assert abs(final - aim) < 0.05
-    assert final < HIGH_KW - shed_safety
+    assert abs(states["a"].setpoint_gap - SETPOINT_GAP_MAX_AMPS) < 0.01
+    assert 14.0 <= setpoint <= 12.65 + SETPOINT_GAP_MAX_AMPS
+
+
+def test_setpoint_gap_waits_for_the_reading_to_follow_a_write():
+    # Just after a write the power sensor still shows the old draw: that
+    # difference is lag, not a gap, and is not learned.
+    app = _charger(fixed_amps_value=12.0, measured_amps=8.0, entity_on=True,
+                   has_power_sensor=True)
+    states = _running(last=12.0)
+    states["a"].last_fixed_amps_change = T0 - timedelta(seconds=10)
+    optimize([app], states, excess_amps=BASE_A, peak_amps=PEAK_A,
+             energy=_energy(), now=T0)
+    assert states["a"].setpoint_gap == 0.0
+
+
+def test_throttlable_appliance_is_kept_on_against_the_high_limit():
+    # Steered to the aim limit, the quarter runs over the shed limit by
+    # design, and late in it the shed projection has nothing left (0.2 kW).
+    # A charger above its minimum is not throttled or shed for that: it is
+    # judged on the projection to the High limit (2.6 kW), which has room.
+    app = _charger(fixed_amps_value=8.0, measured_amps=8.0, entity_on=True)
+    states = _running(last=8.0)
+    r = optimize([app], states, excess_amps=BASE_A, peak_amps=PEAK_A,
+                 energy=_energy(), now=T0 + timedelta(seconds=600),
+                 proj_amps=_proj(0.2), aim_amps=_proj(2.53), high_proj_amps=_proj(2.6))
+    assert r.active == ["a"]
+    assert r.decisions[0].reason == "peak_limited"
+    # 2.53 kW = 11.0 A aim, less 3 A base: 8.0 A. No write.
+    assert r.fixed_amps_commands == []
+
+
+def test_on_off_appliance_keeps_the_shed_limit():
+    # The same quarter for a plug without a setpoint: nothing to lower, so
+    # the shed limit still decides, and it has no room.
+    states = {}
+    plug = _running_plug(states, measured_amps=8.0)
+    r = optimize([plug], states, excess_amps=BASE_A, peak_amps=PEAK_A,
+                 energy=_energy(), now=T_LATE,
+                 proj_amps=_proj(0.2), aim_amps=_proj(2.53), high_proj_amps=_proj(2.6))
+    assert r.decisions[0].reason in ("peak_shed_pending", "peak_shed")
 
 
 def test_projected_shed_locks_out_until_next_quarter():

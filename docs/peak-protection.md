@@ -30,7 +30,8 @@ All values are in kW and are exposed as sensors (see [Entities](entities.md#quar
 | Month peak | The month's highest quarter so far, never below `minimal_peak_warning` (default 4) | What must not be exceeded |
 | Critical limit | Month peak − `peak_critical_safety` (default 0.2) | Backstop: everything managed is shed |
 | High limit | Month peak − `peak_high_safety` (default 0.4) | The instantaneous ceiling for grid import |
-| Shed limit | High limit − `peak_shed_safety` (default 0.3) | Where the quarter is steered to end |
+| Aim limit | High limit − `peak_aim_safety` (default 0.1) | Where an appliance with a setpoint steers the quarter to end |
+| Shed limit | High limit − `peak_shed_safety` (default 0.3) | What an on/off appliance is kept on against |
 
 The thresholds are entered as plain numbers in the options; no helper entities are needed.
 
@@ -46,7 +47,14 @@ The projection exists because the High limit alone acts too late: a base-load st
 - The projection is skipped in the **first minute** of a quarter, because the meter's running average lags the reset. Only the High limit applies then.
 - The High limit is constant, so the projection can only ever tighten it; it never balloons late in a quiet quarter.
 - In a steady quarter the projection binds from the first minute and keeps the estimate under the High limit. `peak_shed_safety` is therefore the only safety margin; no extra reserve is held back on the High limit.
-- The setpoint aims **5 % of the High limit below** the shed limit (`PEAK_SETPOINT_AIM_MARGIN`): aimed at the limit itself, full-charge quarters ended just over it. Decisions to shed are judged on the shed limit itself.
+
+**An appliance with a setpoint is its own reserve.** While it runs above its minimum, a peak elsewhere in the house is answered by lowering it, so it does not need the shed margin as well:
+
+- Its setpoint steers the quarter to the **aim limit** (`peak_aim_safety` under High). In the first minute, without a projection, it holds the aim limit as a flat rate, so the setpoint carries over the quarter boundary.
+- Whether it may **stay on** is judged on the projection to the **High limit**, not the shed limit.
+- An **on/off appliance** has nothing to lower and keeps the shed limit.
+
+**The setpoint gap.** A charger draws less than the current it is allowed (a Peblar at a 12.5 A limit measured 11.3 A). EMS learns that gap from the power sensor and adds it to the setpoint, so the appliance draws what was budgeted. It is capped at 2 A (`SETPOINT_GAP_MAX_AMPS`): a car that holds back on its own, at its own limit or nearly full, does not wind the setpoint up. Needs a power sensor; without one nothing is corrected.
 
 **Base load counts.** The import the house is already drawing counts against the ceiling in every mode. A charger in `off_peak`, `partial_solar` or `full_solar` is blocked, or once running throttled and then shed, when the base load plus its minimum would exceed the limit, exactly as a `forced` one is. An appliance's own draw is not counted twice.
 

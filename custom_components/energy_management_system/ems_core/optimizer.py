@@ -21,7 +21,7 @@ from .const import (
     FIXED_AMPS_RAMP_UP_SECONDS,
     SETPOINT_UP_AVERAGING_SECONDS,
     PEAK_QUARTER_BUDGET_FACTOR,
-    PEAK_SETPOINT_AIM_MARGIN,
+    SETPOINT_GAP_MAX_AMPS, SETPOINT_GAP_SETTLE_SECONDS, SETPOINT_GAP_SMOOTHING,
     NOT_CONSUMING_AMPS, NOT_CONSUMING_GRACE_SECONDS, SOC_FULL_PERCENT,
     REASON_UNMANAGED, REASON_NOT_CONNECTED, REASON_FORCED, REASON_SOC_FORCED,
     REASON_OFF_PEAK_TARIFF, REASON_SOLAR, REASON_PARTIAL_SOLAR, REASON_BREAKEVEN,
@@ -83,6 +83,30 @@ def _recent_excess(state: ApplianceState, fallback: float) -> float:
     samples = max(1, int(SETPOINT_UP_AVERAGING_SECONDS / CONTROLLER_UPDATE_INTERVAL))
     recent = list(state.excess_history)[-samples:]
     return sum(recent) / len(recent)
+
+
+def _learn_setpoint_gap(app: ApplianceInput, state: ApplianceState, now) -> float:
+    """Update and return how far the appliance draws under its setpoint.
+
+    A sample counts only when it says something about the appliance: it is
+    on, its power reading is live, it is drawing, and the setpoint has been
+    standing long enough for the reading to have followed it. Each sample is
+    clamped to ``[0, SETPOINT_GAP_MAX_AMPS]`` before it is smoothed in, so a
+    car holding back on its own moves the gap to the cap and no further, and
+    a reading above the setpoint (a three-phase power sensor against a
+    per-phase current) leaves it at zero. Mutates ``state.setpoint_gap``.
+    """
+    if (
+        not app.has_fixed_amps or not app.has_power_sensor
+        or not app.entity_on or not app.measured_live
+        or app.measured_amps is None or app.measured_amps < NOT_CONSUMING_AMPS
+        or state.last_fixed_amps is None or state.last_fixed_amps_change is None
+        or (now - state.last_fixed_amps_change).total_seconds() < SETPOINT_GAP_SETTLE_SECONDS
+    ):
+        return state.setpoint_gap
+    sample = min(max(state.last_fixed_amps - app.measured_amps, 0.0), SETPOINT_GAP_MAX_AMPS)
+    state.setpoint_gap += SETPOINT_GAP_SMOOTHING * (sample - state.setpoint_gap)
+    return state.setpoint_gap
 
 
 def force_charge_active(app: ApplianceInput) -> bool:
@@ -362,6 +386,8 @@ def optimize(
     hold_ramp: bool = False,
     proj_amps: float | None = None,
     measurement_lost: bool = False,
+    aim_amps: float | None = None,
+    high_proj_amps: float | None = None,
 ) -> OptimizeResult:
     """Allocate the surplus across appliances in priority order.
 
@@ -390,6 +416,14 @@ def optimize(
     still waits as long as it can: until running it PEAK_SHED_GUARD_SECONDS
     more and switching it off then would no longer end the quarter under the
     shed limit (see ``_shed_can_wait``).
+
+    An appliance WITH A SETPOINT is its own reserve (a peak elsewhere is
+    answered by lowering it), so it is judged one step higher than an on/off
+    one: its setpoint steers the quarter to the aim limit (``aim_amps``, the
+    demand side's ``aim_ceiling``) and whether it may stay on is judged on
+    the High limit (``high_proj_amps``, its ``high_ceiling``) instead of the
+    shed limit. Without those two (no aim configured, an old recording) it
+    is treated like any other appliance, on ``proj_amps``.
 
     ``measurement_lost`` (the grid sensor has been unavailable for a while)
     replaces all of that: the budget is not to be trusted, so nothing is
@@ -422,6 +456,16 @@ def optimize(
     # against; whether a running one may STAY on is judged on the projection
     # alone (`_keep_ceiling`).
     proj_remaining = proj_amps if peak_remaining is not None else None
+    # The same two for an appliance with a setpoint: the projection to the
+    # High limit (what it is kept on against) and to the aim limit (what its
+    # setpoint is scaled to). `proj_remaining` below is rebound per appliance
+    # to the projection that applies to it; all are drawn down together.
+    shed_remaining = proj_remaining
+    high_remaining = (
+        high_proj_amps if proj_remaining is not None and not hold_ramp else None
+    )
+    aim_remaining = aim_amps if peak_remaining is not None else None
+    throttlable = False     # the appliance in hand has a setpoint
     if proj_remaining is not None:
         _LOGGER.debug(
             "peak ceiling: instantaneous %.2f A, projected %.2f A for the rest of the quarter",
@@ -461,36 +505,33 @@ def optimize(
         peak_amps * (PEAK_QUARTER_BUDGET_FACTOR - 1.0) if peak_amps is not None else 0.0
     )
 
-    # Position in the quarter, for the aim margin and for shedding as late
-    # as possible.
+    # Position in the quarter, for shedding as late as possible.
     seconds_left = DEMAND_QUARTER_SECONDS - int(now.timestamp() % DEMAND_QUARTER_SECONDS)
     guard_seconds = min(PEAK_SHED_GUARD_SECONDS, seconds_left)
-    # The aim margin as a draw over the rest of the quarter: ending the
-    # quarter `margin` lower takes that much less on average from now on,
-    # scaled up by the share of the quarter that is left to do it in.
-    aim_margin = (
-        peak_amps * PEAK_SETPOINT_AIM_MARGIN * DEMAND_QUARTER_SECONDS / seconds_left
-        if peak_amps is not None else 0.0
-    )
 
     def _ramp_ceiling() -> float:
         """Grid headroom a RUNNING appliance's setpoint is scaled against.
 
-        The projected ceiling less the aim margin (PEAK_SETPOINT_AIM_MARGIN:
-        the setpoint steers the quarter to a little under the shed limit,
-        the shed decisions judge on the limit itself). Where the projection
-        is the looser of the two ceilings (the quarter started quietly and
-        has budget left that the High limit would leave unused) it may take
-        the setpoint past the High limit, but no further than
-        PEAK_QUARTER_BUDGET_FACTOR times it: the connection's own limit is
-        not known here. With a stale grid reading the High limit stays the
-        cap. At the quarter boundary there is no projection, so the High
-        limit applies and the setpoint is cut back in the first cycles of
-        the new quarter.
+        The aim ceiling: the draw that ends the quarter at the aim limit, a
+        little under the High limit (the shed decisions judge on the limit
+        above it, which is what separates "throttle" from "shed"). It comes
+        from the demand side ready-made, on the same clock as the other
+        ceilings. Where it is the looser of the two ceilings (the quarter
+        started quietly and has budget left that the High limit would leave
+        unused) it may take the setpoint past the High limit, but no further
+        than PEAK_QUARTER_BUDGET_FACTOR times it: the connection's own limit
+        is not known here. With a stale grid reading the High limit stays
+        the cap. In the first minute of a quarter the aim ceiling is the aim
+        limit itself, so the setpoint carries over the boundary at the rate
+        a whole quarter can hold.
+
+        Without an aim ceiling (none configured, or an appliance judged on
+        the shed limit) the projection in force stands in for it, and the
+        High limit in the first minute.
         """
-        if proj_remaining is None:
+        aim = aim_remaining if throttlable and aim_remaining is not None else proj_remaining
+        if aim is None:
             return peak_remaining
-        aim = proj_remaining - aim_margin
         if hold_ramp:
             return min(aim, peak_remaining)
         return min(aim, peak_remaining + max(overdrive, 0.0))
@@ -544,6 +585,15 @@ def optimize(
             ))
             continue
         state = states.setdefault(app.uid, ApplianceState())
+        # The projection this appliance is judged on: the High limit for one
+        # with a setpoint (it can be lowered, so it is its own reserve), the
+        # shed limit for an on/off one.
+        throttlable = app.has_fixed_amps
+        proj_remaining = (
+            high_remaining if throttlable and high_remaining is not None
+            else shed_remaining
+        )
+        gap = _learn_setpoint_gap(app, state, now)
 
         # Car-SoC override: resolved ONCE here and threaded down into the run
         # condition, so the budget path below and _should_run agree — a forced
@@ -805,6 +855,11 @@ def optimize(
 
             if forced_additive:
                 scaled = scaled_amps(min_a, app.max_amps, ramp_budget)
+                # What it should DRAW; the setpoint that gets it there is
+                # that plus what the appliance runs under its setpoint. Not
+                # at the minimum: a throttle to min is a throttle to min.
+                if scaled > min_a:
+                    scaled = min(scaled + gap, float(app.max_amps))
                 # Bound by the grid ceiling rather than by max_amps: a lower
                 # setpoint here is the peak asking for it.
                 if ramp_budget < app.max_amps:
@@ -953,8 +1008,12 @@ def optimize(
             remaining -= solar_used if forced_additive else used
             if peak_remaining is not None:
                 peak_remaining -= grid_used
-                if proj_remaining is not None:
-                    proj_remaining -= grid_used
+                if shed_remaining is not None:
+                    shed_remaining -= grid_used
+                if high_remaining is not None:
+                    high_remaining -= grid_used
+                if aim_remaining is not None:
+                    aim_remaining -= grid_used
         else:
             _LOGGER.debug("  - %s (mode=%s): OFF, run condition not met", name, mode)
             decisions.append(ApplianceDecision(

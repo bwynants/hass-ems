@@ -107,11 +107,12 @@ def simulate_base_load_step() -> list[dict]:
 
     A simple closed loop, not a house model: the car draws what it was set to
     one cycle earlier, the base load steps from 1 to 3.2 kW between minutes 5
-    and 8, and the projected ceiling is worked out from the quarter's energy
-    so far against a 4.2 kW shed limit under a 4.5 kW High limit.
+    and 8, and the ceilings are worked out from the quarter's energy so far:
+    the shed limit at 4.2 kW, the aim limit at 4.4 kW and the High limit at
+    4.5 kW.
     """
     voltage = 230.0
-    high_kw, shed_kw = 4.5, 4.2
+    high_kw, shed_kw, aim_kw = 4.5, 4.2, 4.4
     start = datetime(2026, 12, 1, 18, 0, tzinfo=timezone.utc)
     states: dict = {}
     energy = EnergyInput(
@@ -129,8 +130,16 @@ def simulate_base_load_step() -> list[dict]:
         grid_w = base_w + car_a * voltage
         energy.grid_w = grid_w
         left = DEMAND_QUARTER_SECONDS - seconds
-        proj_kw = None if seconds < 60 else max(
-            (shed_kw * DEMAND_QUARTER_SECONDS - used_ws / 1000.0) / left, 0.0
+        def rest(limit_kw, boundary=None):
+            if seconds < 60:
+                return boundary
+            kw = max((limit_kw * DEMAND_QUARTER_SECONDS - used_ws / 1000.0) / left, 0.0)
+            return kw * 1000 / voltage
+
+        ceilings = dict(
+            proj_amps=rest(shed_kw),
+            aim_amps=rest(aim_kw, boundary=aim_kw * 1000 / voltage),
+            high_proj_amps=rest(high_kw),
         )
         app = ApplianceInput(
             uid="car", name="Car", priority=1, min_amps=6, max_amps=16,
@@ -144,11 +153,11 @@ def simulate_base_load_step() -> list[dict]:
         record_excess([app], states, excess)
         snapshot = replay.snapshot_optimize(
             [app], states, excess, high_kw * 1000 / voltage, energy, now,
-            proj_amps=None if proj_kw is None else proj_kw * 1000 / voltage,
+            **ceilings,
         )
         result = optimize(
             [app], states, excess, high_kw * 1000 / voltage, energy, now,
-            proj_amps=None if proj_kw is None else proj_kw * 1000 / voltage,
+            **ceilings,
         )
         records.append(replay.with_result(snapshot, result))
         used_ws += grid_w * CONTROLLER_UPDATE_INTERVAL
