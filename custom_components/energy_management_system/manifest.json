@@ -8,5 +8,5 @@
   "documentation": "https://github.com/bwynants/hass-ems",
   "iot_class": "calculated",
   "issue_tracker": "https://github.com/bwynants/hass-ems/issues",
-  "version": "0.13.1"
+  "version": "0.14.0"
 }
