@@ -1596,23 +1596,36 @@ def _full_car(**kw):
     return _charger(**base)
 
 
-def test_full_idle_car_keeps_its_setpoint():
-    # Car full, drawing nothing (hogeheide, 2026-12-10 02:46-07:00 local): the
-    # budget has 1.5 A to spare at the start of a quarter and nothing late
-    # in it, and before the freeze the setpoint went up with the first and
-    # was cut with the second, every quarter. Now neither is written, and
-    # the gap learnt while tapering is dropped.
-    for now, proj in ((T0 + timedelta(seconds=300), None), (T_LATE, _proj(2.0))):
+def test_idle_car_setpoint_does_not_rise():
+    # Car drawing nothing (full: hogeheide 2026-12-10 02:46-07:00 local; no
+    # charge card: 2026-12-11 from 18:22 local, SoC 3 %): the budget has room
+    # to spare at the start of a quarter, and before this the setpoint went
+    # up with it and was cut at the boundary, every quarter. Now it is not
+    # raised, whatever the SoC, and the gap learnt while tapering is dropped.
+    for soc in (100.0, 61.0, 3.0, None):
         states = _running(last=11.5)
         states["a"].setpoint_gap = 2.0
-        app = _full_car()
+        app = _full_car(soc=soc)
         for _ in range(18):
             record_excess([app], states, BASE_A + 11.5)
         r = optimize([app], states, excess_amps=BASE_A + 11.5, peak_amps=PEAK_A,
-                     energy=_energy(), now=now, proj_amps=proj)
+                     energy=_energy(), now=T0 + timedelta(seconds=300))
         assert r.active == ["a"]
         assert r.fixed_amps_commands == []
         assert states["a"].setpoint_gap == 0.0
+
+
+def test_idle_car_setpoint_may_come_down():
+    # Late in a quarter with the budget used up the setpoint of an idle car
+    # is still lowered: a car that starts drawing then starts no higher
+    # than the budget allows.
+    states = _running(last=11.5)
+    app = _full_car()
+    for _ in range(18):
+        record_excess([app], states, BASE_A + 11.5)
+    r = optimize([app], states, excess_amps=BASE_A + 11.5, peak_amps=PEAK_A,
+                 energy=_energy(), now=T_LATE, proj_amps=_proj(2.0))
+    assert all(c.value <= 11.5 for c in r.fixed_amps_commands)
 
 
 def test_full_car_that_draws_again_is_steered():
@@ -1627,16 +1640,14 @@ def test_full_car_that_draws_again_is_steered():
     assert r.fixed_amps_commands and r.fixed_amps_commands[0].value < 11.5
 
 
-def test_car_not_yet_full_is_not_frozen():
-    # Drawing nothing below SOC_FULL_PERCENT is not "full": the setpoint is
-    # still steered (and the not-consuming check watches it).
+def test_drawing_car_setpoint_still_rises():
+    # A car that draws is steered up after the room as before.
     states = _running(last=11.5)
-    app = _full_car(soc=80.0)
+    app = _full_car(soc=80.0, measured_amps=11.0)
     for _ in range(18):
         record_excess([app], states, BASE_A + 11.5)
     r = optimize([app], states, excess_amps=BASE_A + 11.5, peak_amps=PEAK_A,
                  energy=_energy(), now=T0 + timedelta(seconds=300))
-    # The unused budget shows as room, and the setpoint goes after it.
     assert r.fixed_amps_commands and r.fixed_amps_commands[0].value > 11.5
 
 
