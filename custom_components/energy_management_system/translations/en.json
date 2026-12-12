@@ -212,10 +212,6 @@
       "title": "Source entity unavailable: {entity}",
       "description": "`{entity}` is configured in EMS but has been missing or unavailable for more than {minutes} minutes. EMS decides without it, on its fallback value.\n\nCheck the device or integration behind it, or select another entity in the EMS options. This issue clears by itself once the entity reports again."
     },
-    "not_consuming": {
-      "title": "{appliance} is switched on but not drawing power",
-      "description": "EMS switched {appliance} on, but it has drawn (almost) nothing for more than {minutes} minutes. For a car charger this means the car is not charging while it should be.\n\nCheck the appliance's own status: a charger fault, the cable, or the car refusing (for example a charge limit set in the car). A car at 95 % or more is not reported. This issue clears by itself once the appliance draws power or EMS switches it off."
-    },
     "switch_not_followed": {
       "title": "{appliance} does not follow its on/off command",
       "description": "EMS switched {appliance} {expected}, the command was accepted, but its switch keeps reading {actual}. EMS keeps repeating the command.\n\nCheck the appliance and the integration behind its switch entity: it may be offline, locked, or controlled by something else at the same time. This issue clears by itself once the switch reads what EMS commanded."
@@ -315,6 +311,12 @@
       },
       "not_consuming": {
         "name": "Not consuming"
+      },
+      "grid_stale": {
+        "name": "Grid sensors stale"
+      },
+      "command_not_followed": {
+        "name": "Command not followed"
       }
     },
     "event": {

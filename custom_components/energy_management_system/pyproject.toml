@@ -11,6 +11,6 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ems-core"
-version = "0.1.0"
+version = "0.2.0"
 description = "Home-Assistant-independent decision core for the Energy Management System integration"
 requires-python = ">=3.11"

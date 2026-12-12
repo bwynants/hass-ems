@@ -212,10 +212,6 @@
       "title": "Bronentiteit niet beschikbaar: {entity}",
       "description": "`{entity}` is ingesteld in EMS maar ontbreekt of is al meer dan {minutes} minuten niet beschikbaar. EMS beslist zonder deze entiteit, op de terugvalwaarde.\n\nControleer het toestel of de integratie erachter, of kies een andere entiteit in de EMS-opties. Deze melding verdwijnt vanzelf zodra de entiteit opnieuw rapporteert."
     },
-    "not_consuming": {
-      "title": "{appliance} is ingeschakeld maar verbruikt niets",
-      "description": "EMS heeft {appliance} ingeschakeld, maar het verbruikt al meer dan {minutes} minuten (bijna) niets. Voor een laadpaal betekent dit dat de auto niet laadt terwijl dat wel zou moeten.\n\nControleer de status van het toestel zelf: een fout van de laadpaal, de kabel, of de auto die weigert (bijvoorbeeld een laadlimiet ingesteld in de auto). Een auto op 95 % of meer wordt niet gemeld. Deze melding verdwijnt vanzelf zodra het toestel verbruikt of EMS het uitschakelt."
-    },
     "switch_not_followed": {
       "title": "{appliance} volgt het aan/uit-commando niet",
       "description": "EMS schakelde {appliance} naar {expected}, het commando werd aanvaard, maar de schakelaar blijft {actual} aangeven. EMS blijft het commando herhalen.\n\nControleer het toestel en de integratie achter de schakelaar: het kan offline zijn, vergrendeld, of tegelijk door iets anders gestuurd worden. Deze melding verdwijnt vanzelf zodra de schakelaar aangeeft wat EMS vroeg."
@@ -315,6 +311,12 @@
       },
       "not_consuming": {
         "name": "Verbruikt niet"
+      },
+      "grid_stale": {
+        "name": "Netsensoren bevroren"
+      },
+      "command_not_followed": {
+        "name": "Opdracht niet gevolgd"
       }
     },
     "event": {

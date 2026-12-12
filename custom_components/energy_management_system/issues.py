@@ -14,7 +14,6 @@ from .const import DOMAIN
 ISSUE_GRID_STALE = "grid_stale"
 ISSUE_SOURCE_UNAVAILABLE = "source_unavailable"
 ISSUE_WRITE_FAILED = "write_failed"
-ISSUE_NOT_CONSUMING = "not_consuming"
 ISSUE_SWITCH_NOT_FOLLOWED = "switch_not_followed"
 ISSUE_SETPOINT_NOT_FOLLOWED = "setpoint_not_followed"
 

@@ -17,7 +17,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
 from .helpers import read_kw
-from .ems_core.demand import compute_demand
+from .ems_core.demand import compute_demand, quarter_reset_offset
 from .ems_core.demand_alerts import DemandAlertState, resolve_quarter, step_alerts
 from .const import (
     DOMAIN,
@@ -37,6 +37,7 @@ from .const import (
     DEMAND_UPDATE_INTERVAL_SECONDS,
     DEMAND_STALE_SECONDS,
     DEMAND_QUARTER_SECONDS,
+    QUARTER_OFFSET_SMOOTHING,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -102,6 +103,15 @@ class QuarterlyDemandCoordinator(DataUpdateCoordinator):
         # on a fallback limit there would switch a running appliance straight
         # off at startup. Sticky: a later dropout is bridged by the held values.
         self._sourced_once = False
+        # The meter's quarter against the clock's: how many seconds after
+        # :00/:15/:30/:45 its running average resets (learned, persisted).
+        # Everything below that speaks of "the quarter" means the meter's.
+        self.quarter_offset = 0.0
+        self._offset_learned = False
+        # The last raw reading of the running average, to see it drop back,
+        # and the (meter) quarter in which it was last seen to.
+        self._previous_current_raw: float | None = None
+        self._reset_seen_quarter: int | None = None
 
     async def async_load(self) -> None:
         """Load the persisted month-max history (call once before first refresh)."""
@@ -118,6 +128,10 @@ class QuarterlyDemandCoordinator(DataUpdateCoordinator):
         self._month_max_value = _f(data.get("month_max_value"))
         self._previous_month_max = _f(data.get("previous_month_max"))
         self._alert_state = DemandAlertState.from_dict(data.get("alert_state"))
+        offset = _f(data.get("quarter_offset"))
+        if offset is not None:
+            self.quarter_offset = offset
+            self._offset_learned = True
 
     @property
     def feature_active(self) -> bool:
@@ -181,8 +195,6 @@ class QuarterlyDemandCoordinator(DataUpdateCoordinator):
             return self._inactive()
 
         now = dt_util.now()
-        minute_in_quarter = now.minute % 15
-        seconds_done = minute_in_quarter * 60 + now.second
 
         # Read the sources, holding the last known value on a dropout.
         current_raw = self._read_kw(current_avg_id)
@@ -191,6 +203,40 @@ class QuarterlyDemandCoordinator(DataUpdateCoordinator):
         consumed_raw = self._read_kw(power_consumed_id)
         if consumed_raw is not None:
             self._last_power_consumed = consumed_raw
+
+        # The meter's quarter: learn its offset from the moment the running
+        # average drops back, then place this cycle in it.
+        dirty = False
+        reset_seen = False
+        if current_raw is not None:
+            state = self.hass.states.get(current_avg_id)
+            sample = quarter_reset_offset(
+                self._previous_current_raw, current_raw,
+                state.last_updated.timestamp() if state is not None else now.timestamp(),
+                self._last_power_consumed,
+            )
+            self._previous_current_raw = current_raw
+            if sample is not None:
+                reset_seen = True
+                previous = self.quarter_offset
+                if self._offset_learned:
+                    self.quarter_offset += QUARTER_OFFSET_SMOOTHING * (sample - previous)
+                else:
+                    self.quarter_offset = sample
+                    self._offset_learned = True
+                # Persist a move of a second or more, not every wobble.
+                if abs(self.quarter_offset - previous) >= 1.0:
+                    dirty = True
+                    _LOGGER.info(
+                        "meter quarter runs %.0f s behind the clock (was %.0f s)",
+                        self.quarter_offset, previous,
+                    )
+        meter_ts = now.timestamp() - self.quarter_offset
+        seconds_done = int(meter_ts % DEMAND_QUARTER_SECONDS)
+        minute_in_quarter = seconds_done // 60
+        quarter_id = int(meter_ts // DEMAND_QUARTER_SECONDS)
+        if reset_seen:
+            self._reset_seen_quarter = quarter_id
         month_raw = self._read_kw(month_max_id)
         if month_raw is not None:
             self._last_month_max = month_raw
@@ -218,7 +264,15 @@ class QuarterlyDemandCoordinator(DataUpdateCoordinator):
                 )
             return self._inactive()
 
-        current_so_far = self._last_current_avg if seconds_done > 0 else 0.0
+        # The first cycles of a quarter can still read the previous one's
+        # average (the offset is an estimate, and the sensor is polled):
+        # until the reset has been seen, nothing has been used yet.
+        awaiting_reset = (
+            seconds_done < 30 and self._reset_seen_quarter != quarter_id
+        )
+        current_so_far = (
+            0.0 if seconds_done == 0 or awaiting_reset else self._last_current_avg
+        )
         power_consumed = self._last_power_consumed
         # If the month-max sensor has never reported (e.g. unavailable at
         # startup), fall back to the persisted value instead of 0.
@@ -288,11 +342,11 @@ class QuarterlyDemandCoordinator(DataUpdateCoordinator):
         self._critical_on = r.critical
 
         # Threshold alerts: at most one High and one Critical per quarter. The
-        # quarter id is wall-clock based (epoch // 900 lines up with :00/:15/
-        # :30/:45 for whole-quarter UTC offsets), so a restart lands in the
-        # same quarter the persisted flags belong to.
+        # quarter id is the meter's quarter (the clock's epoch // 900, shifted
+        # by the learned offset; that lines up with :00/:15/:30/:45 for
+        # whole-quarter UTC offsets), so a restart lands in the same quarter
+        # the persisted flags belong to.
         alerts: list[dict] = []
-        quarter_id = int(now.timestamp() // DEMAND_QUARTER_SECONDS)
         action_until = control_data.get("peak_action_until")
         alert_state, alert_types = step_alerts(
             self._alert_state, quarter_id=quarter_id, high=high, critical=critical,
@@ -311,7 +365,6 @@ class QuarterlyDemandCoordinator(DataUpdateCoordinator):
         # month max" baseline. Only once the source has actually reported this
         # runtime — persisting the minimal-floor fallback would fabricate a
         # bogus peak.
-        dirty = False
         if self._last_month_max is not None:
             if self._month_max_value is None or round(month_max, 2) != round(self._month_max_value, 2):
                 self._month_max_value = month_max
@@ -360,6 +413,9 @@ class QuarterlyDemandCoordinator(DataUpdateCoordinator):
                     "month_max_value": self._month_max_value,
                     "previous_month_max": self._previous_month_max,
                     "alert_state": self._alert_state.as_dict(),
+                    "quarter_offset": (
+                        round(self.quarter_offset, 1) if self._offset_learned else None
+                    ),
                 }
             )
 
@@ -395,4 +451,9 @@ class QuarterlyDemandCoordinator(DataUpdateCoordinator):
             "aim_limit": round(r.aim_limit, 2),
             "aim_ceiling": r.aim_ceiling,
             "high_ceiling": r.high_ceiling,
+            # The meter quarter these were worked out in, and how far it runs
+            # behind the clock: the controller follows the same quarter and
+            # does not act on ceilings from another one.
+            "quarter": quarter_id,
+            "quarter_offset": round(self.quarter_offset, 1),
         }

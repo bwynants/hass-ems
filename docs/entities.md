@@ -24,6 +24,7 @@ For each configured appliance EMS creates, on that appliance's own device:
 | `number.<name>_charge_target` | Number (%) | *EV chargers only.* The state of charge the car should reach; the sun hold-back's target (default 80) |
 | `sensor.<name>_expected_sun_for_the_car` | Sensor (kWh) | *EV chargers only.* The solar energy the car is expected to take until the end of the solar day or the needed-by time. Attributes include `status`, `grid_charge_until` and the daily `review` |
 | `binary_sensor.<name>_not_consuming` | Binary sensor (problem) | *Appliances with a `power_sensor` only.* On when EMS has switched the appliance on but it has drawn less than 0.5 A for 5 minutes (start-up grace). Never on a power-sensor dropout (a reading held from before the dropout does not count either), never while the appliance's own switch is unavailable (a charger that drops off the network is a link problem, not a charging failure — see `Modbus down`-style sensors for that), and not while the car's SoC is ≥ 95 % — tapering off near full is normal. Off when EMS isn't commanding; unavailable during warm-up |
+| `binary_sensor.<name>_command_not_followed` | Binary sensor (problem) | On while a command issue stands for the appliance in Repairs: its commands fail, or its switch or setpoint does not follow what EMS commanded. The appliance may draw more or less than EMS counts on. For an `alert`; see [Diagnostics and repairs](diagnostics-and-repairs.md#repairs) |
 
 > **Upgrading from 0.2.x.** The mode selects move off the EMS device onto their appliance device. Entity ids, names, and history are unchanged, but dashboard cards or automations that target the EMS *device* rather than the entity will need repointing.
 
@@ -34,6 +35,7 @@ These entities are always created on the EMS device:
 | Entity | Type | Description |
 |---|---|---|
 | `sensor.energy_management_system_status` | Sensor | Number of currently active appliances; attributes include `excess_amps`, `active_appliances`, `forced_appliances` (force-charged by the car-SoC rule), `not_consuming_appliances` (switched on but not drawing), `auto_switching`, `demand_high`, `demand_critical` |
+| `Grid sensors stale` | Binary sensor (problem) | On while none of the grid sensors has reported for 10 minutes (`GRID_STALE_SECONDS`), the same condition as the repairs issue. EMS then holds the setpoints and cannot see a quarter-hour peak coming. Unavailable until the first cycle |
 | `Managed Consumption` | Sensor (A) | Amps the managed appliances are currently drawing |
 | `Managed Consumption Power` | Sensor (kW) | The same managed draw, in kilowatts |
 | `Spare Amps` | Sensor (A) | Available surplus budget, **clamped to ≥ 0** (reads 0 while importing). The optimizer's internal `excess_amps` stays signed — this is the user-facing display only |

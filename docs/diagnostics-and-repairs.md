@@ -4,7 +4,7 @@
 
 - **Each appliance's `Status` sensor** says why it is on or off right now; its history shows when that changed.
 - **Download diagnostics** gives one file with the configuration, the last decisions and a log of the last 300 changes.
-- **Repairs** (Settings → Repairs) lists the problems EMS cannot solve itself: a silent meter, a missing sensor, an appliance that does not obey or does not draw power. Each clears by itself.
+- **Repairs** (Settings → Repairs) lists the problems EMS cannot solve itself: a silent meter, a missing sensor, an appliance that does not obey. Each clears by itself. The urgent ones also have a problem binary sensor, so an `alert` can nag about them.
 - **The debug log** is an opt-in file with the full trace of every 10-second cycle, for when the rest is not enough.
 
 ## The status sensor
@@ -32,9 +32,30 @@ Problems EMS cannot solve itself are raised under **Settings → Repairs** (in E
 |---|---|
 | Grid sensors have stopped reporting | Neither the `grid_export_sensor` nor the `demand_power_consumed_sensor` has reported for 10 minutes (`GRID_STALE_SECONDS`) — the same condition that makes the optimizer hold the setpoints |
 | Source entity unavailable | A configured source (grid, solar, house load, voltage, tariff, or a managed appliance's switch, power sensor, setpoint or connected sensor) has been missing or unavailable for 3 minutes (`ISSUE_SOURCE_UNAVAILABLE_SECONDS`), at start-up or later. One issue per entity; the sources of an `unmanaged` appliance are not watched |
-| An appliance is switched on but not drawing power | Only for an appliance with both a `connected_sensor` and an `ev_soc_sensor`: without them EMS cannot tell an unplugged or full car from a fault, so no repair is raised (the `Not consuming` binary sensor still turns on). EMS switched it on and it has drawn less than 0.5 A for 5 minutes: the same condition, grace period and exemptions (power-sensor dropout, unavailable switch, car at 95 % or more) as the `Not consuming` binary sensor. For a charger: the car is not charging while it should be. One issue per appliance; it clears when the appliance draws power or EMS switches it off |
 | An appliance does not follow its on/off command / its ampere setpoint | The command was accepted, but 30 s later (`COMMAND_VERIFY_SECONDS`) the switch or the setpoint entity still reads something else, 3 times in a row. EMS keeps repeating the command meanwhile. Typical causes: the appliance limits the value itself, or something else writes the same entity. It clears once the entity reads what EMS commanded |
 | Commands to an appliance are failing | 3 commands in a row (`ISSUE_WRITE_FAILURES`) to an appliance's switch or setpoint raised an error. It clears on the next command that succeeds. A command that is accepted but not carried out is the row above |
+
+A repairs issue is not an entity, so an automation or an `alert` cannot watch it. The issues that need attention right away therefore also turn on a problem binary sensor (see [Entities](entities.md)):
+
+| Binary sensor | On while |
+|---|---|
+| `Grid sensors stale` (EMS device) | the "Grid sensors have stopped reporting" issue stands |
+| `Command not followed` (each appliance) | one of the three command issues above stands for that appliance |
+| `Not consuming` (appliances with a power sensor) | EMS switched the appliance on but it draws nothing. This one has no repairs issue: it is an operational alarm, not something to repair, so watch the binary sensor instead |
+
+An `alert` on them, for example:
+
+```yaml
+alert:
+  ems_grid_stale:
+    name: EMS grid sensors stale
+    entity_id: binary_sensor.ems_grid_sensors_stale
+    state: "on"
+    repeat: 30
+    can_acknowledge: true
+    notifiers:
+      - mobile_app_my_phone
+```
 
 ## The debug log
 

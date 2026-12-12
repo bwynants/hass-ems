@@ -1,4 +1,9 @@
-"""Binary sensor platform: quarterly-demand flags and per-appliance force-charge state."""
+"""Binary sensor platform: quarterly-demand and problem flags, per-appliance force-charge state.
+
+The problem flags mirror the repairs issues that need attention right away,
+so an ``alert`` (or any automation) can watch them: a repairs issue is not an
+entity.
+"""
 from __future__ import annotations
 
 from homeassistant.components.binary_sensor import (
@@ -24,18 +29,18 @@ async def async_setup_entry(hass, entry, async_add_entities):
         QuarterlyDemandBinarySensor(demand, entry.entry_id, key, translation_key)
         for key, translation_key in _DEMAND_BINARY_SENSORS
     )
+    async_add_entities([GridStaleBinarySensor(coordinator)])
     # Per-appliance flags. One call per appliance: config_subentry_id is
     # per-call and ties the entity to the appliance device. Each flag only
     # exists where it can be judged: force-charge needs a car SoC sensor,
     # not-consuming needs a power sensor.
     for app in get_appliances(entry):
-        entities = []
+        entities = [CommandNotFollowedBinarySensor(coordinator, app)]
         if app.get(CONF_EV_SOC_SENSOR):
             entities.append(EVForceChargingBinarySensor(coordinator, app))
         if app.get(CONF_POWER_SENSOR):
             entities.append(NotConsumingBinarySensor(coordinator, app))
-        if entities:
-            async_add_entities(entities, config_subentry_id=app["subentry_id"])
+        async_add_entities(entities, config_subentry_id=app["subentry_id"])
 
 
 class QuarterlyDemandBinarySensor(EMSEntity, BinarySensorEntity):
@@ -133,3 +138,51 @@ class NotConsumingBinarySensor(EMSApplianceEntity, BinarySensorEntity):
     def is_on(self) -> bool:
         data = self.coordinator.data or {}
         return self._appliance_id in (data.get("not_consuming_appliance_ids") or [])
+
+
+class GridStaleBinarySensor(EMSEntity, BinarySensorEntity):
+    """Problem: none of the grid sensors has reported for a while.
+
+    The same condition as the "grid sensors have stopped reporting" repairs
+    issue. While it lasts EMS holds the setpoints and cannot see the
+    quarter-hour peak coming. Unavailable until the first cycle has run.
+    """
+
+    _attr_translation_key = "grid_stale"
+    _attr_device_class = BinarySensorDeviceClass.PROBLEM
+
+    def __init__(self, coordinator: SolarApplianceCoordinator) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = (
+            f"{DOMAIN}_{coordinator.config_entry.entry_id}_grid_stale"
+        )
+
+    @property
+    def available(self) -> bool:
+        return super().available and self.coordinator.grid_stale is not None
+
+    @property
+    def is_on(self) -> bool:
+        return bool(self.coordinator.grid_stale)
+
+
+class CommandNotFollowedBinarySensor(EMSApplianceEntity, BinarySensorEntity):
+    """Problem: this appliance does not do what EMS commands.
+
+    On while one of the repairs issues "commands are failing", "does not
+    follow its on/off command" or "does not follow its ampere setpoint"
+    stands for it: the appliance may draw more or less than EMS counts on.
+    """
+
+    _attr_translation_key = "command_not_followed"
+    _attr_device_class = BinarySensorDeviceClass.PROBLEM
+
+    def __init__(self, coordinator: SolarApplianceCoordinator, appliance) -> None:
+        super().__init__(coordinator)
+        self._appliance_id = appliance["subentry_id"]
+        self._appliance_name = appliance[CONF_NAME]
+        self._attr_unique_id = f"{DOMAIN}_{self._appliance_id}_command_not_followed"
+
+    @property
+    def is_on(self) -> bool:
+        return self._appliance_id in self.coordinator.command_failing_ids

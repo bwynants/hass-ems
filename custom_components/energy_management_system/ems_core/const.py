@@ -362,6 +362,31 @@ PLAN_NO_SPRINT_SECONDS = 60
 # and leave its gate on the edge (a charger's draw wanders a few tenths of
 # an amp around its setpoint). An appliance with a setpoint simply uses it.
 RESERVE_MARGIN_AMPS = 0.5
+
+# A lowering must be worth its write too: what it takes off the quarter is
+# the step times the share of the quarter that is left. Under this many amps
+# of quarter average (0.05 A is about 12 W) the setpoint is left alone. That
+# is 0.75 A with a minute to go and 4.5 A with ten seconds: the aim ceiling
+# swings by amps there for a few watts of house load, and the cut was undone
+# a minute into the next quarter (Hogeheide, 2026-12-12 17:59: 14.4 -> 13.4
+# -> 9.5 A in the last 35 s). Not for a cut the peak gate asks for.
+PLAN_LOWER_WORTH_AMPS = 0.05
+
+# A change of the tariff period must be read this long before it is believed.
+# A tariff sensor (often a template) can flip for a cycle while Home
+# Assistant stops or its sources reload, as a perfectly valid value: an
+# `off_peak` charger was told to switch off mid-charge on one such reading
+# (Hogeheide, 2026-12-09 23:07 and 2026-12-12 18:14). A real change of
+# period comes 30 s late, which costs nothing.
+TARIFF_CONFIRM_SECONDS = 30
+
+# The meter's quarter. Its running average resets some seconds after the
+# clock's :00/:15/:30/:45 (15 s at Hogeheide: the quarters ended 0.06 kW over
+# the aim, the energy of those 15 s). The offset is learned from the moment
+# the average drops back; a reset further than this from a boundary is not
+# one (a sensor restart), and each new one moves the estimate by this share.
+QUARTER_OFFSET_MAX_SECONDS = 120
+QUARTER_OFFSET_SMOOTHING = 0.3
 SETPOINT_GAP_SETTLE_SECONDS = 20
 SETPOINT_GAP_SMOOTHING = 0.3
 DEMAND_UPDATE_INTERVAL_SECONDS = 10

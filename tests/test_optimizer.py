@@ -1497,11 +1497,12 @@ def test_projected_ceiling_lowers_setpoint_before_the_gate():
     app = _charger()
     states = _running()
     res = optimize([app], states, excess_amps=BASE_A, peak_amps=PEAK_A,
-                   energy=_energy(), now=T0, proj_amps=_proj(2.1))
+                   energy=_energy(), now=T0 + timedelta(seconds=60),
+                   proj_amps=_proj(2.1))
     assert res.active == ["a"]
     assert res.fixed_amps_commands == [SetFixedAmps("a", 6.0)]
     assert res.peak_limited == ["a"]
-    assert states["a"].peak_cut_at == T0
+    assert states["a"].peak_cut_at == T0 + timedelta(seconds=60)
     assert states["a"].peak_gate_low_cycles == 0
     assert states["a"].peak_shed_quarter is None
 
@@ -1515,7 +1516,8 @@ def test_looser_projection_ramps_a_running_charger_in_capped_steps():
                        energy=_energy(), now=T0)
     assert without.fixed_amps_commands == [SetFixedAmps("a", 12.0)]
     with_ = optimize([app], _running(), excess_amps=BASE_A, peak_amps=PEAK_A,
-                     energy=_energy(), now=T0, proj_amps=_proj(9.3))
+                     energy=_energy(), now=T0 + timedelta(seconds=60),
+                     proj_amps=_proj(9.3))
     assert with_.fixed_amps_commands == [SetFixedAmps("a", 11.5 + FIXED_AMPS_MAX_STEP_UP)]
     assert with_.active == without.active == ["a"]
     assert with_.peak_limited == []
@@ -1853,12 +1855,13 @@ def test_projected_shed_locks_out_until_next_quarter():
     states = _running()
     for i in range(PEAK_GATE_SHED_CYCLES):
         res = optimize([app], states, excess_amps=BASE_A, peak_amps=PEAK_A,
-                       energy=_energy(), now=T0 + timedelta(seconds=10 * i), proj_amps=_proj(0.3))
+                       energy=_energy(), now=T0 + timedelta(seconds=60 + 10 * i),
+                       proj_amps=_proj(0.3))
         assert res.active == ["a"]
         assert res.peak_limited == ["a"]
         if i == 0:
             assert res.fixed_amps_commands == [SetFixedAmps("a", 6.0)]
-    t_shed = T0 + timedelta(seconds=10 * PEAK_GATE_SHED_CYCLES)
+    t_shed = T0 + timedelta(seconds=60 + 10 * PEAK_GATE_SHED_CYCLES)
     res = optimize([app], states, excess_amps=BASE_A, peak_amps=PEAK_A,
                    energy=_energy(), now=t_shed, proj_amps=_proj(0.3))
     assert res.active == []
@@ -2333,3 +2336,67 @@ def test_partial_solar_shares_and_judges_the_second_on_its_own_share():
     hour = _solar_hour(9.0, modes=both)
     assert hour["a"]["on"] and not hour["b"]["on"]
     assert hour["import"] < 0.01
+
+
+# ---- the quarter boundary, the meter's quarter, late cuts ----------------------
+
+def test_ceilings_from_the_previous_quarter_are_not_acted_on():
+    # Four seconds into a quarter the demand side's last word is still the
+    # one from just before the boundary: 449 A "for the rest of the quarter".
+    # Recorded at Hogeheide on every boundary: +2 A, cut back 20 s later.
+    app = _charger(fixed_amps_value=12.8, measured_amps=11.4, entity_on=True,
+                   has_power_sensor=True, fixed_amps_step=0.1)
+    states = _running(last=12.8)
+    res = optimize([app], states, excess_amps=BASE_A, peak_amps=PEAK_A,
+                   energy=_energy(), now=T0 + timedelta(seconds=4),
+                   proj_amps=449.0, aim_amps=514.0, high_proj_amps=580.0)
+    assert res.active == ["a"]
+    assert all(cmd.value <= 12.8 for cmd in res.fixed_amps_commands)
+
+
+def test_late_lowering_that_changes_nothing_is_not_written():
+    # Five seconds before the end the aim ceiling asks for 4 A less: that is
+    # 0.02 A of quarter average. A minute earlier the same step is written.
+    def run(seconds_before_end):
+        app = _charger(fixed_amps_value=13.4, measured_amps=12.0, entity_on=True,
+                       has_power_sensor=True, fixed_amps_step=0.1)
+        states = _running(last=13.4)
+        now = T0 + timedelta(seconds=900 - seconds_before_end)
+        return optimize([app], states, excess_amps=BASE_A, peak_amps=PEAK_A,
+                        energy=_energy(), now=now, proj_amps=8.0, aim_amps=11.5,
+                        high_proj_amps=14.0).fixed_amps_commands
+    assert run(5) == []
+    late = run(120)
+    assert late and late[0].value < 13.0
+
+
+def test_one_reading_at_a_start_does_not_cut_to_the_minimum():
+    # The car has just begun to draw: the grid meter shows it, its own power
+    # sensor not yet, so for one cycle the house seems to draw 15 A. Three
+    # minutes of history say 3 A.
+    app = _charger(fixed_amps_value=12.5, measured_amps=0.0, entity_on=True,
+                   has_power_sensor=True, fixed_amps_step=0.1)
+    states = _running(last=12.5)
+    for _ in range(18):
+        record_excess([app], states, BASE_A)
+    record_excess([app], states, -15.0)
+    res = optimize([app], states, excess_amps=-15.0, peak_amps=PEAK_A,
+                   energy=_energy(), now=T0 + timedelta(seconds=354),
+                   proj_amps=22.4, aim_amps=23.1, high_proj_amps=23.8)
+    assert res.active == ["a"]
+    assert all(cmd.value >= 12.5 for cmd in res.fixed_amps_commands)
+
+
+def test_shed_lockout_follows_the_meters_quarter():
+    # Shed in a quarter; the meter runs 15 s behind the clock. Five seconds
+    # past the clock's boundary it is still the same quarter on the meter.
+    plug = _app(mode=MODE_FORCED, min_amps=8, max_amps=16)
+    locked = lambda: {"a": ApplianceState(
+        is_on=False, peak_shed_quarter=quarter_id(T0),
+        last_change=T0 - timedelta(hours=1))}
+    run = lambda seconds: optimize(
+        [plug], locked(), excess_amps=0.0, peak_amps=19.6, energy=_energy(),
+        now=T0 + timedelta(seconds=seconds), quarter_offset=15.0)
+    assert run(905).active == []
+    assert run(905).decisions[0].reason == "peak_lockout"
+    assert run(920).active == ["a"]

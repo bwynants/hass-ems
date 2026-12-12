@@ -14,17 +14,17 @@ from .const import (
     CONTROLLER_UPDATE_INTERVAL, CONF_GRID_EXPORT, GRID_STALE_SECONDS, get_appliances,
     CONF_SOLAR_PRODUCTION, CONF_HOUSE_LOAD,
     CONF_ENTITY_ID, CONF_POWER_SENSOR, CONF_FIXED_AMPS, CONF_CONNECTED_SENSOR,
-    CONF_EV_SOC_SENSOR,
     CONF_DEMAND_POWER_CONSUMED_SENSOR, MODE_UNMANAGED, STARTUP_GRACE_SECONDS,
     PEAK_ACTION_HOLD_SECONDS,
-    NOT_CONSUMING_AMPS, NOT_CONSUMING_GRACE_SECONDS,
+    NOT_CONSUMING_AMPS,
     ISSUE_SOURCE_UNAVAILABLE_SECONDS, ISSUE_WRITE_FAILURES,
     REASON_UNMANAGED, REASON_WARMING_UP, REASON_AUTO_OFF,
     GRID_LOST_SECONDS, TARIFF_HOLD_SECONDS, COMMAND_VERIFY_SECONDS,
+    DEMAND_QUARTER_SECONDS,
 )
 from .issues import (
     IssueReporter, ISSUE_GRID_STALE, ISSUE_SOURCE_UNAVAILABLE, ISSUE_WRITE_FAILED,
-    ISSUE_NOT_CONSUMING, ISSUE_SWITCH_NOT_FOLLOWED, ISSUE_SETPOINT_NOT_FOLLOWED,
+    ISSUE_SWITCH_NOT_FOLLOWED, ISSUE_SETPOINT_NOT_FOLLOWED,
 )
 from .ems_core.verify import SWITCH, SETPOINT
 from .ems_core import replay
@@ -120,16 +120,17 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         self.issues = IssueReporter(hass, entry.entry_id)
         self._source_missing_since: dict = {}
         self._write_failures: dict[str, int] = {}
-        # Uids the last optimizer cycle flagged as switched on but not
-        # drawing (the same flag as the "not consuming" binary sensors).
-        self._not_consuming: set[str] = set()
+        # Problem flags for the binary sensors, set with the issues every
+        # cycle: grid feed stale (None before the first cycle), and the uids
+        # whose commands fail or are not followed.
+        self.grid_stale: bool | None = None
+        self.command_failing_ids: set[str] = set()
         # Whether the appliances' entities follow what was commanded.
         self._verifier = ems_core.CommandVerifier()
         # Since when the configured grid sensor has had no usable reading.
         self._grid_lost_since = None
         # The peak-tariff sensor's last usable reading and when it was taken.
-        self._tariff_last: tuple[bool, object] | None = None
-        self._tariff_held = False
+        self._tariff = ems_core.TariffLatch()
         # What was decided per appliance and why: the current decision feeds
         # the per-appliance status sensors, the changes go to the diagnostics.
         # In memory only — a reload starts a fresh log.
@@ -349,6 +350,11 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         demand = self._demand_data()
         return bool(demand and demand.get("critical"))
 
+    def _quarter_offset(self) -> float:
+        """Seconds the meter's quarter runs behind the clock (0 if unknown)."""
+        demand = self._demand_data()
+        return float((demand or {}).get("quarter_offset") or 0.0)
+
     def _demand_amps(self, key: str, voltage: float):
         """A demand-coordinator kW value as amps, or None when unavailable.
 
@@ -412,8 +418,10 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         Runs every cycle, whatever branch the cycle then takes (warm-up,
         critical, auto-switching off): a dead sensor is a problem in all of
         them. Failed commands are counted where they are sent
-        (``_note_command_outcomes``) and show up here one cycle later, as
-        does the optimizer's "not consuming" flag.
+        (``_note_command_outcomes``) and show up here one cycle later.
+        Also sets the flags the "grid stale" and "command not followed"
+        binary sensors show; those are entities, so an ``alert`` can watch
+        them.
         """
         wanted: dict[str, tuple[str, dict[str, str]]] = {}
         if grid_stale:
@@ -442,27 +450,14 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         names = {app.uid: app.name for app in inputs if app.mode != MODE_UNMANAGED}
         for uid in set(self._write_failures) - set(names):
             del self._write_failures[uid]
+        # Appliances whose commands fail or are not followed: the issues
+        # below, and the "command not followed" binary sensors.
+        failing: set[str] = set()
         for uid in ems_core.count_failures(self._write_failures, {}, ISSUE_WRITE_FAILURES):
+            failing.add(uid)
             wanted[self.issues.issue_id(ISSUE_WRITE_FAILED, uid)] = (
                 ISSUE_WRITE_FAILED,
                 {"appliance": names[uid], "count": str(self._write_failures[uid])},
-            )
-        # Switched on by EMS but drawing nothing: the same condition, grace
-        # period and exemptions as the "not consuming" binary sensor — but
-        # only for an appliance that has both a connected sensor and a car
-        # battery sensor. Without them an idle appliance may simply be
-        # unplugged or full, which is not a problem to report; the binary
-        # sensor still shows the bare fact.
-        for uid in self._not_consuming & set(names):
-            raw = raw_by_uid.get(uid) or {}
-            if not (raw.get(CONF_CONNECTED_SENSOR) and raw.get(CONF_EV_SOC_SENSOR)):
-                continue
-            wanted[self.issues.issue_id(ISSUE_NOT_CONSUMING, uid)] = (
-                ISSUE_NOT_CONSUMING,
-                {
-                    "appliance": names[uid],
-                    "minutes": str(NOT_CONSUMING_GRACE_SECONDS // 60),
-                },
             )
         # Commands that were accepted but not carried out: the entity still
         # reads something else, several settle times in a row.
@@ -486,7 +481,10 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
                     "actual": f"{actual:g}",
                 }
             wanted[self.issues.issue_id(key, uid)] = (key, placeholders)
+            failing.add(uid)
         self.issues.sync(wanted)
+        self.grid_stale = grid_stale
+        self.command_failing_ids = failing
 
     def _verify_commands(self, inputs, now) -> None:
         """Compare each appliance's entities with what was last commanded.
@@ -543,36 +541,31 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         return (now - self._grid_lost_since).total_seconds() >= GRID_LOST_SECONDS
 
     def _peak_tariff(self, config, now) -> bool:
-        """Peak hours or not, riding out a short dropout of the tariff sensor.
+        """Peak hours or not, as the controller believes it.
 
-        An unavailable sensor keeps its last known value for
-        TARIFF_HOLD_SECONDS; after that, or with nothing known yet (just
-        started), it counts as peak hours.
+        A single reading is not acted on: an unavailable sensor keeps its
+        last value for a while, and a change of period must be read for
+        TARIFF_CONFIRM_SECONDS first (see ``ems_core.TariffLatch``).
         """
-        reading = control.read_peak_tariff(self.hass, config)
-        if reading is not None:
-            if self._tariff_held:
-                _LOGGER.warning("peak-tariff sensor is back")
-            self._tariff_held = False
-            self._tariff_last = (reading, now)
-            return reading
-        if self._tariff_last is not None:
-            last, seen = self._tariff_last
-            if (now - seen).total_seconds() < TARIFF_HOLD_SECONDS:
-                if not self._tariff_held:
-                    _LOGGER.warning(
-                        "peak-tariff sensor unavailable; holding the last value "
-                        "(%s) for up to %d s",
-                        "peak" if last else "off-peak", TARIFF_HOLD_SECONDS,
-                    )
-                self._tariff_held = True
-                return last
+        latch = self._tariff
+        believed = latch.value
+        is_peak = latch.update(control.read_peak_tariff(self.hass, config), now)
+        if latch.note == "held":
+            _LOGGER.warning(
+                "peak-tariff sensor unavailable; holding the last value (%s) "
+                "for up to %d s",
+                "peak" if is_peak else "off-peak", TARIFF_HOLD_SECONDS,
+            )
+        elif latch.note == "expired":
             _LOGGER.warning(
                 "peak-tariff sensor unavailable for %d s; assuming peak hours",
                 TARIFF_HOLD_SECONDS,
             )
-            self._tariff_last = None
-        return True
+        elif latch.note == "back":
+            _LOGGER.warning("peak-tariff sensor is back")
+        elif latch.note == "changed" and believed is not None:
+            _LOGGER.info("tariff period is now %s", "peak" if is_peak else "off-peak")
+        return is_peak
 
     def _note_command_outcomes(self, outcomes: dict[str, bool]) -> None:
         """Count this cycle's failed / succeeded commands per appliance."""
@@ -717,9 +710,6 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         # integrations have populated, and a blank reading looks exactly like
         # "no surplus" — which used to switch a running appliance off and then,
         # once the sensors arrived, back on again.
-        # Only an optimizer cycle can flag "not consuming"; every other branch
-        # below (warm-up, critical, auto-switching off) leaves it cleared.
-        self._not_consuming = set()
         if not self._control_started:
             if self._warmup_deadline is None:
                 self._warmup_deadline = now + timedelta(seconds=STARTUP_GRACE_SECONDS)
@@ -806,10 +796,16 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
                     "demand CRITICAL -> throttling managed appliances to min, then shedding"
                 )
                 snapshot = (
-                    replay.snapshot_critical(inputs, self.appliance_states, now)
+                    replay.snapshot_critical(
+                        inputs, self.appliance_states, now,
+                        quarter_offset=self._quarter_offset(),
+                    )
                     if self.cycle_recorder is not None else None
                 )
-                shed = ems_core.critical_shed(inputs, self.appliance_states, now)
+                shed = ems_core.critical_shed(
+                    inputs, self.appliance_states, now,
+                    quarter_offset=self._quarter_offset(),
+                )
                 if snapshot is not None:
                     self.cycle_recorder.write(replay.with_result(snapshot, shed))
                 self._note_command_outcomes(await control.apply_commands(
@@ -880,6 +876,16 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         proj_amps = self._demand_amps("projected_ceiling", voltage)
         aim_amps = self._demand_amps("aim_ceiling", voltage)
         high_proj_amps = self._demand_amps("high_ceiling", voltage)
+        # The quarter is the meter's. Ceilings the demand side worked out in
+        # another quarter than the one this cycle falls in (it runs on its
+        # own timer, up to a cycle earlier) are the previous quarter's: at
+        # the boundary there is no projection, and the aim is the flat rate.
+        quarter_offset = self._quarter_offset()
+        demand = self._demand_data() or {}
+        this_quarter = int((now.timestamp() - quarter_offset) // DEMAND_QUARTER_SECONDS)
+        if peak_amps is not None and demand.get("quarter") not in (None, this_quarter):
+            proj_amps = high_proj_amps = None
+            aim_amps = self._demand_amps("aim_limit", voltage)
         _LOGGER.debug(
             "peak headroom: %s%s",
             "off (no demand feature)" if peak_amps is None else f"{peak_amps:.2f} A",
@@ -895,7 +901,7 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
                 inputs, self.appliance_states, excess_amps, peak_amps, energy, now,
                 hold_ramp=grid_stale, proj_amps=proj_amps,
                 aim_amps=aim_amps, high_proj_amps=high_proj_amps,
-                measurement_lost=measurement_lost,
+                measurement_lost=measurement_lost, quarter_offset=quarter_offset,
             )
             if self.cycle_recorder is not None else None
         )
@@ -903,7 +909,7 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             inputs, self.appliance_states, excess_amps, peak_amps, energy, now,
             hold_ramp=grid_stale, proj_amps=proj_amps,
             aim_amps=aim_amps, high_proj_amps=high_proj_amps,
-            measurement_lost=measurement_lost,
+            measurement_lost=measurement_lost, quarter_offset=quarter_offset,
         )
         if snapshot is not None:
             self.cycle_recorder.write(replay.with_result(snapshot, result))
@@ -916,7 +922,6 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             self.hass, result.active, result.fixed_amps_commands, inputs, raw_by_uid
         ))
         self._expect_commands(inputs, result.active, now)
-        self._not_consuming = set(result.not_consuming)
         if result.peak_limited:
             self._note_peak_action(now)
         self._persist_state()

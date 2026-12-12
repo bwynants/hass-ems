@@ -18,7 +18,7 @@ from .const import (
     CONTROLLER_UPDATE_INTERVAL, DEMAND_QUARTER_SECONDS,
     SUNDOWN_SOLAR_W, ON_OFF_HYSTERESIS_AMPS,
     PEAK_GATE_SHED_CYCLES, FIXED_AMPS_MAX_STEP_UP, PEAK_CUT_HOLD_SECONDS,
-    PEAK_SHED_GUARD_SECONDS,
+    PEAK_SHED_GUARD_SECONDS, DEMAND_PROJECTION_SKIP_SECONDS,
     PEAK_CUT_SETTLE_SECONDS,
     FIXED_AMPS_RAMP_UP_SECONDS,
     SETPOINT_UP_AVERAGING_SECONDS,
@@ -26,7 +26,7 @@ from .const import (
     SETPOINT_GAP_MAX_AMPS, SETPOINT_GAP_SETTLE_SECONDS, SETPOINT_GAP_SMOOTHING,
     PLAN_BASE_SECONDS, PLAN_RAISE_MIN_AMPS, PLAN_LOWER_MIN_AMPS,
     PLAN_RAISE_WORTH_AMPS,
-    PLAN_NO_SPRINT_SECONDS,
+    PLAN_NO_SPRINT_SECONDS, PLAN_LOWER_WORTH_AMPS,
     NOT_CONSUMING_AMPS, NOT_CONSUMING_GRACE_SECONDS, SOC_FULL_PERCENT,
     REASON_UNMANAGED, REASON_NOT_CONNECTED, REASON_FORCED, REASON_SOC_FORCED,
     REASON_OFF_PEAK_TARIFF, REASON_SOLAR, REASON_PARTIAL_SOLAR, REASON_BREAKEVEN,
@@ -447,6 +447,7 @@ def optimize(
     measurement_lost: bool = False,
     aim_amps: float | None = None,
     high_proj_amps: float | None = None,
+    quarter_offset: float = 0.0,
 ) -> OptimizeResult:
     """Allocate the surplus across appliances in priority order.
 
@@ -484,6 +485,19 @@ def optimize(
     shed limit. Without those two (no aim configured, an old recording) it
     is treated like any other appliance, on ``proj_amps``.
 
+    ``quarter_offset`` is how many seconds the meter's quarter runs behind
+    the clock (its running average resets that long after :00, :15, ...):
+    the position in the quarter and the quarter the shed lockout is keyed on
+    follow the meter, which is what is billed.
+
+    Ceilings from the PREVIOUS quarter are not acted on. The demand side
+    gives no projection in the first minute of a quarter; one that arrives
+    there all the same was worked out seconds before the boundary, where the
+    rest-of-quarter rate runs to hundreds of amps. The projections are
+    dropped for that cycle and no setpoint is raised (Hogeheide, every
+    quarter of 2026-12-10 23:30 onwards: +2 A at the boundary, cut back 20 s
+    later).
+
     ``measurement_lost`` (the grid sensor has been unavailable for a while)
     replaces all of that: the budget is not to be trusted, so nothing is
     decided on it. See ``_hold_at_min``.
@@ -500,6 +514,17 @@ def optimize(
     remaining = excess_amps
     decided_amps = 0.0
     peak_remaining = peak_amps
+
+    # Position in the quarter (the meter's), for shedding as late as possible.
+    quarter_ts = now.timestamp() - quarter_offset
+    seconds_left = DEMAND_QUARTER_SECONDS - int(quarter_ts % DEMAND_QUARTER_SECONDS)
+    guard_seconds = min(PEAK_SHED_GUARD_SECONDS, seconds_left)
+    stale_ceilings = (
+        peak_amps is not None and proj_amps is not None
+        and DEMAND_QUARTER_SECONDS - seconds_left < DEMAND_PROJECTION_SKIP_SECONDS
+    )
+    if stale_ceilings:
+        proj_amps = aim_amps = high_proj_amps = None
 
     # Two ceilings, the effective one being the lower. The instantaneous one
     # is the High limit itself; the projected one aims the quarter at the
@@ -564,9 +589,6 @@ def optimize(
         peak_amps * (PEAK_QUARTER_BUDGET_FACTOR - 1.0) if peak_amps is not None else 0.0
     )
 
-    # Position in the quarter, for shedding as late as possible.
-    seconds_left = DEMAND_QUARTER_SECONDS - int(now.timestamp() % DEMAND_QUARTER_SECONDS)
-    guard_seconds = min(PEAK_SHED_GUARD_SECONDS, seconds_left)
 
     def _ramp_ceiling() -> float:
         """Grid headroom a RUNNING appliance's setpoint is scaled against.
@@ -651,7 +673,9 @@ def optimize(
 
     # The quarter the shed lockout is keyed on; only meaningful with the
     # demand feature (an instantaneous ceiling) on.
-    this_quarter = quarter_id(now) if peak_remaining is not None else None
+    this_quarter = (
+        int(quarter_ts // DEMAND_QUARTER_SECONDS) if peak_remaining is not None else None
+    )
 
     # Sharing the grid room between appliances. The loop below hands it out
     # in priority order, and left to itself the first appliance with a
@@ -987,6 +1011,41 @@ def optimize(
                 keep_reachable = remaining + keep + yielded
             if reachable >= need:
                 state.peak_gate_low_cycles = 0
+            elif above_min and not hold_ramp and _cut_can_wait(
+                app.measured_amps
+                if app.measured_amps is not None and app.entity_on else setpoint,
+                min_a, remaining - reserve + yielded,
+            ):
+                # Before the keep branch below on purpose: that one cuts the
+                # setpoint to what this cycle allows, and one reading is not
+                # worth that — the car's own draw shows on the grid meter a
+                # cycle before its power sensor reports it, so at a start the
+                # house seemed to draw 15 A for one cycle and the setpoint
+                # went from 12.5 A to the minimum (Hogeheide, 2026-12-11
+                # 23:20:54).
+                # No room for it this cycle, but it can still make up for
+                # that later in the quarter (see `_cut_can_wait`): no
+                # throttle to min for what may be a kettle. Falls through to
+                # the planned setpoint below, which a short burst does not
+                # move.
+                state.peak_gate_low_cycles = 0
+            elif (
+                state.is_on and keep_reachable is not None and keep_reachable >= need
+                and not app.has_fixed_amps and app.has_power_sensor
+                and app.entity_on and app.measured_live
+                and app.measured_amps is not None
+                and app.measured_amps < NOT_CONSUMING_AMPS
+            ):
+                # An on/off appliance that is switched on and draws nothing
+                # (no car at the plug, or a full one). Its minimum would not
+                # fit under the High limit this moment, but the quarter has
+                # room for it, so it stays on — and nothing is over any
+                # limit, nothing is cut and nothing is to be reported. Told
+                # as "over the High limit, the quarter still has room" it
+                # traded places with "forced" in the decision log at every
+                # swing of the house load around the limit (Ief, 2026-12-12
+                # 19:46-19:54, a plug at 0 W beside 3.2 kW of cooking).
+                state.peak_gate_low_cycles = 0
             elif state.is_on and keep_reachable is not None and keep_reachable >= need:
                 # Over the instantaneous ceiling, but the quarter still ends
                 # under the shed limit with this appliance running: keep it.
@@ -1003,17 +1062,6 @@ def optimize(
                     "but the quarter has room (%.1f A projected); kept on",
                     name, reachable, need, keep_reachable,
                 )
-            elif above_min and not hold_ramp and _cut_can_wait(
-                app.measured_amps
-                if app.measured_amps is not None and app.entity_on else setpoint,
-                min_a, remaining - reserve + yielded,
-            ):
-                # No room for it this cycle, but it can still make up for
-                # that later in the quarter (see `_cut_can_wait`): no
-                # throttle to min for what may be a kettle. Falls through to
-                # the planned setpoint below, which a short burst does not
-                # move.
-                state.peak_gate_low_cycles = 0
             elif state.is_on and lower_running.get(app.uid):
                 # No room for it, but an appliance after it in priority is
                 # still on: that one gives way first (its own gate sees an
@@ -1167,6 +1215,17 @@ def optimize(
                             scaled = last
                     elif last - scaled < PLAN_LOWER_MIN_AMPS:
                         scaled = last
+                # A lowering late in the quarter that takes next to nothing
+                # off it is not written (see PLAN_LOWER_WORTH_AMPS). What the
+                # peak gate asks for is.
+                last = state.last_fixed_amps
+                if (
+                    last is not None and scaled < last
+                    and gate_reason is None and not hold_ramp
+                    and (last - scaled) * seconds_left / DEMAND_QUARTER_SECONDS
+                    < PLAN_LOWER_WORTH_AMPS
+                ):
+                    scaled = last
                 # Bound by the grid ceiling rather than by max_amps: a lower
                 # setpoint here is the peak asking for it.
                 if ramp_budget < app.max_amps:
@@ -1206,7 +1265,9 @@ def optimize(
             # the High limit that stands in is above it): the setpoint keeps
             # the rate it ended the last quarter on.
             no_shed_ceiling = mixed and forced_additive and shed_remaining is None
-            if (hold_ramp or in_cut_hold or no_shed_ceiling) and state.last_fixed_amps is not None:
+            if (
+                hold_ramp or in_cut_hold or no_shed_ceiling or stale_ceilings
+            ) and state.last_fixed_amps is not None:
                 scaled = min(scaled, state.last_fixed_amps)
 
             # Up on the lower of now and the recent average, down on now:
@@ -1462,6 +1523,7 @@ def critical_shed(
     appliances: list[ApplianceInput],
     states: dict[str, ApplianceState],
     now,
+    quarter_offset: float = 0.0,
 ) -> ShedResult:
     """Shed load on critical demand, gracefully.
 
@@ -1474,7 +1536,7 @@ def critical_shed(
     the current quarter (see ``ApplianceState.peak_shed_quarter``); a
     throttled one gets the post-cut ramp-up hold.
     """
-    this_quarter = quarter_id(now)
+    this_quarter = int((now.timestamp() - quarter_offset) // DEMAND_QUARTER_SECONDS)
     kept: list[str] = []
     kept_amps = 0.0
     commands: list[SetFixedAmps] = []

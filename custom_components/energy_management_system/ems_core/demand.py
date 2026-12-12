@@ -9,6 +9,7 @@ from .const import (
     DEMAND_CRITICAL_GATE_MINUTES,
     DEMAND_PROJECTION_SKIP_SECONDS,
     CRITICAL_HOLD_BACK_SECONDS,
+    QUARTER_OFFSET_MAX_SECONDS,
 )
 from .models import DemandResult
 
@@ -163,3 +164,37 @@ def compute_demand(
         aim_ceiling=aim_ceiling,
         high_ceiling=high_ceiling,
     )
+
+
+def quarter_reset_offset(
+    previous_kw: float | None,
+    current_kw: float,
+    updated_ts: float,
+    power_kw: float,
+) -> float | None:
+    """How far the meter's quarter runs behind the clock, from one reset.
+
+    ``previous_kw`` and ``current_kw`` are two successive readings of the
+    meter's running quarter average, ``updated_ts`` the epoch time of the
+    later one and ``power_kw`` the power drawn now. When the average has
+    dropped back (a new quarter began on the meter), the moment it did is the
+    time of the reading less what the new average already holds
+    (``current / power`` of a quarter), and its distance to the clock's
+    quarter boundary is the offset: positive when the meter is late, negative
+    when it is early. None when there was no reset, or when it lies further
+    than QUARTER_OFFSET_MAX_SECONDS from a boundary (a sensor restart, not a
+    quarter).
+    """
+    if previous_kw is None or previous_kw <= 0 or current_kw < 0:
+        return None
+    if current_kw >= previous_kw * 0.5:
+        return None
+    elapsed = 0.0
+    if power_kw > 0.05:
+        elapsed = min(current_kw * DEMAND_QUARTER_SECONDS / power_kw, 30.0)
+    offset = (updated_ts - elapsed) % DEMAND_QUARTER_SECONDS
+    if offset > DEMAND_QUARTER_SECONDS / 2:
+        offset -= DEMAND_QUARTER_SECONDS
+    if abs(offset) > QUARTER_OFFSET_MAX_SECONDS:
+        return None
+    return offset

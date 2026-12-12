@@ -35,6 +35,12 @@ All values are in kW and are exposed as sensors (see [Entities](entities.md#quar
 
 The thresholds are entered as plain numbers in the options; no helper entities are needed.
 
+**The quarter is the meter's.** A meter's clock is rarely the clock of Home Assistant: its running average may drop back some seconds after :00, :15, :30 and :45 (15 s on the installation this was found on). What is billed is the meter's quarter, so EMS follows it:
+
+- The offset is **learned** from the moment the running average drops back, and kept across restarts. Until the first reset has been seen it is 0.
+- Every position in the quarter (the projection, the first minute, the shed lockout, the alerts) is counted on the meter's quarter.
+- Without this, a quarter steered to end at the aim limit ended above it by what the house drew in those seconds: 0.06 kW at 3.6 kW.
+
 ## Two ceilings
 
 The optimizer scales each appliance against a **grid ceiling**, the lower of:
@@ -61,6 +67,9 @@ The projection exists because the High limit alone acts too late: a base-load st
 - A **short burst** (a kettle) does not move the setpoint. The energy it cost comes back through the projection, spread over the rest of the quarter.
 - A **load that stays** moves it once, after about a minute and a half.
 - The setpoint is left alone inside a **band**: it goes up only for 0.5 A or more, down only for 0.2 A or more. A raise must also be worth it over the quarter, so late in a quarter it takes more (1 A with three minutes left, 3 A with one).
+- A **lowering** must be worth it as well: under 0.05 A of quarter average (`PLAN_LOWER_WORTH_AMPS`) it is not written. That is 0.75 A with a minute to go and 4.5 A with ten seconds, where the ceiling swings by amps for a few watts. A cut the peak gate asks for is always written.
+- **Ceilings from the previous quarter are not acted on.** The first cycle after a boundary can still hold the rest-of-quarter rate from seconds before it, hundreds of amps; that cycle raises nothing.
+- **One reading does not cut to the minimum.** A car that starts to draw shows on the grid meter a cycle before its own power sensor reports it, so the house seems to draw that much more for one cycle. While the appliance can still make up for it, that reading is planned over like any burst.
 - In the **last minute** it is not raised past the High limit: what is left of the budget is not worth a sprint that is cut again at the boundary.
 - This holds only while the appliance can still make up for it: as long as running on for another minute and acting then would still end the quarter under the High limit. Past that point the current reading decides and the cut is immediate, as before.
 

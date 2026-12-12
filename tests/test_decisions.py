@@ -387,3 +387,32 @@ def test_fixed_current_appliance_critical_shed_switches_it_off():
     res = critical_shed([_plug(entity_on=True)], {}, T0)
     assert res.kept == [] and res.fixed_amps_commands == []
     assert (_one(res).on, _one(res).reason) == (False, "critical_off")
+
+
+def test_idle_plug_is_not_reported_as_over_the_high_limit():
+    # A plug that is on and draws nothing, beside a house load that leaves
+    # less than its minimum under the High limit this moment while the
+    # quarter has room. Nothing is over a limit: the reason stays "forced"
+    # while the house load swings around the limit.
+    states = {"plug": ApplianceState(is_on=True, last_change=T0 - timedelta(hours=1))}
+    plug = _plug(mode=MODE_FORCED, entity_on=True, measured_amps=0.0,
+                 has_power_sensor=True)
+    log, seen = DecisionLog(), []
+    for i, excess in enumerate([-8.0, -12.0, -8.0, -12.0]):
+        now = T0 + timedelta(seconds=300 + 10 * i)
+        res = optimize([plug], states, excess_amps=excess, peak_amps=15.0,
+                       energy=_energy(), now=now, proj_amps=30.0)
+        log.record(res.decisions, {}, now)
+        seen.append(_one(res).reason)
+        assert res.peak_limited == []
+    assert seen == ["forced"] * 4
+    assert len(log.entries) == 1
+
+
+def test_drawing_plug_over_the_high_limit_is_still_reported():
+    states = {"plug": ApplianceState(is_on=True, last_change=T0 - timedelta(hours=1))}
+    plug = _plug(mode=MODE_FORCED, entity_on=True, measured_amps=9.0,
+                 has_power_sensor=True)
+    res = optimize([plug], states, excess_amps=-12.0, peak_amps=15.0,
+                   energy=_energy(), now=T0 + timedelta(seconds=300), proj_amps=30.0)
+    assert _one(res).reason == "peak_keep"
