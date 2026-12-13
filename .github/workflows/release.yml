@@ -2,6 +2,7 @@ name: Release
 
 # Two ways to release:
 # - push a tag `vX.Y.Z` (it must match "version" in manifest.json), or
+#   `vX.Y.ZbN` / `vX.Y.ZrcN` for a pre-release, or
 # - run this workflow by hand: it tags the chosen commit with the manifest
 #   version and releases that.
 on:
@@ -73,6 +74,10 @@ jobs:
       - name: Create GitHub release
         run: |
           args=(--title "${{ steps.version.outputs.tag }}" --generate-notes --verify-tag)
-          if [ "${{ inputs.prerelease }}" = "true" ]; then args+=(--prerelease); fi
+          # A pre-release: asked for by hand, or a version like 0.16.0b1 / 0.16.0rc2.
+          if [ "${{ inputs.prerelease }}" = "true" ] || \
+             [[ "${{ steps.version.outputs.version }}" =~ (a|b|rc)[0-9]+$ ]]; then
+            args+=(--prerelease)
+          fi
           gh release create "${{ steps.version.outputs.tag }}" \
             energy_management_system.zip "${args[@]}"
