@@ -39,6 +39,10 @@ _DEMAND_SENSORS: list[tuple[str, str, dict[str, str] | None]] = [
     # first minute of a quarter, when the projection is skipped).
     ("shed_limit", "quarterly_demand_shed_limit", None),
     ("projected_ceiling", "projected_ceiling", None),
+    # For a person, once High or Critical is on: what the house may still
+    # draw on average to the quarter's end without a new month peak.
+    ("peak_ceiling", "peak_ceiling",
+     {"power": "power", "reduce_by": "reduce_by", "month_max": "month_max"}),
 ]
 
 

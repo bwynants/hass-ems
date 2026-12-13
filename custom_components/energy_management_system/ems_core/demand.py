@@ -110,6 +110,10 @@ def compute_demand(
         None if boundary
         else rest_of_quarter_kw(current_so_far, seconds_remaining, high_limit)
     )
+    peak_ceiling = (
+        None if boundary
+        else rest_of_quarter_kw(current_so_far, seconds_remaining, month_max)
+    )
     # At the boundary the aim is the flat rate: a quarter held at the aim
     # limit from its first second ends there, whatever the average says.
     aim_ceiling = (
@@ -161,6 +165,7 @@ def compute_demand(
         aim_limit=aim_limit,
         aim_ceiling=aim_ceiling,
         high_ceiling=high_ceiling,
+        peak_ceiling=peak_ceiling,
     )
 
 

@@ -179,11 +179,24 @@ A shed costs the rest of the quarter because of the lockout, and a load peak is 
 
 `Max Power To Peak Limit` is a monitoring sensor only; the optimizer does not use it.
 
+## When you have to act yourself
+
+Once High or Critical is on, EMS has nothing left to cut: what remains is yours to switch off. The `Room Under Month Peak` sensor says how far to go.
+
+- **Its value** is the average power the whole house may still draw from now to the end of the quarter without setting a new month peak.
+- **`reduce_by`** is how much the current draw (`power`) is over that. Switch off that much and the quarter ends at the month peak; a little more and it ends under it.
+- **0** means the peak can no longer be kept this quarter. Every kW less still lowers the new peak.
+- The [dashboard card](dashboard-card.md) shows this as a warning in the quarter-hour block while High or Critical is on, and the `high` and `critical` announcements carry the same numbers.
+
+The figure is against the month peak itself, not the High limit: after a High the question is no longer the safety margin but the bill.
+
 ## Announcements
 
 The `Quarterly Demand Alert` event entity fires at most once per quarter for each of *high*, *critical* and a closing message (*new month peak* or *cleared*), for use in notification automations. Its timing and attributes are in [Entities](entities.md#quarter-hour-demand).
 
-The announcement is held while EMS is throttling or shedding for the peak. Acting on an appliance that draws nothing does not hold it, since that takes nothing off the meter.
+The announcement is held while EMS is throttling or shedding for the peak, the Critical backstop included. Acting on an appliance that draws nothing does not hold it, since that takes nothing off the meter: once everything managed is off, the announcement follows within a minute if the risk is still there.
+
+A `high` or `critical` announcement carries what to do about it: `power` (what the house draws now), `room` (what it may draw on average to the end of the quarter to stay under the month peak) and `reduce_by` (the difference).
 
 ## When the meter stops reporting
 

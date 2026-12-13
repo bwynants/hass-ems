@@ -38,6 +38,12 @@
       month_peak: "Month peak",
       left: "left",
       room: "Room for the rest of the quarter",
+      over_high: "High",
+      over_critical: "Critical",
+      over_room: "at most {room} kW on average for the rest of the quarter stays under the month peak of {peak} kW.",
+      over_now_too_much: "Now {power} kW: {reduce} kW too much.",
+      over_now_fits: "Now {power} kW: that fits.",
+      over_lost: "the month peak of {peak} kW can no longer be kept this quarter. Every kW less still lowers the new peak.",
       no_appliances: "No appliances configured.",
       setpoint: "setpoint",
       of: "of",
@@ -92,6 +98,12 @@
       month_peak: "Maandpiek",
       left: "resterend",
       room: "Ruimte voor de rest van het kwartier",
+      over_high: "Hoog",
+      over_critical: "Kritiek",
+      over_room: "met gemiddeld hoogstens {room} kW voor de rest van het kwartier blijf je onder de maandpiek van {peak} kW.",
+      over_now_too_much: "Nu {power} kW: {reduce} kW te veel.",
+      over_now_fits: "Nu {power} kW: dat past.",
+      over_lost: "de maandpiek van {peak} kW is dit kwartier niet meer te houden. Elke kW minder verlaagt de nieuwe piek nog.",
       no_appliances: "Geen toestellen ingesteld.",
       setpoint: "instelwaarde",
       of: "van",
@@ -160,6 +172,7 @@
   const STYLE = `
     :host { display: block; }
     ha-card { padding: 16px; }
+    .part { display: contents; }
     .head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
     .title { font-size: 1.25rem; font-weight: 500; flex: 1 1 auto; min-width: 0; }
     .chip { font-size: 0.85rem; color: var(--secondary-text-color); white-space: nowrap; }
@@ -182,6 +195,9 @@
     .mark.critical { background: var(--error-color, #db4437); opacity: 1; }
     .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; font-size: 0.85rem; color: var(--secondary-text-color); }
     .legend b { color: var(--primary-text-color); font-weight: 500; }
+    .over { margin-top: 8px; padding: 8px 10px; border-radius: 8px; font-size: 0.9rem; line-height: 1.35;
+      border-left: 4px solid var(--warning-color, #ffa600); background: rgba(255, 166, 0, 0.12); }
+    .over.critical { border-left-color: var(--error-color, #db4437); background: rgba(219, 68, 55, 0.12); }
     .app { padding: 12px 0; border-top: 1px solid var(--divider-color); }
     .app:first-child { border-top: none; padding-top: 0; }
     .row { display: flex; align-items: center; gap: 8px; }
@@ -238,7 +254,9 @@
       this._layout = null;
       this._activity = null;
       this._error = null;
-      this._lastHtml = null;
+      this._frame = null;      // which blocks the frame was built for
+      this._partHtml = {};     // key -> the html its holder shows
+      this._holders = {};      // key -> the holder element
       this._layoutAt = 0;
       this._activityAt = 0;
       this._activityKey = null;
@@ -280,7 +298,7 @@
       this._activity = null;
       this._layoutAt = 0;
       this._activityAt = 0;
-      this._lastHtml = null;
+      this._frame = null;
       this._render();
     }
 
@@ -493,27 +511,51 @@
 
     // ---- rendering ----------------------------------------------------------
 
+    // The frame (style, ha-card and one holder per block) is built once.
+    // After that only the blocks whose content changed are replaced: the
+    // rest of the card stays in the page as it is. Replacing the whole card
+    // on every update took away the element the browser keeps the scroll
+    // position on, and a scrolled dashboard jumped with each update.
     _render() {
-      const html = `<style>${STYLE}</style><ha-card>${this._body()}</ha-card>`;
-      if (html === this._lastHtml) return;
-      this._lastHtml = html;
-      this.shadowRoot.innerHTML = html;
+      const parts = this._parts();
+      const frame = parts.map(([key]) => key).join("|");
+      if (frame !== this._frame) {
+        this._frame = frame;
+        this._partHtml = {};
+        this._holders = {};
+        this.shadowRoot.innerHTML =
+          `<style>${STYLE}</style><ha-card>` +
+          parts.map(([key]) => `<div class="part" data-part="${key}"></div>`).join("") +
+          `</ha-card>`;
+        this.shadowRoot.querySelectorAll(".part").forEach((node) => {
+          this._holders[node.dataset.part] = node;
+        });
+      }
+      for (const [key, html] of parts) {
+        if (this._partHtml[key] === html) continue;
+        this._partHtml[key] = html;
+        const holder = this._holders[key];
+        if (holder) holder.innerHTML = html;
+      }
     }
 
-    _body() {
+    // The card's blocks as [key, html]. The keys are the same on every
+    // update (an empty block keeps its holder), so the frame is not rebuilt.
+    _parts() {
       const t = this._t;
-      if (!this._hass) return `<div class="empty">${esc(t.loading)}</div>`;
-      if (this._error) return `<div class="empty">${esc(t[this._error])}</div>`;
-      if (!this._layout) return `<div class="empty">${esc(t.loading)}</div>`;
+      const message = (text) => [["message", `<div class="empty">${esc(text)}</div>`]];
+      if (!this._hass) return message(t.loading);
+      if (this._error) return message(t[this._error]);
+      if (!this._layout) return message(t.loading);
       const entry = this._entry;
-      if (!entry) return `<div class="empty">${esc(t.no_entry)}</div>`;
+      if (!entry) return message(t.no_entry);
       return [
-        this._header(entry),
-        this._quarter(entry),
-        this._appliances(entry),
-        this._config.show_log ? this._log() : "",
-        this._issues(),
-      ].join("");
+        ["head", this._header(entry)],
+        ["quarter", this._quarter(entry)],
+        ["appliances", this._appliances(entry)],
+        ["log", this._config.show_log ? this._log() : ""],
+        ["issues", this._issues()],
+      ];
     }
 
     _header(entry) {
@@ -559,6 +601,7 @@
       const item = (label, value) =>
         value === null ? "" : `<span>${esc(label)} <b>${this._number(value, 2)} kW</b></span>`;
       const left = QUARTER_SECONDS - (Math.floor(Date.now() / 1000) % QUARTER_SECONDS);
+      const over = this._overLimit(entry, monthMax);
       return `<div class="section">
         <div class="label"><span>${esc(t.quarter)}</span><span>${this._duration(left)} ${esc(t.left)}</span></div>
         <div class="track">
@@ -569,8 +612,38 @@
           ${item(t.estimate, estimate)}${item(t.shed, shed)}${item(t.high, high)}
           ${item(t.critical, critical)}${item(t.month_peak, monthMax)}
         </div>
-        ${ceiling === null ? "" : `<div class="legend">${item(t.room, ceiling)}</div>`}
+        <div class="legend">${
+          // Always there, so the card keeps its height in the first minute
+          // of a quarter, when there is no figure yet.
+          ceiling === null ? `<span>${esc(t.room)} <b>–</b></span>` : item(t.room, ceiling)
+        }</div>
+        ${over}
       </div>`;
+    }
+
+    // Once High or Critical is on: what the house may still draw to stay
+    // under the month peak, and how much the current draw is over that.
+    _overLimit(entry, monthMax) {
+      const t = this._t;
+      const e = entry.entities;
+      const isOn = (id) => { const s = this._state(id); return !!s && s.state === "on"; };
+      const critical = isOn(e.demand_critical);
+      if (!critical && !isOn(e.demand_high)) return "";
+      const roomState = this._state(e.peak_ceiling);
+      const room = num(roomState);
+      if (room === null || monthMax === null) return "";
+      const attrs = (roomState && roomState.attributes) || {};
+      const power = typeof attrs.power === "number" ? attrs.power : null;
+      const reduce = typeof attrs.reduce_by === "number" ? attrs.reduce_by : null;
+      const fill = (text, values) =>
+        text.replace(/\{(\w+)\}/g, (_, key) => `<b>${this._number(values[key], 2)}</b>`);
+      const values = { room, peak: monthMax, power, reduce };
+      let text = room > 0 ? fill(t.over_room, values) : fill(t.over_lost, values);
+      if (room > 0 && power !== null && reduce !== null) {
+        text += " " + fill(reduce > 0 ? t.over_now_too_much : t.over_now_fits, values);
+      }
+      const label = critical ? t.over_critical : t.over_high;
+      return `<div class="over ${critical ? "critical" : "high"}"><b>${esc(label)}:</b> ${text}</div>`;
     }
 
     _appliances(entry) {

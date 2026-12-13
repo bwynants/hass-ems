@@ -842,7 +842,16 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
                 kept, kept_amps = shed.kept, shed.kept_amps
                 decisions = shed.decisions
                 self._expect_commands(inputs, shed.kept, now)
-                self._note_peak_action(now)
+                # A peak action only while there is load to take off: an
+                # appliance that is still on and drawing. Once everything is
+                # off (or draws nothing) the shed has nothing left to show,
+                # and the Critical announcement must not be held any longer.
+                if any(
+                    app.mode != MODE_UNMANAGED and app.entity_on
+                    and not ems_core.draws_nothing(app)
+                    for app in inputs
+                ):
+                    self._note_peak_action(now)
             else:
                 # Not intervening: nothing is "kept at min", but the appliances
                 # are still drawing — report the real managed draw, not 0.

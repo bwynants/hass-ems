@@ -169,6 +169,9 @@ class QuarterlyDemandCoordinator(DataUpdateCoordinator):
             "aim_limit": None,
             "aim_ceiling": None,
             "high_ceiling": None,
+            "peak_ceiling": None,
+            "power": None,
+            "reduce_by": None,
         }
 
     def _emit_alert(self, alerts: list[dict], alert_type: str, **attrs) -> None:
@@ -346,6 +349,11 @@ class QuarterlyDemandCoordinator(DataUpdateCoordinator):
         # by the learned offset; that lines up with :00/:15/:30/:45 for
         # whole-quarter UTC offsets), so a restart lands in the same quarter
         # the persisted flags belong to.
+        peak_ceiling = round(r.peak_ceiling, 2) if r.peak_ceiling is not None else None
+        reduce_by = (
+            None if peak_ceiling is None
+            else round(max(power_consumed - peak_ceiling, 0.0), 2)
+        )
         alerts: list[dict] = []
         action_until = control_data.get("peak_action_until")
         alert_state, alert_types = step_alerts(
@@ -358,6 +366,10 @@ class QuarterlyDemandCoordinator(DataUpdateCoordinator):
                 alerts, alert_type,
                 month_max=round(month_max, 2), estimate=round(estimate, 2),
                 previous_peak=None, new_peak=None,
+                # What the house draws now, and what it may draw on average
+                # to the quarter's end to stay under the month peak.
+                power=round(power_consumed, 2), room=peak_ceiling,
+                reduce_by=reduce_by,
             )
 
         # Persist the month-max (used as the source fallback above, so it
@@ -451,6 +463,12 @@ class QuarterlyDemandCoordinator(DataUpdateCoordinator):
             "aim_limit": round(r.aim_limit, 2),
             "aim_ceiling": r.aim_ceiling,
             "high_ceiling": r.high_ceiling,
+            # For a person: the average power the house may still draw to
+            # the quarter's end without setting a new month peak, what it
+            # draws now, and how much that is too much (0 when it fits).
+            "peak_ceiling": peak_ceiling,
+            "power": round(power_consumed, 2),
+            "reduce_by": reduce_by,
             # The meter quarter these were worked out in, and how far it runs
             # behind the clock: the controller follows the same quarter and
             # does not act on ceilings from another one.

@@ -249,3 +249,28 @@ def test_base_load_only_peak_still_latches_high():
     # Nothing sheddable (a hob-only peak): unchanged behaviour.
     r = _demand(current_so_far=3.0, power_consumed=6.0, seconds_done=480, minute_in_quarter=8)
     assert r.high is True
+
+
+# ---- the room under the month peak -------------------------------------------
+
+def test_peak_ceiling_is_what_the_house_may_still_draw_under_the_month_peak():
+    # Ten minutes in at an average of 3.6 kW so far (5.4 kW drawn), month
+    # peak 5.0: 1.4 kW of quarter average is left for the last 5 minutes,
+    # which is 4.2 kW of draw.
+    r = _demand(current_so_far=3.6, power_consumed=5.4, seconds_done=600, minute_in_quarter=10)
+    assert round(r.peak_ceiling, 6) == 4.2
+    # The same against the High limit (4.6) is what the optimizer keeps to.
+    assert round(r.high_ceiling, 6) == 3.0
+
+
+def test_peak_ceiling_is_zero_once_the_peak_is_passed():
+    r = _demand(current_so_far=5.1, power_consumed=6.0, seconds_done=840, minute_in_quarter=14)
+    assert r.peak_ceiling == 0.0
+
+
+def test_peak_ceiling_follows_the_minimal_peak_and_skips_the_boundary():
+    # Month so far 2 kW, minimal 4: the peak that counts is 4 kW.
+    r = _demand(current_so_far=1.0, month_max_src=2.0, seconds_done=450, minute_in_quarter=7)
+    assert round(r.peak_ceiling, 6) == 6.0
+    # First minute of a quarter: the running average still lags, no figure.
+    assert _demand(current_so_far=1.0, seconds_done=30).peak_ceiling is None

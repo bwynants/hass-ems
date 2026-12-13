@@ -299,6 +299,9 @@
       "projected_ceiling": {
         "name": "Geprojecteerd plafond kwartiervermogen"
       },
+      "peak_ceiling": {
+        "name": "Ruimte onder de maandpiek"
+      },
       "expected_sun": {
         "name": "Verwachte zon voor de auto"
       }

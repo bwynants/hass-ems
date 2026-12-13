@@ -38,7 +38,7 @@ from .demand_alerts import (
 )
 from .optimizer import (
     optimize, critical_shed, record_excess, force_charge_active, effective_mode,
-    track_car,
+    track_car, draws_nothing,
     not_consuming,
 )
 from .issues import overdue, count_failures
@@ -79,6 +79,7 @@ __all__ = [
     "record_excess",
     "force_charge_active",
     "track_car",
+    "draws_nothing",
     "effective_mode",
     "not_consuming",
     "overdue",

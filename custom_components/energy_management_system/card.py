@@ -43,6 +43,7 @@ _ENTRY_ENTITIES = (
     ("critical_limit", "sensor", "critical_limit"),
     ("shed_limit", "sensor", "shed_limit"),
     ("projected_ceiling", "sensor", "projected_ceiling"),
+    ("peak_ceiling", "sensor", "peak_ceiling"),
     ("max_power_to_peak", "sensor", "max_power_to_peak"),
     ("demand_high", "binary_sensor", "high"),
     ("demand_critical", "binary_sensor", "critical"),

@@ -35,6 +35,8 @@ What they cover, each with one on/off appliance on a switch and sensors set by t
 | `test_tariff_and_grid.py` | A tariff blip or an unavailable tariff sensor does not stop a night charge, a real change does; a lost grid reading starts nothing |
 | `test_reload.py` | A reload keeps the runtime state and sends no command; auto switching off commands nothing |
 | `test_car.py` | The connected-car sensor: the name is published, a dropout keeps the car, another name drops the held state of charge |
+| `test_demand_room.py` | The room under the month peak, with what is drawn now and how much is too much |
+| `test_demand_alert.py` | The High / Critical announcement carries the power figures, and is not held once the shed has nothing left to do |
 
 `tests/ha/conftest.py` has the helpers: `make_entry`, `set_sources`, `run_cycles` (moves the clock one cycle at a time) and `calls` (the switch commands EMS sent). The frontend is not installed in the test run; the card registration is patched out.
 

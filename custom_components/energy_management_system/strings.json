@@ -299,6 +299,9 @@
       "projected_ceiling": {
         "name": "Projected Ceiling"
       },
+      "peak_ceiling": {
+        "name": "Room Under Month Peak"
+      },
       "expected_sun": {
         "name": "Expected sun for the car"
       }

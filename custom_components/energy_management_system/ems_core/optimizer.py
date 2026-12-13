@@ -159,7 +159,7 @@ def _idle(app: ApplianceInput) -> bool:
     )
 
 
-def _draws_nothing(app: ApplianceInput) -> bool:
+def draws_nothing(app: ApplianceInput) -> bool:
     """Switched on, with a live power reading under NOT_CONSUMING_AMPS.
 
     Throttling or shedding such an appliance takes nothing off the grid. It
@@ -683,10 +683,10 @@ class _Cycle:
             "off" if c.peak is None else f"{c.peak:.2f} A",
         )
         # Acting on an appliance that draws nothing lowers no load: it is no
-        # peak action, and must not hold the High announcement (see `_draws_nothing`).
+        # peak action, and must not hold the High announcement (see `draws_nothing`).
         by_uid = {a.uid: a for a in self.appliances}
         self.peak_limited = [
-            u for u in self.peak_limited if u not in by_uid or not _draws_nothing(by_uid[u])
+            u for u in self.peak_limited if u not in by_uid or not draws_nothing(by_uid[u])
         ]
         return OptimizeResult(
             active=self.active, decided_amps=self.decided_amps, fixed_amps_commands=self.commands,

@@ -281,3 +281,7 @@ class DemandResult:
     # The same for the High limit itself: what an appliance with a setpoint
     # is kept on against. None at the quarter boundary.
     high_ceiling: float | None = None
+    # And for the month peak: the average power the whole house may still
+    # draw to the quarter's end without setting a new peak. What a person
+    # needs to know once High or Critical is on. None at the quarter boundary.
+    peak_ceiling: float | None = None

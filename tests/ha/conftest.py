@@ -112,7 +112,10 @@ def calls(hass: HomeAssistant) -> Calls:
     return Calls(hass)
 
 
-def make_entry(mode: str = "forced", *, auto_switching: bool = True, **appliance) -> MockConfigEntry:
+def make_entry(
+    mode: str = "forced", *, auto_switching: bool = True, entry_data: dict | None = None,
+    **appliance,
+) -> MockConfigEntry:
     """An entry with one on/off appliance of 6 A on ``switch.plug``."""
     data = {
         "name": "Plug",
@@ -132,6 +135,7 @@ def make_entry(mode: str = "forced", *, auto_switching: bool = True, **appliance
             "solar_production_sensor": SOLAR,
             "house_load_sensor": HOUSE,
             "peak_tariff_sensor": TARIFF,
+            **(entry_data or {}),
         },
         options={"auto_switching": auto_switching},
         subentries_data=[
