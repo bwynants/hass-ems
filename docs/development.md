@@ -43,10 +43,12 @@ What they cover, each with one on/off appliance on a switch and sensors set by t
 |---|---|---|
 | Decisions: surplus, modes, peak gate, setpoints | `ems_core/` | `tests/test_*.py` and the replay scenarios |
 | Reading entities, sending commands, start-up and shutdown | `control.py`, `coordinator.py` | `tests/ha/` |
-| Repairs, the card's data, the config flow | `issues.py`, `card.py`, `config_flow.py` | Not tested inside Home Assistant yet; checked on a running instance |
+| Repairs, the card's data, the config flow | `issues.py`, `card.py`, `config_flow.py` | Not tested inside Home Assistant; checked on a running instance |
 | The dashboard card | `www/ems-card.js` | Not unit-tested |
 
 Keep new decision logic in `ems_core/` so it stays testable.
+
+`optimize()` in `ems_core/optimizer.py` is the centre of it. One call is a `_Cycle`: the appliances are taken in priority order and each step is a method (`_budgets`, `_locked_out`, `_peak_gate`, `_target`, `_command`, `_account`). The quarter-hour limits live in `_Ceilings`; what the appliances set aside for each other is worked out up front in `_grid_reserves` and `_solar_reserves`. The module's docstring has the same map.
 
 ## Replay scenarios
 

@@ -10,33 +10,64 @@
 
 ## Update interval
 
-The coordinator polls every **10 seconds** (`CONTROLLER_UPDATE_INTERVAL`). Hysteresis and averaging windows are expressed in seconds and are sampled at this rate. The quarterly-demand entities refresh on a separate **~10 second** cycle.
+The coordinator polls every **10 seconds** (`CONTROLLER_UPDATE_INTERVAL`). Hysteresis and averaging windows are expressed in seconds and are sampled at this rate. The quarterly-demand entities refresh on a separate cycle of about 10 seconds.
 
-## Restart behaviour
+## Starting up
 
 A restart or reload must not disturb a running appliance, so the controller does two things before it decides anything.
 
-**It waits for its sources.** Home Assistant sets this integration up before the inverter, meter and power integrations have populated their entities, and a missing reading is indistinguishable from "no surplus". Until every configured source entity reports — grid, solar, house load, voltage, tariff, and each managed appliance's switch, power sensor, setpoint and connected sensor — the controller observes without commanding, and without feeding those blank readings into the averaging history. `Spare Amps` reads unknown during this window and the status sensor's `warming_up` attribute is `true`, listing what it is waiting on. The wait is capped at **180 seconds** (`STARTUP_GRACE_SECONDS`): past that it starts anyway and logs a warning naming whatever is still unavailable, so a deleted sensor can't stall control permanently. Critical quarter-hour demand overrides the wait, since shedding works off the appliances' own on/off state rather than the budget.
+### It waits for its sources
 
-**It adopts what the appliances are already doing.** Each appliance's on/off state, current setpoint and hysteresis timers are restored from `.storage` and reconciled against the live entities (the physical state wins — an appliance may have been switched by hand while HA was down). A short restart therefore resumes mid-hysteresis-window rather than re-arming it; a long outage lets the window expire naturally. The first cycle after startup is a no-op for an appliance that should keep running, and a genuine off decision still has to outlast the hysteresis window.
+Home Assistant sets this integration up before the inverter, meter and power integrations have populated their entities, and a missing reading looks exactly like "no surplus". So the controller observes without commanding until every configured source entity reports:
 
-Look for `control starting; adopted appliance state: …` in the log to see exactly what was adopted.
+- grid, solar, house load, voltage and tariff;
+- each managed appliance's switch, power sensor, setpoint and connected sensor.
 
-**It stays silent while HA shuts down.** Shutdown tears the source integrations down one at a time, and a template built on their entities can collapse to a valid-looking default the moment they go unavailable (a tariff sensor reading "off-peak" because its meter counters vanished). A cycle run on that picture would command an appliance milliseconds before HA dies and leave it that way for the whole restart. From the moment Home Assistant announces the shutdown (`homeassistant_stop`) the controller skips its cycle and ignores tariff-trigger refreshes, until the process ends; the entities keep their last values. `hass.is_stopping` alone did not cover it: it is False again in the last stage of the shutdown, and one more cycle ran there at every restart, reading the grid, the sun and the house as 0 W.
+While it waits:
+
+- Blank readings are not fed into the averaging history.
+- `Spare Amps` reads unknown, and the status sensor's `warming_up` attribute is `true`, with `warming_up_waiting_on` listing what it is waiting on.
+- The wait is capped at **180 seconds** (`STARTUP_GRACE_SECONDS`). Past that it starts anyway and logs a warning naming whatever is still unavailable, so a deleted sensor cannot stall control for ever.
+- Critical quarter-hour demand overrides the wait: shedding works off the appliances' own on/off state, not the budget.
+
+### It takes over what the appliances are doing
+
+Each appliance's on/off state, current setpoint and hysteresis timers are restored from `.storage` and reconciled against the live entities. The physical state wins: an appliance may have been switched by hand while Home Assistant was down.
+
+- A short restart resumes in the middle of a hysteresis window; a long outage lets the window expire.
+- The first cycle after start-up sends no command to an appliance that should keep running.
+- A real off decision still has to outlast the hysteresis window.
+
+Look for `control starting; adopted appliance state: …` in the log to see exactly what was taken over.
+
+## Shutting down
+
+From the moment Home Assistant announces the shutdown (`homeassistant_stop`) until the process ends, the controller skips its cycle and ignores tariff-trigger refreshes. The entities keep their last values.
+
+The reason: a shutdown tears the source integrations down one at a time. Their sensors then read 0 W or unavailable, and a template built on them can collapse to a valid-looking value (a tariff sensor reading "off-peak" because its meter counters vanished). A decision on that picture would be sent to an appliance moments before Home Assistant stops, and the appliance would stay that way for the whole restart.
 
 ## Lost grid measurement
 
-When the `grid_export_sensor` is configured but has been **unavailable** for 60 seconds (`GRID_LOST_SECONDS`), the surplus budget can no longer be trusted: the solar − house-load fallback knows nothing of the base load. Until the reading is back:
+When the `grid_export_sensor` is configured but has been **unavailable** for 60 seconds (`GRID_LOST_SECONDS`), the surplus budget cannot be trusted: the solar − house-load fallback knows nothing of the base load. Until the reading is back:
 
 - every **running** appliance with a setpoint is set to its `min_amps` at once; an on/off appliance is left on;
-- **nothing is started** and nothing is switched off for the budget (a silent meter does not show an overload); an appliance whose connected sensor goes off is still released;
+- **nothing is started**, and nothing is switched off for the budget (a silent meter does not show an overload);
+- an appliance whose connected sensor goes off is still released;
 - the Critical backstop keeps working, since it reads the demand sensors;
 - the appliance status reads *Grid reading lost – held at minimum, nothing started*, and the status sensor's `measurement_lost` attribute is `true`.
 
-When the reading returns, setpoints climb back by the usual bounded steps after the 60 s post-cut hold, not straight to the old current. A sensor that is merely quiet (publishing only on change) is not "lost": that is the *grid sensors stale* case, which only holds the ramp-up. During the first 60 seconds of an outage EMS still uses the solar − house-load fallback, as before.
+During the first 60 seconds of an outage EMS uses the solar − house-load fallback.
+
+When the reading returns, setpoints climb back by the usual bounded steps after the 60 s post-cut hold, not straight to the old current.
+
+A sensor that is merely quiet (it publishes only on change) is not "lost". That is the stale case below, which only holds the ramp-up.
 
 ## Stale grid sensors
 
-A grid sensor that is still present but has not reported for 10 minutes (`GRID_STALE_SECONDS`) is treated as frozen. The optimizer then holds the setpoints (no ramp-up), does not keep or defer a shed on the projection, and a repair is raised (see [Diagnostics and repairs](diagnostics-and-repairs.md#repairs)).
+A grid sensor that is still present but has not reported for 10 minutes (`GRID_STALE_SECONDS`) is treated as frozen. The optimizer then:
+
+- holds the setpoints (no ramp-up);
+- does not keep an appliance on, or defer a shed, on the strength of the projection;
+- raises a repair (see [Diagnostics and repairs](diagnostics-and-repairs.md#repairs)).
 
 Both the `grid_export_sensor` and the `demand_power_consumed_sensor` count as proof of life, and the window is deliberately wide: meters that publish only on change go quiet for minutes on a flat load while perfectly healthy. A feed that really dies goes `unavailable` instead, which is the lost-measurement case above.

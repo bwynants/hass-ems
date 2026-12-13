@@ -26,7 +26,7 @@ The file holds entity ids and numbers only; nothing is redacted.
 
 ## Repairs
 
-Problems EMS cannot solve itself are raised under **Settings → Repairs** (in English and Dutch) instead of only in the log. Each one clears by itself once the condition is gone; none survives a restart, they are detected again within minutes.
+Problems EMS cannot solve itself are raised under **Settings → Repairs** (in English and Dutch). Each one clears by itself once the condition is gone; none survives a restart, they are detected again within minutes.
 
 | Issue | Raised when |
 |---|---|

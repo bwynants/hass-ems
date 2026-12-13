@@ -23,7 +23,7 @@ A Home Assistant custom integration (**EMS**) that switches and throttles househ
 
 ## Requirements
 
-- Home Assistant 2026.8.0 or later. 2026.8 reworked the device registry so a device belongs to exactly one config entry and at most one subentry; EMS uses the new `via_device_id` link, which does not exist on earlier cores.
+- Home Assistant 2026.8.0 or later.
 - A sensor entity providing **solar production** in Watts (required).
 - Optional: house load sensor, net grid power sensor (import positive / export negative), peak-tariff sensor (`on` during peak hours).
 

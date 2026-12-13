@@ -95,5 +95,5 @@ After two or three weeks in shadow: if `short_kwh` is usually zero or small and 
 
 - The plug-in habit is a habit, not a fact. On the Saturday you go out, the car leaves less full than its target; that is what *Car needed by* and the force-charge level are for.
 - The solar forecast's own error is not corrected, only discounted by the fixed 70 %.
-- The house-load figure is learned from when this version was installed; past history is not read.
+- The house-load figure is learned from the moment the integration runs; older history is not read.
 - If no forecast has been readable for 3 hours, the status becomes `no_forecast` and nothing is held back.

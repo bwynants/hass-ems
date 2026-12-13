@@ -8,8 +8,6 @@
 - **With the demand sensors configured:** the quarter-hour estimate and limits, the High and Critical flags, and an event entity for announcements.
 - **Deleting an appliance** removes its device and entities with it.
 
-EMS registers one **EMS** device holding the integration-wide entities, plus **one device per appliance** — named after the appliance and shown as connected via the EMS device. Deleting an appliance removes its device and entities with it.
-
 ## Per appliance
 
 For each configured appliance EMS creates, on that appliance's own device:
@@ -23,10 +21,8 @@ For each configured appliance EMS creates, on that appliance's own device:
 | `select.<name>_sun_hold_back` | Select | *EV chargers only.* The [sun hold-back](sun-holdback.md): `off`, `shadow` (plan and review only) or `on` |
 | `number.<name>_charge_target` | Number (%) | *EV chargers only.* The state of charge the car should reach; the sun hold-back's target (default 80) |
 | `sensor.<name>_expected_sun_for_the_car` | Sensor (kWh) | *EV chargers only.* The solar energy the car is expected to take until the end of the solar day or the needed-by time. Attributes include `status`, `grid_charge_until` and the daily `review` |
-| `binary_sensor.<name>_not_consuming` | Binary sensor (problem) | *Appliances with a `power_sensor` only.* On when EMS has switched the appliance on but it has drawn less than 0.5 A for 5 minutes (start-up grace). Never on a power-sensor dropout (a reading held from before the dropout does not count either), never while the appliance's own switch is unavailable (a charger that drops off the network is a link problem, not a charging failure — see `Modbus down`-style sensors for that), and not while the car's SoC is ≥ 95 % — tapering off near full is normal. Off when EMS isn't commanding; unavailable during warm-up |
+| `binary_sensor.<name>_not_consuming` | Binary sensor (problem) | *Appliances with a `power_sensor` only.* On when EMS has switched the appliance on but it has drawn less than 0.5 A for 5 minutes (start-up grace). Never on a power-sensor dropout (a reading held from before the dropout does not count either), never while the appliance's own switch is unavailable (a charger that drops off the network is a link problem, not a charging failure), and not while the car's SoC is ≥ 95 %: tapering off near full is normal. Off when EMS isn't commanding; unavailable during warm-up |
 | `binary_sensor.<name>_command_not_followed` | Binary sensor (problem) | On while a command issue stands for the appliance in Repairs: its commands fail, or its switch or setpoint does not follow what EMS commanded. The appliance may draw more or less than EMS counts on. For an `alert`; see [Diagnostics and repairs](diagnostics-and-repairs.md#repairs) |
-
-> **Upgrading from 0.2.x.** The mode selects move off the EMS device onto their appliance device. Entity ids, names, and history are unchanged, but dashboard cards or automations that target the EMS *device* rather than the entity will need repointing.
 
 ## EMS-wide
 
