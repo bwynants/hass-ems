@@ -186,26 +186,31 @@ class HoldbackReview:
     """
 
     def __init__(self) -> None:
-        # day iso -> {"planned": kWh | None, "offered": kWh, "limit": %, "target": %}
+        # day iso -> {"planned": kWh | None, "offered": kWh, "limit": %,
+        #             "target": %, "car": name | None}
         self.days: dict[str, dict] = {}
 
     def _day(self, day: date) -> dict:
         key = day.isoformat()
         if key not in self.days:
-            self.days[key] = {"planned": None, "offered": 0.0, "limit": None, "target": None}
+            self.days[key] = {
+                "planned": None, "offered": 0.0, "limit": None, "target": None, "car": None,
+            }
             for old in sorted(self.days)[:-REVIEW_DAYS]:
                 del self.days[old]
         return self.days[key]
 
     def note_night(self, day: date, soc: float, limit: float, target: float,
-                   capacity_kwh: float) -> None:
+                   capacity_kwh: float, car: str | None = None) -> None:
         """A grid-charging night cycle: note the plan the first time the car
-        reaches the limit (the moment the night would stop buying)."""
+        reaches the limit (the moment the night would stop buying), and
+        which car it was."""
         record = self._day(day)
         if record["planned"] is None and soc >= limit and limit < target:
             record["planned"] = round(max(0.0, target - soc) / 100.0 * capacity_kwh, 2)
             record["limit"] = round(limit, 1)
             record["target"] = target
+            record["car"] = car
 
     def note_sun(self, day: date, usable_kw: float, seconds: float) -> None:
         """A cycle with the car plugged in: what the sun could deliver now."""
@@ -222,6 +227,7 @@ class HoldbackReview:
             covered = min(planned, record["offered"])
             out.append({
                 "day": key,
+                "car": record.get("car"),
                 "planned_kwh": round(planned, 2),
                 "offered_kwh": round(record["offered"], 2),
                 "covered_kwh": round(covered, 2),
@@ -244,5 +250,6 @@ class HoldbackReview:
                         "offered": float(record.get("offered") or 0.0),
                         "limit": record.get("limit"),
                         "target": record.get("target"),
+                        "car": record.get("car"),
                     }
         return review

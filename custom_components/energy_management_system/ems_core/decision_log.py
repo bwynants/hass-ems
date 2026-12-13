@@ -33,8 +33,15 @@ class DecisionLog:
         # uid -> the decision in force (as a dict, with ``since``).
         self.current: dict[str, dict] = {}
 
-    def record(self, decisions, names: dict[str, str], now) -> dict[str, dict]:
+    def record(
+        self, decisions, names: dict[str, str], now,
+        cars: dict[str, str | None] | None = None,
+    ) -> dict[str, dict]:
         """Take this cycle's decisions; log the ones that changed.
+
+        ``cars`` maps uid -> the car plugged in (EV chargers with a car
+        sensor). It is carried in the decision, and another car is a change
+        worth an entry even when nothing else moved.
 
         Returns the current decision per uid. ``since`` is when the on/off
         state or the reason last changed (a setpoint that moves under the
@@ -45,6 +52,8 @@ class DecisionLog:
         for decision in decisions:
             seen.add(decision.uid)
             data = decision_dict(decision)
+            if cars is not None:
+                data["car"] = cars.get(decision.uid)
             previous = self.current.get(decision.uid)
             same_state = (
                 previous is not None
@@ -52,7 +61,11 @@ class DecisionLog:
                 and previous["reason"] == data["reason"]
             )
             data["since"] = previous["since"] if same_state else now
-            if not same_state or previous["setpoint"] != data["setpoint"]:
+            if (
+                not same_state
+                or previous["setpoint"] != data["setpoint"]
+                or previous.get("car") != data["car"]
+            ):
                 self.entries.append({
                     "time": now,
                     "appliance": names.get(decision.uid, decision.uid),

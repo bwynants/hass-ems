@@ -190,6 +190,34 @@ def force_charge_active(app: ApplianceInput) -> bool:
     return app.soc < app.force_charge_below_soc
 
 
+def track_car(state: ApplianceState, car: str | None, connected: bool) -> tuple[str | None, bool]:
+    """Follow which car is plugged in; returns ``(car, swapped)``.
+
+    ``car`` is what the car sensor reads this cycle, None when it is unset
+    or unavailable. While something is plugged in the last known car is held
+    over such a dropout (car sensors come from the cloud and go ``unknown``
+    now and then); with nothing plugged in there is no car.
+
+    A different car than the one held is a swap, also when the charger never
+    reported "not connected" in between (two cars at one charger, the cable
+    moved within one poll). What was learnt about the other car goes: the
+    held state of charge, the setpoint gap and the not-consuming timer.
+    Mutates ``state``.
+    """
+    if not connected:
+        state.last_car = None
+        return None, False
+    if car is None:
+        return state.last_car, False
+    swapped = state.last_car is not None and car != state.last_car
+    if swapped:
+        state.last_soc = None
+        state.setpoint_gap = 0.0
+        state.not_consuming_since = None
+    state.last_car = car
+    return car, swapped
+
+
 def held_back_for_sun(app: ApplianceInput) -> bool:
     """True while the car is at or over its grid-charge limit (sun hold-back).
 

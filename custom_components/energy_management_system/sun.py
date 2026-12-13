@@ -299,7 +299,7 @@ class SunPlanner:
                 # The review. A night cycle: cheap tariff, no sun, car there.
                 if connected is not False and app.soc is not None:
                     if energy.off_peak and energy.solar_w <= SUNDOWN_SOLAR_W:
-                        review.note_night(day, app.soc, limit, target, capacity)
+                        review.note_night(day, app.soc, limit, target, capacity, app.car)
             # What the sun could put in the car right now, whatever the mode:
             # this is the evidence the shadow weeks collect.
             if connected is not False and surplus_kw >= min_kw:

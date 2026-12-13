@@ -65,6 +65,11 @@ class ApplianceInput:
     # unavailable/unknown (no car plugged in) — either disables the override.
     soc: float | None = None
     force_charge_below_soc: float | None = None
+    # EV charger: which car is plugged in, as the configured car sensor names
+    # it. None without such a sensor, or with nothing plugged in. Not used in
+    # any decision: it is recorded with the decision, and a change of it is a
+    # car swap (see ``optimizer.track_car``).
+    car: str | None = None
     # Sun hold-back (see ems_core.holdback): the state of charge (%) up to
     # which an `off_peak` charger may charge from the grid. At or above it
     # the cheap-tariff free run is off and the car waits for surplus. None:
@@ -96,6 +101,9 @@ class ApplianceState:
     # stays plugged in (cloud car sensors go `unknown` intermittently); cleared
     # on disconnect so it can never carry over to another car.
     last_soc: float | None = None
+    # The car last seen plugged in (see ``optimizer.track_car``); held while
+    # the car sensor drops out, cleared on disconnect.
+    last_car: str | None = None
     # When the appliance was first seen switched on by EMS yet drawing nothing;
     # None while it is off or drawing normally. Drives the "not consuming" flag.
     not_consuming_since: datetime | None = None
@@ -204,6 +212,9 @@ class ApplianceDecision:
     available: float | None = None
     # Seconds until the on/off hysteresis lets a wanted change through.
     wait_seconds: int | None = None
+    # The car plugged in (EV chargers with a car sensor); filled in by the
+    # decision log from the appliance's input.
+    car: str | None = None
 
 
 @dataclass

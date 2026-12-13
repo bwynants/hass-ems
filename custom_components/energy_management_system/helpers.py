@@ -149,6 +149,16 @@ def read_number_bounds(
         return None
 
 
+def read_text(hass: HomeAssistant, entity_id: str | None) -> str | None:
+    """An entity's state as text, or ``None`` when unset or unavailable."""
+    if not entity_id:
+        return None
+    state = hass.states.get(entity_id)
+    if state is None or state.state.strip().lower() in UNAVAILABLE_STATES:
+        return None
+    return state.state.strip()
+
+
 def read_number_step(hass: HomeAssistant, entity_id: str | None) -> float | None:
     """Return a number/input_number entity's ``step`` attribute, or ``None``.
 

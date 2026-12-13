@@ -122,6 +122,8 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         # Set for good once Home Assistant starts to shut down (see
         # ``_shutting_down``).
         self._stop_seen = False
+        # uid -> the car plugged in this cycle (chargers with a car sensor).
+        self._cars: dict[str, str | None] = {}
         self.entry.async_on_unload(
             hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, self._on_ha_stop)
         )
@@ -425,7 +427,7 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
 
     def _record_decisions(self, decisions, names_by_uid, now) -> dict:
         """Log this cycle's decisions; returns the current one per uid."""
-        return dict(self.decision_log.record(decisions, names_by_uid, now))
+        return dict(self.decision_log.record(decisions, names_by_uid, now, self._cars))
 
     # ---- Repairs issues -------------------------------------------------------
 
@@ -691,6 +693,8 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         inputs, raw_by_uid = control.build_appliance_inputs(
             self.hass, appliances, self, voltage
         )
+        # Which car is plugged in at each charger, for the decision records.
+        self._cars = {app.uid: app.car for app in inputs}
         now = dt_util.utcnow()
         energy = control.build_energy_input(
             self.hass, config, voltage, self._peak_tariff(config, now)

@@ -642,7 +642,10 @@
 
       const extras = [];
       const soc = this._state(e.soc);
-      if (soc && num(soc) !== null) extras.push(`${esc(t.car)} ${esc(this._display(soc))}`);
+      // The car's own name where the charger knows which one is plugged in.
+      const carName = (status && status.attributes && status.attributes.car) || t.car;
+      if (soc && num(soc) !== null) extras.push(`${esc(carName)} ${esc(this._display(soc))}`);
+      else if (carName !== t.car) extras.push(esc(carName));
       const below = this._state(e.force_charge_below);
       if (below && num(below)) extras.push(`${esc(t.force_below)} ${esc(this._display(below))}`);
       const extra = extras.length ? `<div class="extra">${extras.join(" · ")}</div>` : "";

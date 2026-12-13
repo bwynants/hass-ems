@@ -40,6 +40,7 @@ from .const import (
     CONF_PARTIAL_MIN_EXCESS_AMPS,
     CONF_CONNECTED_SENSOR,
     CONF_EV_SOC_SENSOR,
+    CONF_EV_CAR_SENSOR,
     CONF_HYSTERESIS_ON_OFF_SECONDS,
     CONF_AVERAGING_WINDOW,
     CONF_DEMAND_POWER_CURRENT_PEAK_SENSOR,
@@ -90,6 +91,10 @@ SENSOR_ONLY_SELECTOR = EntitySelector(
     EntitySelectorConfig(domain="sensor")
 )
 # The moment a car is needed: a date-time or time helper, or a timestamp sensor.
+# The car that is plugged in, as a name: any entity with a text state.
+CAR_ENTITY_SELECTOR = EntitySelector(
+    EntitySelectorConfig(domain=["sensor", "input_select", "select", "input_text"])
+)
 MOMENT_ENTITY_SELECTOR = EntitySelector(
     EntitySelectorConfig(domain=["input_datetime", "datetime", "time", "sensor"])
 )
@@ -201,6 +206,8 @@ def _appliance_schema(current: dict | None) -> vol.Schema:
         # it is what turns on the force-charge-below-SoC feature (the threshold
         # itself is a number entity, not a form field).
         _suggest_marker(CONF_EV_SOC_SENSOR, current): SENSOR_ENTITY_SELECTOR,
+        # Which car is plugged in (a charger that serves several cars).
+        _suggest_marker(CONF_EV_CAR_SENSOR, current): CAR_ENTITY_SELECTOR,
         # Sun hold-back (EV chargers): the battery capacity, as a number or
         # as a sensor where the charger serves several cars, and optionally
         # when the car is needed. All clearable.
@@ -425,6 +432,7 @@ class OptionsFlowHandler(ConfigSubentryFlow):
                 CONF_PARTIAL_MIN_EXCESS_AMPS,
                 CONF_CONNECTED_SENSOR,
                 CONF_EV_SOC_SENSOR,
+                CONF_EV_CAR_SENSOR,
                 CONF_BATTERY_CAPACITY_KWH,
                 CONF_BATTERY_CAPACITY_SENSOR,
                 CONF_NEEDED_BY,

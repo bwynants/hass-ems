@@ -160,6 +160,8 @@ class ApplianceStatusSensor(EMSApplianceEntity, SensorEntity):
             "draw_amps": decision["draw"],
             "available_amps": decision["available"],
             "wait_seconds": decision["wait_seconds"],
+            # The car plugged in (chargers with a connected-car sensor).
+            "car": decision.get("car"),
         }
 
 

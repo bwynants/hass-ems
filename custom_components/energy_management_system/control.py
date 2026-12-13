@@ -18,7 +18,7 @@ from .const import (
     CONF_MIN_AMPS, CONF_MAX_AMPS, CONF_FIXED_AMPS, CONF_FIXED_CURRENT, CONF_FIXED_AMPS_HYSTERESIS_SECONDS,
     CONF_POWER_SENSOR, CONF_PARTIAL_MIN_EXCESS_AMPS, CONF_CONNECTED_SENSOR,
     CONF_HYSTERESIS_ON_OFF_SECONDS, CONF_AVERAGING_WINDOW,
-    CONF_EV_SOC_SENSOR, CONF_FORCE_CHARGE_BELOW_SOC, DEFAULT_FORCE_CHARGE_BELOW_SOC,
+    CONF_EV_SOC_SENSOR, CONF_EV_CAR_SENSOR, CONF_FORCE_CHARGE_BELOW_SOC, DEFAULT_FORCE_CHARGE_BELOW_SOC,
     CONF_RUNTIME_MODE, CONF_RUNTIME_MODES,
     CONF_COST_PEAK, CONF_COST_OFFPEAK, CONF_GAIN_PEAK, CONF_GAIN_OFFPEAK, CONF_GAIN_EXPORT,
     DEFAULT_MIN_AMPS, DEFAULT_MAX_AMPS, DEFAULT_PRIORITY, DEFAULT_HYSTERESIS,
@@ -29,10 +29,11 @@ from .const import (
     FIXED_AMPS_STEP, MODE_UNMANAGED,
 )
 from .helpers import (
+    read_text,
     read_sensor, read_sensor_optional, read_binary, read_value,
     read_number_bounds, read_number_step, UNAVAILABLE_STATES,
 )
-from .ems_core import ApplianceInput, EnergyInput
+from .ems_core import ApplianceInput, EnergyInput, track_car
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -202,9 +203,19 @@ def build_appliance_inputs(hass, appliances, coordinator, voltage: float):
         # Car SoC (EV chargers). Held across a sensor dropout the same way,
         # but only while the car stays plugged in: cloud car sensors go
         # `unknown` intermittently and one blank cycle must not release the
-        # force-charge override. A car swap always passes through "not
-        # connected", which clears the hold, so it can't leak to another car.
+        # force-charge override. A car swap clears the hold, so it can't leak
+        # to another car: it passes through "not connected", or the car
+        # sensor names another car (`track_car`, which runs first).
         connected = _is_connected(hass, app.get(CONF_CONNECTED_SENSOR))
+        car = None
+        car_entity = app.get(CONF_EV_CAR_SENSOR)
+        if car_entity and runtime is not None:
+            before = runtime.last_car
+            car, swapped = track_car(runtime, read_text(hass, car_entity), connected)
+            if swapped:
+                _LOGGER.info("%s: another car is plugged in (%s -> %s)", name, before, car)
+        elif car_entity and connected:
+            car = read_text(hass, car_entity)
         soc_entity = app.get(CONF_EV_SOC_SENSOR)
         soc = read_sensor_optional(hass, soc_entity) if soc_entity else None
         if soc_entity and runtime is not None:
@@ -240,6 +251,7 @@ def build_appliance_inputs(hass, appliances, coordinator, voltage: float):
                 measured_live=measured_live,
                 has_power_sensor=has_power_sensor,
                 soc=soc,
+                car=car,
                 force_charge_below_soc=_resolve_force_charge_below_soc(coordinator, app),
             )
         )

@@ -416,3 +416,24 @@ def test_drawing_plug_over_the_high_limit_is_still_reported():
     res = optimize([plug], states, excess_amps=-12.0, peak_amps=15.0,
                    energy=_energy(), now=T0 + timedelta(seconds=300), proj_amps=30.0)
     assert _one(res).reason == "peak_keep"
+
+
+# ---- the car in the decision log ---------------------------------------------
+
+def test_log_carries_the_car_and_logs_a_swap():
+    log = DecisionLog()
+    log.record([_d("forced")], {}, T0, cars={"a": "Megane"})
+    assert log.current["a"]["car"] == "Megane"
+    # The same car: nothing new. Another car under the same reason: an entry,
+    # and the reason's "since" stands.
+    log.record([_d("forced")], {}, T0 + timedelta(seconds=10), cars={"a": "Megane"})
+    current = log.record([_d("forced")], {}, T0 + timedelta(seconds=20), cars={"a": "X1"})
+    assert [e["car"] for e in log.entries] == ["Megane", "X1"]
+    assert current["a"]["since"] == T0
+
+
+def test_log_without_cars_is_unchanged():
+    log = DecisionLog()
+    log.record([_d("solar")], {}, T0)
+    log.record([_d("solar")], {}, T0 + timedelta(seconds=10))
+    assert len(log.entries) == 1 and log.current["a"]["car"] is None

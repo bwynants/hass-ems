@@ -38,6 +38,25 @@ Each appliance gets a **Select** entity to change its mode from the HA UI. Modes
 
 Give an appliance the car's state-of-charge sensor (`ev_soc_sensor`) and it gets a *Force charge below* number entity (default 0, which is off). While the car is plugged in and below that level, the appliance is driven as `forced`, whatever mode is selected, and goes back to its own mode at the level. The peak limit still applies, an `unknown` state of charge never forces, and `unmanaged` is never overridden.
 
+## Electric cars: several cars at one charger
+
+When two cars share a charger, the state-of-charge sensor and the capacity sensor are usually template sensors that follow whichever car is plugged in. Give the appliance a third one, the `ev_car_sensor`, whose state is the name of that car:
+
+```yaml
+template:
+  - sensor:
+      - name: Connected car
+        state: >
+          {% if is_state('binary_sensor.car_one_connected_at_home', 'on') %}Car one
+          {% elif is_state('binary_sensor.car_two_connected_at_home', 'on') %}Car two
+          {% else %}{{ none }}{% endif %}
+```
+
+- **The name is shown** in the status sensor's `car` attribute, on the dashboard card, in the decision log and in the sun hold-back's daily review.
+- **Another name is another car.** What EMS learnt about the previous car is dropped: the state of charge it was holding over a sensor dropout, how far the car charged under its setpoint, and the *not consuming* timer. This also covers the cable moving from one car to the other so quickly that the charger never reports "not connected".
+- **A dropout is not a swap.** While something stays plugged in and the sensor reads `unknown`, the last known car is kept.
+- **Nothing is decided on the name.** Use the same conditions in the three template sensors, so they change together.
+
 ## Electric cars: leaving room for tomorrow's sun
 
 In `off_peak` mode a car is normally filled from the grid overnight. The optional [sun hold-back](sun-holdback.md) stops the night charge earlier when tomorrow's sun is expected to deliver the rest.

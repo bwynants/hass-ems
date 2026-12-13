@@ -96,6 +96,10 @@ CONF_CONNECTED_SENSOR = "connected_sensor"
 # "battery_soc_sensor"/"min_soc" keys: old subentries still carry those in
 # storage and must not be reinterpreted as this feature.
 CONF_EV_SOC_SENSOR = "ev_soc_sensor"
+# EV charger: an entity whose state names the car that is plugged in, for a
+# charger that serves several cars (a template sensor, an input_select).
+# Optional: EMS shows the name and treats a change of it as a car swap.
+CONF_EV_CAR_SENSOR = "ev_car_sensor"
 # Per-appliance runtime setting (number entity), persisted in the subentry like
 # CONF_RUNTIME_MODE: force charging while the car's SoC is below this (%).
 CONF_FORCE_CHARGE_BELOW_SOC = "force_charge_below_soc"

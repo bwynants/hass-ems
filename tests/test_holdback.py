@@ -207,14 +207,26 @@ def test_review_notes_the_plan_once_and_sums_what_the_sun_offered():
     review = holdback.HoldbackReview()
     review.note_night(TUE, soc=50.0, limit=55.0, target=80.0, capacity_kwh=60.0)
     assert review.days[TUE.isoformat()]["planned"] is None      # not at the limit yet
-    review.note_night(TUE, 55.0, 55.0, 80.0, 60.0)
-    review.note_night(TUE, 70.0, 55.0, 80.0, 60.0)              # later cycles change nothing
+    review.note_night(TUE, 55.0, 55.0, 80.0, 60.0, car="Megane")
+    review.note_night(TUE, 70.0, 55.0, 80.0, 60.0, car="X1")    # later cycles change nothing
     assert review.days[TUE.isoformat()]["planned"] == 15.0
     for _ in range(360):                                         # one hour at 3 kW
         review.note_sun(TUE, 3.0, 10)
     row = review.summary(0.10)[0]
-    assert row == {"day": "2026-12-08", "planned_kwh": 15.0, "offered_kwh": 3.0,
+    assert row == {"day": "2026-12-08", "car": "Megane", "planned_kwh": 15.0, "offered_kwh": 3.0,
                    "covered_kwh": 3.0, "short_kwh": 12.0, "saving": 0.3}
+
+
+def test_review_keeps_the_car_across_a_save():
+    review = holdback.HoldbackReview()
+    review.note_night(TUE, 55.0, 55.0, 80.0, 60.0, car="Megane")
+    restored = holdback.HoldbackReview.from_dict(review.to_dict())
+    assert restored.summary(0.10)[0]["car"] == "Megane"
+    # A review saved before cars were noted still loads.
+    old = holdback.HoldbackReview.from_dict(
+        {"days": {"2026-12-08": {"planned": 15.0, "offered": 3.0, "limit": 55.0, "target": 80.0}}}
+    )
+    assert old.summary(0.10)[0]["car"] is None
 
 
 def test_review_without_a_holdback_plans_nothing_and_keeps_thirty_days():

@@ -2523,3 +2523,50 @@ def test_surplus_following_setpoint_waits_while_the_quarter_has_room(mode):
 def test_surplus_following_setpoint_keeps_its_window_without_demand_sensors():
     res, _ = _sun_follower(MODE_PARTIAL_SOLAR, peak_amps=None)
     assert res.fixed_amps_commands == []
+
+
+# ---- which car is plugged in -------------------------------------------------
+
+def _learnt_state():
+    return ApplianceState(last_soc=63.0, setpoint_gap=1.2, not_consuming_since=T0)
+
+
+def test_track_car_first_reading_is_not_a_swap():
+    from ems_core.optimizer import track_car
+    state = _learnt_state()
+    assert track_car(state, "Megane", connected=True) == ("Megane", False)
+    assert state.last_car == "Megane"
+    assert (state.last_soc, state.setpoint_gap, state.not_consuming_since) == (63.0, 1.2, T0)
+
+
+def test_track_car_another_car_is_a_swap_and_drops_what_was_learnt():
+    # Megane out, X1 in, and the charger never reported "not connected":
+    # the Megane's 63 % must not stand in for the X1, nor its setpoint gap.
+    from ems_core.optimizer import track_car
+    state = _learnt_state()
+    track_car(state, "Megane", connected=True)
+    assert track_car(state, "X1", connected=True) == ("X1", True)
+    assert state.last_car == "X1"
+    assert (state.last_soc, state.setpoint_gap, state.not_consuming_since) == (None, 0.0, None)
+    # The same car again is no swap.
+    assert track_car(state, "X1", connected=True) == ("X1", False)
+
+
+def test_track_car_holds_the_car_over_a_sensor_dropout():
+    from ems_core.optimizer import track_car
+    state = _learnt_state()
+    track_car(state, "Megane", connected=True)
+    assert track_car(state, None, connected=True) == ("Megane", False)
+    assert track_car(state, "Megane", connected=True) == ("Megane", False)
+    assert state.last_soc == 63.0
+
+
+def test_track_car_nothing_plugged_in_is_no_car():
+    # Unplugged: no car, whatever the sensor still says. The next car to be
+    # plugged in is a first reading, not a swap.
+    from ems_core.optimizer import track_car
+    state = _learnt_state()
+    track_car(state, "Megane", connected=True)
+    assert track_car(state, "Megane", connected=False) == (None, False)
+    assert state.last_car is None
+    assert track_car(state, "X1", connected=True) == ("X1", False)

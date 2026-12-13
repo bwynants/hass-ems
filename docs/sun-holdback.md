@@ -83,6 +83,7 @@ The sensor's `review` attribute (and the diagnostics download) lists the last da
 
 | Field | Meaning |
 |---|---|
+| `car` | The car that was plugged in that night, where a connected-car sensor is configured |
 | `planned_kwh` | What the hold-back left (or in shadow, would have left) unbought the night before |
 | `offered_kwh` | What the sun could really have put in the car that day while it was plugged in |
 | `covered_kwh` | The part of the plan the sun covered |

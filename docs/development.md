@@ -34,6 +34,7 @@ What they cover, each with one on/off appliance on a switch and sensors set by t
 | `test_shutdown.py` | Nothing is decided or commanded after `homeassistant_stop`, also in the last stage where `hass.is_stopping` is False again; a tariff change during shutdown is ignored |
 | `test_tariff_and_grid.py` | A tariff blip or an unavailable tariff sensor does not stop a night charge, a real change does; a lost grid reading starts nothing |
 | `test_reload.py` | A reload keeps the runtime state and sends no command; auto switching off commands nothing |
+| `test_car.py` | The connected-car sensor: the name is published, a dropout keeps the car, another name drops the held state of charge |
 
 `tests/ha/conftest.py` has the helpers: `make_entry`, `set_sources`, `run_cycles` (moves the clock one cycle at a time) and `calls` (the switch commands EMS sent). The frontend is not installed in the test run; the card registration is patched out.
 
