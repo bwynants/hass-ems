@@ -17,3 +17,11 @@ _INTEGRATION_DIR = str(
 )
 if _INTEGRATION_DIR not in sys.path:
     sys.path.append(_INTEGRATION_DIR)
+
+# The tests under tests/ha run the integration inside Home Assistant and need
+# pytest-homeassistant-custom-component (tests/ha/requirements.txt). Without
+# it they are left out, so the core tests keep running on pytest alone.
+try:
+    import pytest_homeassistant_custom_component  # noqa: F401
+except ImportError:
+    collect_ignore = ["ha"]

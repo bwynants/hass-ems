@@ -22,6 +22,19 @@ jobs:
       - run: python -m pip install pytest
       - run: python -m pytest tests -q
 
+  integration:
+    name: Tests inside Home Assistant
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      # Brings Home Assistant and its test fixtures; the tests under tests/ha
+      # set the integration up in it (start-up, shutdown, lost sensors, reload).
+      - run: python -m pip install -r tests/ha/requirements.txt
+      - run: python -m pytest tests/ha -q
+
   hassfest:
     name: Hassfest
     runs-on: ubuntu-latest

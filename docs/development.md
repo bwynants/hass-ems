@@ -5,7 +5,8 @@
 - **The decision logic is plain Python** in `ems_core/`, with no Home Assistant imports. Its tests need only `pytest`.
 - **Replay scenarios** are real (or generated) control cycles kept in `tests/scenarios/`. A code change that makes any of them decide differently fails the tests and says where.
 - **To capture a scenario**, switch on *Record control cycles* in the options, wait for the moment you want, and cut it out of `ems_cycles.jsonl` with the scenario tool.
-- **Every push is checked on GitHub**: the tests, Home Assistant's hassfest and the HACS validation.
+- **The part that talks to Home Assistant** (start-up, shutdown, lost sensors, reload) is tested in `tests/ha/`, inside a real Home Assistant core. Those tests need `pytest-homeassistant-custom-component`.
+- **Every push is checked on GitHub**: both sets of tests, Home Assistant's hassfest and the HACS validation.
 
 ## Running the tests
 
@@ -16,12 +17,33 @@ python -m pytest tests -q
 
 `tests/conftest.py` puts the integration folder on the path, so `import ems_core` works without Home Assistant installed.
 
+The tests in `tests/ha/` set the integration up in Home Assistant. They need a Python version that the current Home Assistant supports (3.14 at the time of writing) and one more package:
+
+```
+python -m pip install -r tests/ha/requirements.txt
+python -m pytest tests -q
+```
+
+Without that package `tests/ha/` is skipped and the command above still runs the core tests.
+
+What they cover, each with one on/off appliance on a switch and sensors set by the test:
+
+| File | What it checks |
+|---|---|
+| `test_startup.py` | The warm-up commands nothing until the sources report and gives up after the grace; a running appliance is taken over without a command; `unmanaged` is never commanded |
+| `test_shutdown.py` | Nothing is decided or commanded after `homeassistant_stop`, also in the last stage where `hass.is_stopping` is False again; a tariff change during shutdown is ignored |
+| `test_tariff_and_grid.py` | A tariff blip or an unavailable tariff sensor does not stop a night charge, a real change does; a lost grid reading starts nothing |
+| `test_reload.py` | A reload keeps the runtime state and sends no command; auto switching off commands nothing |
+
+`tests/ha/conftest.py` has the helpers: `make_entry`, `set_sources`, `run_cycles` (moves the clock one cycle at a time) and `calls` (the switch commands EMS sent). The frontend is not installed in the test run; the card registration is patched out.
+
 ## Layout
 
 | Part | Where | Tested by |
 |---|---|---|
 | Decisions: surplus, modes, peak gate, setpoints | `ems_core/` | `tests/test_*.py` and the replay scenarios |
-| Reading entities, sending commands, repairs, the card's data | `control.py`, `coordinator.py`, `issues.py`, `card.py` | Not unit-tested; checked on a running instance |
+| Reading entities, sending commands, start-up and shutdown | `control.py`, `coordinator.py` | `tests/ha/` |
+| Repairs, the card's data, the config flow | `issues.py`, `card.py`, `config_flow.py` | Not tested inside Home Assistant yet; checked on a running instance |
 | The dashboard card | `www/ems-card.js` | Not unit-tested |
 
 Keep new decision logic in `ems_core/` so it stays testable.
@@ -72,6 +94,7 @@ That rewrites the recorded decisions to what the code decides now. Commit the sc
 
 | Job | What it checks |
 |---|---|
-| Tests and replay scenarios | `pytest tests` |
+| Tests and replay scenarios | `pytest tests` with pytest alone: the core |
+| Tests inside Home Assistant | `pytest tests/ha` with Home Assistant installed |
 | Hassfest | Home Assistant's validator for the manifest, translations and services |
 | HACS validation | The repository layout that HACS and the Marketplace expect |
