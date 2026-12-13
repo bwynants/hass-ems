@@ -22,7 +22,7 @@ A restart or reload must not disturb a running appliance, so the controller does
 
 Look for `control starting; adopted appliance state: …` in the log to see exactly what was adopted.
 
-**It stays silent while HA shuts down.** Shutdown tears the source integrations down one at a time, and a template built on their entities can collapse to a valid-looking default the moment they go unavailable (a tariff sensor reading "off-peak" because its meter counters vanished). A cycle run on that picture would command an appliance milliseconds before HA dies and leave it that way for the whole restart. Once `hass.is_stopping` is set, the controller skips its cycle and ignores tariff-trigger refreshes; the entities keep their last values.
+**It stays silent while HA shuts down.** Shutdown tears the source integrations down one at a time, and a template built on their entities can collapse to a valid-looking default the moment they go unavailable (a tariff sensor reading "off-peak" because its meter counters vanished). A cycle run on that picture would command an appliance milliseconds before HA dies and leave it that way for the whole restart. From the moment Home Assistant announces the shutdown (`homeassistant_stop`) the controller skips its cycle and ignores tariff-trigger refreshes, until the process ends; the entities keep their last values. `hass.is_stopping` alone did not cover it: it is False again in the last stage of the shutdown, and one more cycle ran there at every restart, reading the grid, the sun and the house as 0 W.
 
 ## Lost grid measurement
 

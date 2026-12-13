@@ -3,7 +3,8 @@ from __future__ import annotations
 from datetime import timedelta
 import logging
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.helpers.event import async_track_state_change_event
@@ -118,6 +119,12 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         # Repairs issues: when each source entity was first seen unavailable,
         # and each appliance's run of failed commands.
         self.issues = IssueReporter(hass, entry.entry_id)
+        # Set for good once Home Assistant starts to shut down (see
+        # ``_shutting_down``).
+        self._stop_seen = False
+        self.entry.async_on_unload(
+            hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, self._on_ha_stop)
+        )
         self._source_missing_since: dict = {}
         self._write_failures: dict[str, int] = {}
         # Problem flags for the binary sensors, set with the issues every
@@ -233,6 +240,25 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         await self.async_refresh()
         _LOGGER.info("Auto switching set to %s", value)
 
+    @callback
+    def _on_ha_stop(self, _event: Event) -> None:
+        self._stop_seen = True
+
+    @property
+    def _shutting_down(self) -> bool:
+        """Home Assistant is going down: decide and command nothing.
+
+        ``hass.is_stopping`` alone is not enough. It is True only in the
+        stopping and final-write stages; in the last stage (not running) it
+        is False again, while the update timer can still fire one cycle with
+        the sources already torn down. That cycle read the grid, the sun and
+        the house as 0 W and, before the tariff debounce, the tariff flipped:
+        it switched the charger off (hogeheide, 2026-12-12 18:14:06 local) or
+        set a solar setpoint in the dark (18:29:34), at every restart. The
+        stop event is seen once and the flag stays set.
+        """
+        return self._stop_seen or self.hass.is_stopping
+
     def setup_trigger_listeners(self) -> None:
         """Refresh immediately when an off-peak / tariff input changes state.
 
@@ -261,7 +287,7 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             # command an appliance a few ms before HA dies and leave it in
             # that state for the whole restart (2026-10-27 19:42:44: Slimmelezer
             # disconnect -> tariff read off-peak -> charger ON into the outage).
-            if self.hass.is_stopping:
+            if self._shutting_down:
                 _LOGGER.debug("Trigger entity changed during shutdown; ignored")
                 return
             _LOGGER.debug(
@@ -652,7 +678,7 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         # to defaults, and a decision made on them is written to the appliance
         # and then frozen there for the whole restart. Hold the last data
         # (the entities keep their values) and decide nothing.
-        if self.hass.is_stopping:
+        if self._shutting_down:
             _LOGGER.debug("==== EMS cycle skipped: Home Assistant is stopping ====")
             return self.data if self.data is not None else {}
 
