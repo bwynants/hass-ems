@@ -149,6 +149,23 @@ def _idle(app: ApplianceInput) -> bool:
     )
 
 
+def _draws_nothing(app: ApplianceInput) -> bool:
+    """Switched on, with a live power reading under NOT_CONSUMING_AMPS.
+
+    Throttling or shedding such an appliance takes nothing off the grid. It
+    may still be shed, so it cannot start into a quarter without room, but
+    that is not acting for the peak: counted as such it held the High
+    announcement while the house went over the limit on its own. A plug at
+    0 W was shed or about to be, about once an hour through a night
+    (Ief, 2026-12-12 20:59-2026-12-13 08:46).
+    """
+    return (
+        app.has_power_sensor and app.entity_on and app.measured_live
+        and app.measured_amps is not None
+        and app.measured_amps < NOT_CONSUMING_AMPS
+    )
+
+
 def force_charge_active(app: ApplianceInput) -> bool:
     """EV rule: the car is plugged in AND its SoC is below the appliance's threshold.
 
@@ -1431,6 +1448,12 @@ def optimize(
         active_names, remaining,
         "off" if peak_remaining is None else f"{peak_remaining:.2f} A",
     )
+    # Acting on an appliance that draws nothing lowers no load: it is no
+    # peak action, and must not hold the High announcement (see `_draws_nothing`).
+    by_uid = {a.uid: a for a in appliances}
+    peak_limited = [
+        u for u in peak_limited if u not in by_uid or not _draws_nothing(by_uid[u])
+    ]
     return OptimizeResult(
         active=active, decided_amps=decided_amps, fixed_amps_commands=commands,
         forced=forced, not_consuming=flagged, peak_limited=peak_limited,

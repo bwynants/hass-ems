@@ -1507,6 +1507,21 @@ def test_projected_ceiling_lowers_setpoint_before_the_gate():
     assert states["a"].peak_shed_quarter is None
 
 
+def test_acting_on_an_appliance_that_draws_nothing_is_no_peak_action():
+    # The same cut, on a charger whose car draws nothing: the setpoint still
+    # comes down, but nothing is taken off the grid, so it is not reported
+    # as a peak action and does not hold the High announcement (Ief,
+    # 2026-12-12: a plug at 0 W shed about once an hour through a night).
+    # A car that draws is reported as before.
+    for measured, expected in ((0.0, []), (11.0, ["a"])):
+        app = _charger(has_power_sensor=True, entity_on=True, measured_amps=measured)
+        res = optimize([app], _running(), excess_amps=BASE_A, peak_amps=PEAK_A,
+                       energy=_energy(), now=T0 + timedelta(seconds=60),
+                       proj_amps=_proj(2.1))
+        assert res.fixed_amps_commands and res.fixed_amps_commands[0].value < 7.0
+        assert res.peak_limited == expected
+
+
 def test_looser_projection_ramps_a_running_charger_in_capped_steps():
     # A quiet quarter: the projection would allow 9.3 kW. Without it the High
     # ceiling gives -3 + 15.65 = 12.65 -> 12.0 A; with it the charger may go

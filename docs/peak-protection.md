@@ -151,7 +151,7 @@ A shed costs the rest of the quarter because of the lockout, and a load peak is 
 
 ## Announcements
 
-The `Quarterly Demand Alert` event entity fires at most once per quarter for each of *high*, *critical* and a closing message (*new month peak* or *cleared*), for use in notification automations. Its timing and attributes are in [Entities](entities.md#quarter-hour-demand).
+The `Quarterly Demand Alert` event entity fires at most once per quarter for each of *high*, *critical* and a closing message (*new month peak* or *cleared*), for use in notification automations. Its timing and attributes are in [Entities](entities.md#quarter-hour-demand). While EMS is throttling or shedding for the peak the announcement is held; acting on an appliance that draws nothing does not count, since it takes nothing off the meter.
 
 ## When the meter stops reporting
 

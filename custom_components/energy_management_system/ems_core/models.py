@@ -221,6 +221,7 @@ class OptimizeResult:
     # Uids the quarter-hour peak logic acted on this cycle: throttled in the
     # shed debounce, shed, or stepped down while grid-funded. The shell uses
     # it to hold the peak announcement until the action has shown its effect.
+    # An appliance that draws nothing is left out: acting on it lowers no load.
     peak_limited: list[str] = field(default_factory=list)
     # One entry per appliance, in priority order: what was decided and why.
     decisions: list[ApplianceDecision] = field(default_factory=list)
