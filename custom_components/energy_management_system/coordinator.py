@@ -15,7 +15,7 @@ from .const import (
     CONTROLLER_UPDATE_INTERVAL, CONF_GRID_EXPORT, GRID_STALE_SECONDS, get_appliances,
     CONF_SOLAR_PRODUCTION, CONF_HOUSE_LOAD,
     CONF_ENTITY_ID, CONF_POWER_SENSOR, CONF_FIXED_AMPS, CONF_CONNECTED_SENSOR,
-    CONF_DEMAND_POWER_CONSUMED_SENSOR, MODE_UNMANAGED, STARTUP_GRACE_SECONDS,
+    CONF_DEMAND_POWER_CONSUMED_SENSOR, CONF_DEMAND_POWER_CURRENT_PEAK_SENSOR, MODE_UNMANAGED, STARTUP_GRACE_SECONDS,
     PEAK_ACTION_HOLD_SECONDS,
     NOT_CONSUMING_AMPS,
     ISSUE_SOURCE_UNAVAILABLE_SECONDS, ISSUE_WRITE_FAILURES,
@@ -432,10 +432,19 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
     # ---- Repairs issues -------------------------------------------------------
 
     def _grid_sources(self, config: dict) -> tuple:
-        """The sensors whose reports prove the grid feed is alive."""
+        """The sensors whose reports prove the grid feed is alive.
+
+        The grid sensor and the meter's power sensor often write only when
+        their value changes, so on a flat load both go quiet for many
+        minutes while the meter is fine. The running average of the quarter
+        keeps moving through such a stretch (it builds up as the quarter
+        goes), so it counts too: without it a steady 0.3 kW raised the
+        "grid sensors stale" alarm five times in a day.
+        """
         return (
             config.get(CONF_GRID_EXPORT),
             config.get(CONF_DEMAND_POWER_CONSUMED_SENSOR),
+            config.get(CONF_DEMAND_POWER_CURRENT_PEAK_SENSOR),
         )
 
     def _update_issues(self, config, inputs, raw_by_uid, now, grid_stale: bool) -> None:
@@ -716,8 +725,8 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
 
         # A frozen grid feed makes the surplus add-back unverifiable; the
         # optimizer then holds setpoints (no ramp-up) so it can't feed a
-        # runaway. Both directions of flow count as proof of life: the
-        # net/export sensor and the meter's import sensor. A signed net sensor
+        # runaway. Three sensors count as proof of life (`_grid_sources`): the
+        # net/export sensor, the meter's import sensor and its quarter average. A signed net sensor
         # derived from a template only writes state when its value *changes*,
         # so a flat load can leave it quiet for minutes while the meter behind
         # it is reporting normally — judging one side alone holds the ramp on a

@@ -30,7 +30,7 @@ Problems EMS cannot solve itself are raised under **Settings → Repairs** (in E
 
 | Issue | Raised when |
 |---|---|
-| Grid sensors have stopped reporting | Neither the `grid_export_sensor` nor the `demand_power_consumed_sensor` has reported for 10 minutes (`GRID_STALE_SECONDS`) — the same condition that makes the optimizer hold the setpoints |
+| Grid sensors have stopped reporting | None of the `grid_export_sensor`, the `demand_power_consumed_sensor` and the `demand_power_current_peak_sensor` has reported for 10 minutes (`GRID_STALE_SECONDS`) — the same condition that makes the optimizer hold the setpoints |
 | Source entity unavailable | A configured source (grid, solar, house load, voltage, tariff, or a managed appliance's switch, power sensor, setpoint or connected sensor) has been missing or unavailable for 3 minutes (`ISSUE_SOURCE_UNAVAILABLE_SECONDS`), at start-up or later. One issue per entity; the sources of an `unmanaged` appliance are not watched |
 | An appliance does not follow its on/off command / its ampere setpoint | The command was accepted, but 30 s later (`COMMAND_VERIFY_SECONDS`) the switch or the setpoint entity still reads something else, 3 times in a row. EMS keeps repeating the command meanwhile. Typical causes: the appliance limits the value itself, or something else writes the same entity. It clears once the entity reads what EMS commanded |
 | Commands to an appliance are failing | 3 commands in a row (`ISSUE_WRITE_FAILURES`) to an appliance's switch or setpoint raised an error. It clears on the next command that succeeds. A command that is accepted but not carried out is the row above |
