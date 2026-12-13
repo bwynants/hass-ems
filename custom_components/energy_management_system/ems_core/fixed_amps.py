@@ -60,7 +60,7 @@ def decide(
 ) -> FixedAmpsDecision:
     """Decide the effective amperage and whether to write a new setpoint.
 
-    Mirrors the old ``_apply_fixed_amps`` gating: the first setpoint is always
+    The gating: the first setpoint is always
     written; an unchanged target whose entity has drifted is re-asserted; a
     changed target is written only once the hold window (``interval`` seconds)
     has elapsed; otherwise the setpoint is held (no write).

@@ -134,11 +134,10 @@ GRID_LOST_SECONDS = 60
 # Tariff sensor gone. A configured peak-tariff sensor that turns unavailable
 # keeps its last known value for this long before the controller falls back
 # to "peak hours" (the conservative direction). Without the hold a sensor
-# dropping out during off-peak hours read as peak at once and an `off_peak`
-# charger was told to switch off in the middle of its night charge
-# (Hogeheide, 2026-12-09 23:07:10, a restart). One quarter: long enough for
-# a restart or an integration reload, short enough that a sensor that is
-# really dead does not leave the cheap tariff "on" into the day.
+# dropping out during off-peak hours reads as peak at once and an `off_peak`
+# charger is switched off in the middle of its night charge. One quarter:
+# long enough for a restart or an integration reload, short enough that a
+# sensor that is really dead does not leave the cheap tariff "on" into the day.
 TARIFF_HOLD_SECONDS = 900
 
 # Command verification. An entity (the appliance's switch or setpoint) that
@@ -291,34 +290,31 @@ PEAK_QUARTER_BUDGET_FACTOR = 1.25
 # under the High limit (the aim limit). Such an appliance is its own reserve
 # — as long as it runs above its minimum, a peak elsewhere in the house is
 # answered by lowering it — so it does not need the shed margin as well.
-# Stacked, the margins cost a fifth of the charging power: on a 3.7 kW High
-# limit the quarters of a full charge ended at 3.2-3.3 kW (hogeheide,
-# 2026-12-09). The margin that is left covers what the setpoint cannot see
-# coming: the lag between a write and the meter, and a quarter that ends a
-# few hundredths over where it was aimed (0.05-0.07 kW, hogeheide
-# 2026-12-06). Whether such an appliance may stay on is judged on the High
-# limit itself; an on/off appliance keeps the shed limit.
+# Stacked, the margins cost about a fifth of the charging power. The margin
+# that is left covers what the setpoint cannot see coming: the lag between
+# a write and the meter, and a quarter that ends a few hundredths of a kW
+# over where it was aimed. Whether such an appliance may stay on is judged
+# on the High limit itself; an on/off appliance keeps the shed limit.
 DEFAULT_PEAK_AIM_SAFETY = 0.1
-# The setpoint gap. A charger draws less than the current it is allowed (a
-# Peblar at a 12.5 A limit measured 11.3 A; the same 1.2 A at 16.7 A), and
-# the setpoint used to be the budget itself, so the appliance ran that much
-# under it for the whole quarter. The unused budget then piled up in the
-# projection and the setpoint crept after it, 0.1 A at a time, to a sprint
-# in the last minute and a drop at the boundary. The gap between setpoint
-# and measured draw is learned (smoothed over the cycles in which the
-# setpoint has been standing for SETPOINT_GAP_SETTLE_SECONDS) and added to
-# the wanted draw. Capped: a car that takes less than it is offered (its own
-# limit, a nearly full battery) is not the charger's gap, and must not wind
-# the setpoint up.
+# The setpoint gap. A charger draws less than the current it is allowed (at
+# a 12.5 A limit it may draw 11.3 A). With the setpoint at the budget itself
+# the appliance runs that much under it for the whole quarter; the unused
+# budget piles up in the projection and the setpoint creeps after it, to a
+# sprint in the last minute and a drop at the boundary. So the gap between
+# setpoint and measured draw is learned (smoothed over the cycles in which
+# the setpoint has been standing for SETPOINT_GAP_SETTLE_SECONDS) and added
+# to the wanted draw. Capped: a car that takes less than it is offered (its
+# own limit, a nearly full battery) is not the charger's gap, and must not
+# wind the setpoint up.
 SETPOINT_GAP_MAX_AMPS = 2.0
-# Planning the setpoint of a running appliance on grid power. The budget
-# used to be worked out from the surplus of this one cycle, and a shortage
-# was answered at once and in full: a kettle took a charger from 13.9 to
-# 11.6 A, a minute of hold and three writes to get back, in a quarter that
-# had 0.3 kW to spare (hogeheide, 2026-12-09 22:11). Taking the whole dip out
-# of the setpoint assumes the kettle stays on to the end of the quarter.
+# Planning the setpoint of a running appliance on grid power. Worked out
+# from the surplus of one cycle, every shortage is answered at once and in
+# full: a kettle takes a charger down by amps, with a minute of hold and
+# several writes to get back, in a quarter that has room to spare. Taking
+# the whole dip out of the setpoint assumes the kettle stays on to the end
+# of the quarter.
 #
-# The setpoint is now planned on the MEDIAN surplus of the last
+# So the setpoint is planned on the MEDIAN surplus of the last
 # PLAN_BASE_SECONDS: what the house usually draws. A burst shorter than half
 # the window does not move it; the energy the burst really cost comes back
 # through the quarter's projection, spread over the time that is left. A
@@ -328,8 +324,8 @@ SETPOINT_GAP_MAX_AMPS = 2.0
 # the plan is used only while running on for one more guard period
 # (PEAK_SHED_GUARD_SECONDS) and acting then would still end the quarter
 # under the limit the appliance is kept on against (see
-# optimizer._cut_can_wait). Past that point the current cycle decides, at
-# once, as before.
+# optimizer._Ceilings.cut_can_wait). Past that point the current cycle
+# decides, at once.
 PLAN_BASE_SECONDS = 180
 # While it is planned the setpoint is left alone inside a band: it goes up
 # only for at least PLAN_RAISE_MIN_AMPS and down only for at least
@@ -343,16 +339,15 @@ PLAN_LOWER_MIN_AMPS = 0.2
 # a quarter average, so the later in the quarter the more it takes (0.5 A
 # with six minutes left, 1 A with three, 3 A with one). The projection is
 # worked out from a running average that is up to a cycle old, and that
-# error grows with 1/seconds_left like the projection itself: with 66 s to
-# go it read 1.4 A of room that was not there, the setpoint went from 14.9
-# to 15.6 A and was cut back 40 s later, two quarters in a row (hogeheide,
-# 2026-12-09 23:28 and 23:43). A real shortfall of that size late in a
+# error grows with 1/seconds_left like the projection itself: with a minute
+# to go it can read more than an amp of room that is not there, and the
+# raise is cut back seconds later. A real shortfall of that size late in a
 # quarter is worth a few watts.
 PLAN_RAISE_WORTH_AMPS = 0.2
 # No raise past the High limit this close to the end of the quarter. What is
 # left of the budget then is small in energy but large in amps (it has to be
 # used in seconds), and the setpoint it sprints to is cut again at the
-# boundary: 16.7 A for 40 seconds, then 12.9 (hogeheide, 2026-12-09 22:29).
+# boundary.
 # Up to the High limit a raise stays possible: an appliance throttled to its
 # minimum a moment ago must be able to come back.
 PLAN_NO_SPRINT_SECONDS = 60
@@ -367,24 +362,22 @@ RESERVE_MARGIN_AMPS = 0.5
 # the step times the share of the quarter that is left. Under this many amps
 # of quarter average (0.05 A is about 12 W) the setpoint is left alone. That
 # is 0.75 A with a minute to go and 4.5 A with ten seconds: the aim ceiling
-# swings by amps there for a few watts of house load, and the cut was undone
-# a minute into the next quarter (Hogeheide, 2026-12-12 17:59: 14.4 -> 13.4
-# -> 9.5 A in the last 35 s). Not for a cut the peak gate asks for.
+# swings by amps there for a few watts of house load, and such a cut is
+# undone a minute into the next quarter. Not for a cut the peak gate asks for.
 PLAN_LOWER_WORTH_AMPS = 0.05
 
 # A change of the tariff period must be read this long before it is believed.
 # A tariff sensor (often a template) can flip for a cycle while Home
 # Assistant stops or its sources reload, as a perfectly valid value: an
-# `off_peak` charger was told to switch off mid-charge on one such reading
-# (Hogeheide, 2026-12-09 23:07 and 2026-12-12 18:14). A real change of
-# period comes 30 s late, which costs nothing.
+# `off_peak` charger would be switched off mid-charge on one such reading.
+# A real change of period comes 30 s late, which costs nothing.
 TARIFF_CONFIRM_SECONDS = 30
 
 # The meter's quarter. Its running average resets some seconds after the
-# clock's :00/:15/:30/:45 (15 s at Hogeheide: the quarters ended 0.06 kW over
-# the aim, the energy of those 15 s). The offset is learned from the moment
-# the average drops back; a reset further than this from a boundary is not
-# one (a sensor restart), and each new one moves the estimate by this share.
+# clock's :00/:15/:30/:45. Steered on the clock, a quarter ends over the aim
+# by the energy of those seconds. The offset is learned from the moment the
+# average drops back; a reset further than this from a boundary is not one
+# (a sensor restart), and each new one moves the estimate by this share.
 QUARTER_OFFSET_MAX_SECONDS = 120
 QUARTER_OFFSET_SMOOTHING = 0.3
 SETPOINT_GAP_SETTLE_SECONDS = 20

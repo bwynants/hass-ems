@@ -52,11 +52,9 @@ def compute_demand(
     shed limit.
 
     All three ceilings (shed, aim, High) come from this one call, so they
-    share one clock. The optimizer used to derive the aim from the shed
-    ceiling with its own ``seconds_left``, ten seconds later than the
-    snapshot the ceiling came from; both terms grow with 1/seconds_left, and
-    with 13 s to go the difference of the two took a charger from 16 A to
-    its minimum (hogeheide, 2026-12-09 22:14:47).
+    share one clock. Derived one from another at different moments they
+    drift apart: each term grows with 1/seconds_left, and seconds before the
+    end of a quarter the difference of two of them is amps.
 
     ``sheddable_on`` is True while the controller still has a managed
     appliance drawing power. High then never latches (and a latched High is

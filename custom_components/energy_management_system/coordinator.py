@@ -251,11 +251,10 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         ``hass.is_stopping`` alone is not enough. It is True only in the
         stopping and final-write stages; in the last stage (not running) it
         is False again, while the update timer can still fire one cycle with
-        the sources already torn down. That cycle read the grid, the sun and
-        the house as 0 W and, before the tariff debounce, the tariff flipped:
-        it switched the charger off (hogeheide, 2026-12-12 18:14:06 local) or
-        set a solar setpoint in the dark (18:29:34), at every restart. The
-        stop event is seen once and the flag stays set.
+        the sources already torn down. That cycle reads the grid, the sun and
+        the house as 0 W and would act on it: switch a charger off, or set a
+        solar setpoint in the dark. The stop event is seen once and the flag
+        stays set.
         """
         return self._stop_seen or self.hass.is_stopping
 
@@ -285,8 +284,7 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             # That is a tariff "change" we must not act on: it is the house
             # disappearing, not the tariff switching. Rendering it here would
             # command an appliance a few ms before HA dies and leave it in
-            # that state for the whole restart (2026-10-27 19:42:44: Slimmelezer
-            # disconnect -> tariff read off-peak -> charger ON into the outage).
+            # that state for the whole restart.
             if self._shutting_down:
                 _LOGGER.debug("Trigger entity changed during shutdown; ignored")
                 return
@@ -734,8 +732,8 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         # Hold every decision until the source sensors are actually reporting.
         # At HA start this entry is set up before the inverter/meter/power
         # integrations have populated, and a blank reading looks exactly like
-        # "no surplus" — which used to switch a running appliance off and then,
-        # once the sensors arrived, back on again.
+        # "no surplus": acted on, it switches a running appliance off and
+        # then, once the sensors arrive, back on again.
         if not self._control_started:
             if self._warmup_deadline is None:
                 self._warmup_deadline = now + timedelta(seconds=STARTUP_GRACE_SECONDS)

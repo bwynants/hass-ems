@@ -2415,3 +2415,111 @@ def test_shed_lockout_follows_the_meters_quarter():
     assert run(905).active == []
     assert run(905).decisions[0].reason == "peak_lockout"
     assert run(920).active == ["a"]
+
+
+# ---- _Ceilings: the quarter-hour limits as grid room -----------------------
+
+def _ceilings(peak=16.0, proj=20.0, aim=18.0, high=22.0, hold_ramp=False, seconds_left=600):
+    from ems_core.optimizer import _Ceilings
+    return _Ceilings(peak, proj, aim, high, hold_ramp, seconds_left)
+
+
+def test_ceilings_effective_one_is_the_lower():
+    assert _ceilings(peak=16.0, proj=20.0).ceiling() == 16.0
+    assert _ceilings(peak=16.0, proj=9.0).ceiling() == 9.0
+    assert _ceilings(peak=16.0, proj=None, aim=None, high=None).ceiling() == 16.0
+
+
+def test_ceilings_keep_only_where_the_projection_loosens():
+    assert _ceilings(peak=16.0, proj=20.0).keep_ceiling() == 20.0
+    assert _ceilings(peak=16.0, proj=9.0).keep_ceiling() is None
+    assert _ceilings(peak=16.0, proj=20.0, hold_ramp=True).keep_ceiling() is None
+
+
+def test_ceilings_select_the_projection_per_appliance():
+    c = _ceilings(proj=20.0, high=22.0)
+    c.select(throttlable=True, is_on=True)      # running, with a setpoint: High
+    assert c.proj == 22.0
+    c.select(throttlable=True, is_on=False)     # a start: the shed limit
+    assert c.proj == 20.0
+    c.select(throttlable=False, is_on=True)     # on/off: the shed limit
+    assert c.proj == 20.0
+    first_minute = _ceilings(proj=None, high=None, aim=18.0)
+    first_minute.select(throttlable=False, is_on=False)
+    assert first_minute.proj == 18.0            # the aim limit stands in for a start
+
+
+def test_ceilings_draw_comes_off_all_of_them():
+    c = _ceilings(peak=16.0, proj=20.0, aim=18.0, high=22.0)
+    c.draw(6.0)
+    assert (c.peak, c.shed, c.aim, c.high) == (10.0, 14.0, 12.0, 16.0)
+    off = _ceilings(peak=None, proj=None, aim=None, high=None)
+    off.draw(6.0)
+    assert off.peak is None
+
+
+def test_ceilings_shed_can_wait_while_the_house_alone_fits():
+    # 600 s left, a 120 s guard: 9 A for the guard is 1.8 A over the rest.
+    from ems_core.const import PEAK_SHED_GUARD_SECONDS
+    c = _ceilings(peak=16.0, proj=4.0, seconds_left=600)
+    run_on = 9.0 * PEAK_SHED_GUARD_SECONDS / 600
+    assert c.shed_can_wait(9.0, base=run_on - 4.0 + 0.1) is True
+    assert c.shed_can_wait(9.0, base=run_on - 4.0 - 0.1) is False
+    assert _ceilings(proj=4.0, hold_ramp=True).shed_can_wait(9.0, base=10.0) is False
+
+
+# ---- peak protection of a setpoint that follows the surplus -----------------
+
+def _sun_follower(mode, **optimize_kw):
+    """A charger at 16 A on the sun when a cloud comes over.
+
+    The averaged surplus still covers it (10 A), this cycle's is -2 A: the
+    house imports 2 A and the car's 16 A on top. Its last write was 30 s
+    ago, so its own write window (120 s) is closed. Five minutes into the
+    quarter.
+    """
+    app = _app(mode=mode, has_fixed_amps=True, fixed_amps_value=16.0, max_amps=16,
+               partial_min_excess_amps=0.0, entity_on=True, measured_amps=16.0,
+               has_power_sensor=True)
+    now = T0 + timedelta(seconds=300)
+    states = {"a": ApplianceState(
+        is_on=True, last_change=T0 - timedelta(hours=1),
+        last_fixed_amps=16.0, last_fixed_amps_change=now - timedelta(seconds=30),
+    )}
+    states["a"].excess_history.extend([10.0] * 18)
+    res = optimize([app], states, excess_amps=-2.0,
+                   energy=_energy(solar_w=3000.0, off_peak=(mode == MODE_OFF_PEAK)),
+                   now=now, **optimize_kw)
+    return res, states["a"]
+
+
+@pytest.mark.parametrize("mode", [MODE_PARTIAL_SOLAR, MODE_FULL_SOLAR, MODE_OFF_PEAK])
+def test_surplus_following_setpoint_is_cut_at_once_for_the_ceiling(mode):
+    # The quarter has room for 8.5 A of import from here on; the car takes
+    # 18 A with the house. The cut to what the ceiling allows (-2 + 8.5) is
+    # written now, not when the write window opens 90 s later, and it is
+    # told as a peak action.
+    res, state = _sun_follower(mode, peak_amps=16.0, proj_amps=8.5,
+                               aim_amps=8.5, high_proj_amps=8.5)
+    assert res.active == ["a"]
+    assert res.fixed_amps_commands == [SetFixedAmps("a", 6.5)]
+    assert res.peak_limited == ["a"]
+    assert res.decisions[0].reason == "peak_limited"
+    assert state.peak_cut_at is not None        # no ramp-up for the hold
+
+
+@pytest.mark.parametrize("mode", [MODE_PARTIAL_SOLAR, MODE_FULL_SOLAR, MODE_OFF_PEAK])
+def test_surplus_following_setpoint_waits_while_the_quarter_has_room(mode):
+    # The same cloud in a quarter with room (15 A from here on): the
+    # appliance can still make up for it, so the setpoint keeps its window.
+    res, state = _sun_follower(mode, peak_amps=16.0, proj_amps=14.0,
+                               aim_amps=15.0, high_proj_amps=15.5)
+    assert res.active == ["a"]
+    assert res.fixed_amps_commands == []
+    assert res.peak_limited == []
+    assert state.peak_cut_at is None
+
+
+def test_surplus_following_setpoint_keeps_its_window_without_demand_sensors():
+    res, _ = _sun_follower(MODE_PARTIAL_SOLAR, peak_amps=None)
+    assert res.fixed_amps_commands == []
