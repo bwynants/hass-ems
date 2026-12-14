@@ -567,7 +567,10 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
     def _grid_lost(self, config, energy, now) -> bool:
         """True once the configured grid sensor has been unreadable for a while."""
         if not config.get(CONF_GRID_EXPORT) or energy.grid_w is not None:
-            if self._grid_lost_since is not None:
+            # Only a loss that was reported is worth reporting as over: a
+            # reading that misses a cycle or two never changed the control.
+            since = self._grid_lost_since
+            if since is not None and (now - since).total_seconds() >= GRID_LOST_SECONDS:
                 _LOGGER.warning("grid measurement is back; resuming normal control")
             self._grid_lost_since = None
             return False

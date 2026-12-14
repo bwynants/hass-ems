@@ -57,3 +57,32 @@ async def test_lost_grid_reading_starts_nothing(hass, freezer, calls):
     await run_cycles(hass, freezer, calls, 40)
     assert calls.all == [("turn_on", PLUG)]
     assert coordinator.data["active_appliances"] == ["Plug"]
+
+
+BACK = "grid measurement is back"
+
+
+async def test_short_gap_in_the_grid_reading_is_not_reported(hass, freezer, calls, caplog):
+    # The reading misses a few cycles, shorter than GRID_LOST_SECONDS. No loss
+    # was reported, so its return is not reported either.
+    set_sources(hass, grid=500, solar=0, house=500)
+    coordinator = await setup(hass, make_entry("full_solar"))
+    await run_cycles(hass, freezer, calls, 3)
+    set_sources(hass, grid=STATE_UNAVAILABLE, solar=0, house=500)
+    await run_cycles(hass, freezer, calls, 2)
+    assert coordinator.data["measurement_lost"] is False
+    set_sources(hass, grid=500, solar=0, house=500)
+    await run_cycles(hass, freezer, calls, 3)
+    assert BACK not in caplog.text
+
+
+async def test_return_of_a_lost_grid_reading_is_reported_once(hass, freezer, calls, caplog):
+    set_sources(hass, grid=500, solar=0, house=500)
+    coordinator = await setup(hass, make_entry("full_solar"))
+    await run_cycles(hass, freezer, calls, 3)
+    set_sources(hass, grid=STATE_UNAVAILABLE, solar=0, house=500)
+    await run_cycles(hass, freezer, calls, 8)
+    assert coordinator.data["measurement_lost"] is True
+    set_sources(hass, grid=500, solar=0, house=500)
+    await run_cycles(hass, freezer, calls, 3)
+    assert caplog.text.count(BACK) == 1
