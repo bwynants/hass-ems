@@ -32,7 +32,7 @@ from .energy import (
 )
 from .fixed_amps import step_target, decide
 from .demand import compute_demand, rest_of_quarter_kw, quarter_reset_offset
-from .tariff import TariffLatch
+from .tariff import TariffLatch, modes_for, mode_for
 from .demand_alerts import (
     ALERT_TYPES, DemandAlertState, step_alerts, resolve_quarter, is_new_month_peak,
 )
@@ -48,6 +48,8 @@ from .profile import HourProfile
 from . import holdback
 
 __all__ = [
+    "modes_for",
+    "mode_for",
     "ApplianceInput",
     "ApplianceState",
     "EnergyInput",

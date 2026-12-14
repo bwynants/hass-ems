@@ -22,6 +22,17 @@ Each appliance gets a **Select** entity to change its mode from the HA UI. Modes
 | `off_peak` | Runs freely during the **cheapest** tariff period. That is normally the off-peak window; but with dynamic tariffs, when the peak price drops **below** the off-peak price the peak window becomes the cheap one and it runs freely there too. Otherwise (peak hours, peak dearer) it uses a breakeven calculation against export/peak tariff rates. During off-peak hours **at sundown** (solar ≤ `SUNDOWN_SOLAR_W`) it scales up on cheap grid like `forced` — additive budget up to the peak limit — instead of running at `min_amps`. (Eligibility only — the quarter-hour demand cap still applies.) |
 | `unmanaged` | EMS ignores the appliance entirely: it neither switches it on/off nor adjusts its amps, and its draw is treated as base load. This is how an appliance is taken out of EMS's hands |
 
+## A single tariff
+
+A contract with one price around the clock has no cheap period, so there is nothing for `off_peak` to wait for. EMS takes the contract to be single-tariff when no `peak_tariff_sensor` is configured.
+
+- `off_peak` is not offered in the `Mode` select or on the card.
+- An appliance that still has `off_peak` stored is run as `partial_solar`, so it never charges from the grid on its own. A repairs issue asks you to choose another mode; the stored mode comes back when a tariff sensor is configured.
+- The off-peak import and export prices are not used, and the sun hold-back, which only acts in `off_peak`, does nothing.
+- Peak protection is the same as with two tariffs.
+
+To charge when the sun covers enough of it, use `partial_solar`. Its threshold (`partial_min_excess_amps`) sets how much grid power you accept with the sun: a 9 A appliance with a threshold of 4 A starts when the sun covers 4 A and takes the other 5 A from the grid. Each kWh then costs (5 × import price + 4 × export compensation) / 9. A higher threshold makes the mix cheaper and the appliance run less often.
+
 ## Rules that apply in every mode
 
 - **Priority.** Appliances are served in priority order (lower number first). Each first gets its **minimum**, in priority order; what is left goes to the first in priority, then the next.

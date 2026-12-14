@@ -19,12 +19,10 @@ from .const import (
     CONF_POWER_SENSOR, CONF_PARTIAL_MIN_EXCESS_AMPS, CONF_CONNECTED_SENSOR,
     CONF_HYSTERESIS_ON_OFF_SECONDS, CONF_AVERAGING_WINDOW,
     CONF_EV_SOC_SENSOR, CONF_EV_CAR_SENSOR, CONF_FORCE_CHARGE_BELOW_SOC, DEFAULT_FORCE_CHARGE_BELOW_SOC,
-    CONF_RUNTIME_MODE, CONF_RUNTIME_MODES,
     CONF_COST_PEAK, CONF_COST_OFFPEAK, CONF_GAIN_PEAK, CONF_GAIN_OFFPEAK, CONF_GAIN_EXPORT,
     DEFAULT_MIN_AMPS, DEFAULT_MAX_AMPS, DEFAULT_PRIORITY, DEFAULT_HYSTERESIS,
     DEFAULT_AVERAGING,
     DEFAULT_FIXED_AMPS_HYSTERESIS_SECONDS, DEFAULT_PARTIAL_MIN_EXCESS_AMPS,
-    DEFAULT_MODE,
     DEFAULT_COST_PEAK, DEFAULT_COST_OFFPEAK, DEFAULT_GAIN_PEAK, DEFAULT_GAIN_OFFPEAK,
     FIXED_AMPS_STEP, MODE_UNMANAGED,
 )
@@ -39,10 +37,8 @@ _LOGGER = logging.getLogger(__name__)
 
 
 def _resolve_mode(coordinator, app: dict) -> str:
-    """Resolve an appliance's persisted runtime mode (or the default)."""
-    return coordinator.get_appliance_persistent_setting(
-        app["subentry_id"], CONF_RUNTIME_MODE, CONF_RUNTIME_MODES, DEFAULT_MODE,
-    )
+    """The mode an appliance is run in: the stored one, fitted to the tariff."""
+    return coordinator.appliance_mode(app["subentry_id"])
 
 
 def _resolve_force_charge_below_soc(coordinator, app: dict) -> float | None:

@@ -17,7 +17,7 @@
 | `solar_production_sensor` | ✅ | Entity ID of your solar production sensor (W) |
 | `house_load_sensor` | ❌ | Entity ID of your house load sensor (W) |
 | `grid_export_sensor` | ❌ | Entity ID of your net grid power sensor (W), **import positive / export negative**. The exported (negative) part is used as the surplus budget |
-| `peak_tariff_sensor` | ❌ | Binary sensor — `on` during **peak**-tariff hours (off ⇒ off-peak). When unset, EMS assumes peak (the conservative direction). An unavailable sensor keeps its last value for 15 minutes, then counts as peak. A change of period is acted on once it has been read for 30 seconds, so a sensor that flips for a moment during a restart or reload does not switch a night charge off |
+| `peak_tariff_sensor` | ❌ | Binary sensor — `on` during **peak**-tariff hours (off ⇒ off-peak). Leave it unset on a single tariff: the `off_peak` mode is then not offered, see [A single tariff](modes.md#a-single-tariff). An unavailable sensor keeps its last value for 15 minutes, then counts as peak. A change of period is acted on once it has been read for 30 seconds, so a sensor that flips for a moment during a restart or reload does not switch a night charge off |
 | `voltage` | ❌ | Grid voltage in Volts (default: `230`) |
 | `demand_power_current_peak_sensor` | ❌ | Sensor with the running average power over the current 15-min quarter (kW/W). Enables the quarterly-demand feature |
 | `demand_power_consumed_sensor` | ❌ | Current power-consumption sensor, used to project demand to the quarter's end |
@@ -28,7 +28,7 @@
 | `peak_shed_safety` | ❌ | kW below the **High** limit an on/off appliance is kept on against (default: `0.3`) — see [Peak protection](peak-protection.md) |
 | `peak_aim_safety` | ❌ | kW below the **High** limit where an appliance with an adjustable current steers the quarter to end (default: `0.1`) |
 | `cost_peak` | ❌ | Sensor/number entity with the import price during peak hours, €/kWh (unset: `0.40`) |
-| `cost_offpeak` | ❌ | Sensor/number entity with the import price during off-peak hours, €/kWh (unset: `0.20`) |
+| `cost_offpeak` | ❌ | Sensor/number entity with the import price during off-peak hours, €/kWh (unset: `0.20`). Not used on a single tariff |
 | `gain_peak` | ❌ | Sensor/number entity with the compensation per exported kWh during peak hours, €/kWh (unset: `0.10`). Read every cycle (dynamic tariffs work); with the two import prices it drives the `off_peak`-mode breakeven decision during peak hours |
 | `gain_offpeak` | ❌ | Sensor/number entity with the compensation per exported kWh during off-peak hours, €/kWh (unset: `0.10`). Point it at the same entity as `gain_peak` when your contract pays a single injection price. |
 | `debug_log` | ❌ | When enabled, writes the full per-cycle decision trace to `ems_debug.log` in the config dir (2 MB × 3 rotation). **Off by default** — opt-in, since it forces DEBUG logging and disk I/O |

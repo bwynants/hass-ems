@@ -5,7 +5,10 @@ acted on: see TARIFF_HOLD_SECONDS and TARIFF_CONFIRM_SECONDS.
 """
 from __future__ import annotations
 
-from .const import TARIFF_CONFIRM_SECONDS, TARIFF_HOLD_SECONDS
+from .const import (
+    MODES, MODE_OFF_PEAK, MODE_PARTIAL_SOLAR,
+    TARIFF_CONFIRM_SECONDS, TARIFF_HOLD_SECONDS,
+)
 
 
 class TariffLatch:
@@ -63,3 +66,26 @@ class TariffLatch:
                 self._pending = None
                 self.note = "changed"
         return self.value
+
+
+def modes_for(dual_tariff: bool) -> list[str]:
+    """The modes an appliance can be put in.
+
+    ``off_peak`` waits for the cheap tariff period. On a single tariff there is
+    none to wait for, so the mode is not offered.
+    """
+    if dual_tariff:
+        return list(MODES)
+    return [m for m in MODES if m != MODE_OFF_PEAK]
+
+
+def mode_for(mode: str, dual_tariff: bool) -> str:
+    """The mode an appliance is run in, given the one that is stored for it.
+
+    An appliance left in ``off_peak`` on a single tariff follows the solar
+    surplus (``partial_solar``): it never charges from the grid on its own
+    because of a price that does not exist.
+    """
+    if not dual_tariff and mode == MODE_OFF_PEAK:
+        return MODE_PARTIAL_SOLAR
+    return mode

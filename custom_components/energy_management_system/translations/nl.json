@@ -29,7 +29,7 @@
           "solar_production_sensor": "Sensor die de zonneproductie in watt rapporteert (verplicht).",
           "house_load_sensor": "Optionele sensor die het totale huisverbruik in watt rapporteert.",
           "grid_export_sensor": "Optionele sensor voor het netto netvermogen (watt): positief bij afname, negatief bij injectie. Het geïnjecteerde (negatieve) deel wordt het overschotbudget; krijgt voorrang op de schatting zon min huisverbruik.",
-          "peak_tariff_sensor": "Binaire sensor die aan is tijdens piekuren.",
+          "peak_tariff_sensor": "Binaire sensor die aan is tijdens piekuren. Leeg laten als je contract een enkelvoudig tarief heeft: de modus Daltarief wordt dan niet aangeboden en de dalprijzen worden niet gebruikt.",
           "voltage": "Spanning (of een getalentiteit) om watt naar ampère om te rekenen. Standaard 230 V.",
           "demand_power_current_peak_sensor": "Sensor met het lopende gemiddelde vermogen over het huidige kwartier van 15 minuten. Activeert de kwartiervermogen-sensoren.",
           "demand_power_consumed_sensor": "Sensor met het huidige verbruik, gebruikt om de afname tot het einde van het kwartier te voorspellen.",
@@ -81,7 +81,7 @@
           "solar_production_sensor": "Sensor die de zonneproductie in watt rapporteert (verplicht).",
           "house_load_sensor": "Optionele sensor die het totale huisverbruik in watt rapporteert.",
           "grid_export_sensor": "Optionele sensor voor het netto netvermogen (watt): positief bij afname, negatief bij injectie. Het geïnjecteerde (negatieve) deel wordt het overschotbudget; krijgt voorrang op de schatting zon min huisverbruik.",
-          "peak_tariff_sensor": "Binaire sensor die aan is tijdens piekuren.",
+          "peak_tariff_sensor": "Binaire sensor die aan is tijdens piekuren. Leeg laten als je contract een enkelvoudig tarief heeft: de modus Daltarief wordt dan niet aangeboden en de dalprijzen worden niet gebruikt.",
           "voltage": "Spanning (of een getalentiteit) om watt naar ampère om te rekenen. Standaard 230 V.",
           "demand_power_current_peak_sensor": "Sensor met het lopende gemiddelde vermogen over het huidige kwartier van 15 minuten. Activeert de kwartiervermogen-sensoren.",
           "demand_power_consumed_sensor": "Sensor met het huidige verbruik, gebruikt om de afname tot het einde van het kwartier te voorspellen.",
@@ -219,6 +219,10 @@
     "switch_not_followed": {
       "title": "{appliance} volgt het aan/uit-commando niet",
       "description": "EMS schakelde {appliance} naar {expected}, het commando werd aanvaard, maar de schakelaar blijft {actual} aangeven. EMS blijft het commando herhalen.\n\nControleer het toestel en de integratie achter de schakelaar: het kan offline zijn, vergrendeld, of tegelijk door iets anders gestuurd worden. Deze melding verdwijnt vanzelf zodra de schakelaar aangeeft wat EMS vroeg."
+    },
+    "off_peak_single_tariff": {
+      "title": "{appliance} staat in de modus Daltarief, maar er is geen piektariefsensor ingesteld",
+      "description": "{appliance} staat in de modus Daltarief, die wacht op de goedkope tariefperiode. Er is geen piektariefsensor ingesteld, dus EMS gaat uit van een enkelvoudig tarief en er is geen goedkope periode om op te wachten. Tot dit opgelost is laat EMS {appliance} op zonne-overschot draaien, zoals in de modus Gedeeltelijk zon, en laadt het niet uit zichzelf van het net.\n\nKies een andere modus voor {appliance}, of selecteer een piektariefsensor in de EMS-opties als je contract wel goedkope uren heeft. Deze melding verdwijnt vanzelf zodra een van beide gebeurd is."
     },
     "setpoint_not_followed": {
       "title": "{appliance} volgt de ampère-instelwaarde niet",

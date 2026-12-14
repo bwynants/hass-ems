@@ -4,9 +4,10 @@ from __future__ import annotations
 from homeassistant.components.select import SelectEntity
 from homeassistant.config_entries import ConfigEntry
 from .const import (
-    DOMAIN, MODES, DEFAULT_MODE, CONF_RUNTIME_MODE, CONF_RUNTIME_MODES, CONF_NAME,
+    DOMAIN, CONF_RUNTIME_MODE, CONF_RUNTIME_MODES, CONF_NAME,
     CONF_EV_SOC_SENSOR, CONF_SUN_HOLDBACK, get_appliances,
 )
+from . import ems_core
 from .ems_core import holdback
 from .entity import EMSApplianceEntity
 from .coordinator import SolarApplianceCoordinator
@@ -36,22 +37,21 @@ class SolarApplianceModeSelect(EMSApplianceEntity, SelectEntity):
         # The config subentry id: the stable identity for uniqueness/persistence.
         self._appliance_id = appliance["subentry_id"]
         self._attr_unique_id = f"{DOMAIN}_{self._appliance_id}_mode"
-        self._attr_options = MODES
         self._appliance_name = appliance[CONF_NAME]
 
     @property
+    def options(self) -> list[str]:
+        """The modes on offer; ``off_peak`` only with a cheap tariff period."""
+        return ems_core.modes_for(self.coordinator.dual_tariff)
+
+    @property
     def current_option(self) -> str:
-        """Return current mode (from persistent storage)."""
-        return self.coordinator.get_appliance_persistent_setting(
-            self._appliance_id,
-            CONF_RUNTIME_MODE,
-            CONF_RUNTIME_MODES,
-            DEFAULT_MODE,
-        )
+        """The mode the appliance is run in."""
+        return self.coordinator.appliance_mode(self._appliance_id)
 
     async def async_select_option(self, option: str) -> None:
         """Change mode and save persistently."""
-        if option not in MODES:
+        if option not in self.options:
             return
 
         # Persist to the subentry when available

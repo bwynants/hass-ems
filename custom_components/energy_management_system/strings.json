@@ -29,7 +29,7 @@
           "solar_production_sensor": "Sensor reporting solar production in watts (required).",
           "house_load_sensor": "Optional sensor reporting total house load in watts.",
           "grid_export_sensor": "Optional net grid power sensor (watts): positive when importing, negative when exporting. The exported (negative) part becomes the surplus budget; preferred over the solar minus house-load estimate.",
-          "peak_tariff_sensor": "Binary sensor that is on during peak-tariff hours.",
+          "peak_tariff_sensor": "Binary sensor that is on during peak-tariff hours. Leave empty when your contract has a single tariff: the Off-peak mode is then not offered and the off-peak prices are not used.",
           "voltage": "Voltage (or a number entity) used to convert watts to amps. Defaults to 230 V.",
           "demand_power_current_peak_sensor": "Sensor reporting the running average power over the current 15-minute quarter. Enables the quarterly-demand sensors.",
           "demand_power_consumed_sensor": "Sensor reporting current power consumption, used to project demand to the end of the quarter.",
@@ -81,7 +81,7 @@
           "solar_production_sensor": "Sensor reporting solar production in watts (required).",
           "house_load_sensor": "Optional sensor reporting total house load in watts.",
           "grid_export_sensor": "Optional net grid power sensor (watts): positive when importing, negative when exporting. The exported (negative) part becomes the surplus budget; preferred over the solar minus house-load estimate.",
-          "peak_tariff_sensor": "Binary sensor that is on during peak-tariff hours.",
+          "peak_tariff_sensor": "Binary sensor that is on during peak-tariff hours. Leave empty when your contract has a single tariff: the Off-peak mode is then not offered and the off-peak prices are not used.",
           "voltage": "Voltage (or a number entity) used to convert watts to amps. Defaults to 230 V.",
           "demand_power_current_peak_sensor": "Sensor reporting the running average power over the current 15-minute quarter. Enables the quarterly-demand sensors.",
           "demand_power_consumed_sensor": "Sensor reporting current power consumption, used to project demand to the end of the quarter.",
@@ -219,6 +219,10 @@
     "switch_not_followed": {
       "title": "{appliance} does not follow its on/off command",
       "description": "EMS switched {appliance} {expected}, the command was accepted, but its switch keeps reading {actual}. EMS keeps repeating the command.\n\nCheck the appliance and the integration behind its switch entity: it may be offline, locked, or controlled by something else at the same time. This issue clears by itself once the switch reads what EMS commanded."
+    },
+    "off_peak_single_tariff": {
+      "title": "{appliance} is in Off-peak mode, but no peak tariff sensor is set",
+      "description": "{appliance} is set to the Off-peak mode, which waits for the cheap tariff period. No peak tariff sensor is configured, so EMS takes the contract to have a single tariff and there is no cheap period to wait for. Until this is settled EMS runs {appliance} on solar surplus, as in the Partial solar mode, and does not charge it from the grid on its own.\n\nChoose another mode for {appliance}, or select a peak tariff sensor in the EMS options when your contract does have cheap hours. This issue clears by itself once either is done."
     },
     "setpoint_not_followed": {
       "title": "{appliance} does not follow its ampere setpoint",

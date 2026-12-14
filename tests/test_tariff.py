@@ -1,8 +1,9 @@
 """Tests for the tariff latch and the meter-quarter offset."""
 from datetime import datetime, timedelta
 
-from ems_core import TariffLatch, quarter_reset_offset
+from ems_core import TariffLatch, quarter_reset_offset, modes_for, mode_for
 from ems_core.const import (
+    MODES, MODE_OFF_PEAK, MODE_PARTIAL_SOLAR,
     TARIFF_CONFIRM_SECONDS, TARIFF_HOLD_SECONDS, QUARTER_OFFSET_MAX_SECONDS,
 )
 
@@ -87,3 +88,23 @@ def test_no_reset_no_offset():
 def test_drop_far_from_a_boundary_is_not_a_quarter():
     late = BOUNDARY + QUARTER_OFFSET_MAX_SECONDS + 60
     assert quarter_reset_offset(2.0, 0.0, late, 3.0) is None
+
+
+# ---- a single tariff ---------------------------------------------------------
+
+def test_off_peak_mode_is_offered_only_with_a_cheap_period():
+    assert MODE_OFF_PEAK in modes_for(True)
+    single = modes_for(False)
+    assert MODE_OFF_PEAK not in single
+    assert single == [m for m in MODES if m != MODE_OFF_PEAK]
+
+
+def test_off_peak_appliance_on_a_single_tariff_follows_the_surplus():
+    assert mode_for(MODE_OFF_PEAK, False) == MODE_PARTIAL_SOLAR
+    assert mode_for(MODE_OFF_PEAK, True) == MODE_OFF_PEAK
+
+
+def test_other_modes_do_not_depend_on_the_tariff():
+    for mode in modes_for(False):
+        assert mode_for(mode, False) == mode
+        assert mode_for(mode, True) == mode

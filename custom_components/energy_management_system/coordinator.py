@@ -22,10 +22,12 @@ from .const import (
     REASON_UNMANAGED, REASON_WARMING_UP, REASON_AUTO_OFF,
     GRID_LOST_SECONDS, TARIFF_HOLD_SECONDS, COMMAND_VERIFY_SECONDS,
     DEMAND_QUARTER_SECONDS,
+    CONF_RUNTIME_MODE, CONF_RUNTIME_MODES, DEFAULT_MODE, MODE_OFF_PEAK,
 )
 from .issues import (
     IssueReporter, ISSUE_GRID_STALE, ISSUE_SOURCE_UNAVAILABLE, ISSUE_WRITE_FAILED,
     ISSUE_SWITCH_NOT_FOLLOWED, ISSUE_SETPOINT_NOT_FOLLOWED,
+    ISSUE_OFF_PEAK_SINGLE_TARIFF,
 )
 from .ems_core.verify import SWITCH, SETPOINT
 from .ems_core import replay
@@ -308,6 +310,26 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             return None
         return getattr(self.entry, "subentries", {}).get(appliance_id)
 
+    @property
+    def dual_tariff(self) -> bool:
+        """Whether the contract has a cheap and a dear period.
+
+        It has when a peak-tariff sensor is configured. Without one there is a
+        single tariff, and nothing to wait for.
+        """
+        config = {**self.entry.data, **self.entry.options}
+        return bool(config.get(CONF_PEAK_TARIFF_SENSOR))
+
+    def stored_mode(self, appliance_id: str | None) -> str:
+        """The mode that was chosen for an appliance, as it is stored."""
+        return self.get_appliance_persistent_setting(
+            appliance_id, CONF_RUNTIME_MODE, CONF_RUNTIME_MODES, DEFAULT_MODE,
+        )
+
+    def appliance_mode(self, appliance_id: str | None) -> str:
+        """The mode an appliance is run in (see ``ems_core.mode_for``)."""
+        return ems_core.mode_for(self.stored_mode(appliance_id), self.dual_tariff)
+
     def get_appliance_persistent_setting(
         self,
         appliance_id: str | None,
@@ -480,6 +502,15 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
                     "minutes": str(ISSUE_SOURCE_UNAVAILABLE_SECONDS // 60),
                 },
             )
+        # A mode that waits for a cheap period the contract does not have.
+        if not self.dual_tariff:
+            for app in get_appliances(self.entry):
+                uid = app["subentry_id"]
+                if self.stored_mode(uid) == MODE_OFF_PEAK:
+                    wanted[self.issues.issue_id(ISSUE_OFF_PEAK_SINGLE_TARIFF, uid)] = (
+                        ISSUE_OFF_PEAK_SINGLE_TARIFF,
+                        {"appliance": str(app.get(CONF_NAME) or uid)},
+                    )
         # An appliance that was removed or set to unmanaged takes its count
         # with it.
         names = {app.uid: app.name for app in inputs if app.mode != MODE_UNMANAGED}

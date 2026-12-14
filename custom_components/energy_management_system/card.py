@@ -22,8 +22,9 @@ from homeassistant.loader import async_get_integration
 from .const import (
     DOMAIN, CONF_NAME, CONF_PRIORITY, CONF_ENTITY_ID, CONF_FIXED_AMPS, CONF_FIXED_CURRENT,
     CONF_POWER_SENSOR, CONF_EV_SOC_SENSOR, CONF_CONNECTED_SENSOR,
-    DEFAULT_PRIORITY, MODES, get_appliances,
+    CONF_PEAK_TARIFF_SENSOR, DEFAULT_PRIORITY, get_appliances,
 )
+from . import ems_core
 
 CARD_URL = f"/{DOMAIN}/ems-card.js"
 _CARD_FILE = Path(__file__).parent / "www" / "ems-card.js"
@@ -124,7 +125,9 @@ def build_layout(hass: HomeAssistant) -> list[dict[str, Any]]:
         entries.append({
             "entry_id": entry.entry_id,
             "title": entry.title,
-            "modes": list(MODES),
+            "modes": ems_core.modes_for(bool(
+                {**entry.data, **entry.options}.get(CONF_PEAK_TARIFF_SENSOR)
+            )),
             "entities": _registered(ent_reg, _ENTRY_ENTITIES, entry.entry_id),
             "appliances": appliances,
         })
