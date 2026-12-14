@@ -17,7 +17,7 @@
           "peak_high_safety": "Hoge veiligheidsmarge (kW)",
           "peak_critical_safety": "Kritieke veiligheidsmarge (kW)",
           "peak_shed_safety": "Proactieve afschakelmarge (kW)",
-          "peak_aim_safety": "Mikmarge setpoint (kW)",
+          "peak_aim_safety": "Mikmarge instelwaarde (kW)",
           "cost_peak": "Entiteit prijs afname piektarief (€/kWh)",
           "cost_offpeak": "Entiteit prijs afname daltarief (€/kWh)",
           "gain_peak": "Entiteit injectievergoeding piektarief (€/kWh)",
@@ -37,11 +37,11 @@
           "minimal_peak_warning": "Ondergrens voor de maandpiek in kW (bv. 4). De limieten dalen nooit hieronder.",
           "peak_high_safety": "kW afgetrokken van de maandpiek voor de Hoge limiet (bv. 0,4).",
           "peak_critical_safety": "kW afgetrokken van de maandpiek voor de Kritieke limiet (bv. 0,2).",
-          "peak_shed_safety": "kW onder de Hoge limiet waarop de optimizer mikt voor de rest van het kwartier: het stroomsetpoint wordt verlaagd, en het toestel pas als laatste afgeschakeld, vóór de Hoge limiet zelf bereikt wordt (bv. 0,3). Een toestel dat voor de piek is afgeschakeld blijft uit tot het volgende kwartier.",
+          "peak_shed_safety": "kW onder de Hoge limiet waarop EMS mikt voor de rest van het kwartier: de ampère-instelwaarde wordt verlaagd, en het toestel pas als laatste afgeschakeld, vóór de Hoge limiet zelf bereikt wordt (bv. 0,3). Een toestel dat voor de piek is afgeschakeld blijft uit tot het volgende kwartier.",
           "peak_aim_safety": "kW onder de Hoge limiet waar een toestel met regelbare stroom het kwartier laat eindigen (bv. 0,1). Zo'n toestel kan verlaagd worden wanneer iets anders in huis piekt en heeft de afschakelmarge er dus niet bovenop nodig; of het aan mag blijven wordt op de Hoge limiet zelf beoordeeld. Aan/uit-toestellen houden de afschakelmarge.",
           "cost_peak": "Sensor- of getalentiteit met de prijs per kWh afgenomen tijdens piekuren. Leeg laten voor de standaardwaarde (0,40 €/kWh).",
           "cost_offpeak": "Sensor- of getalentiteit met de prijs per kWh afgenomen tijdens daluren. Leeg laten voor de standaardwaarde (0,20 €/kWh).",
-          "gain_peak": "Sensor- of getalentiteit met de vergoeding per geïnjecteerde kWh tijdens piekuren; leeg laten voor de standaardwaarde (0,10 €/kWh). Elke cyclus opnieuw gelezen, dus dynamische tarieven werken. Samen met de twee afnameprijzen stuurt dit de breakeven-beslissing van de off_peak-modus.",
+          "gain_peak": "Sensor- of getalentiteit met de vergoeding per geïnjecteerde kWh tijdens piekuren; leeg laten voor de standaardwaarde (0,10 €/kWh). Elke cyclus opnieuw gelezen, dus dynamische tarieven werken. Samen met de twee afnameprijzen stuurt dit de break-even-beslissing van de modus Daltarief.",
           "gain_offpeak": "Sensor- of getalentiteit met de vergoeding per geïnjecteerde kWh tijdens daluren; leeg laten voor de standaardwaarde (0,10 €/kWh). Gebruik dezelfde entiteit als bij piek wanneer je contract één injectieprijs heeft.",
           "record_cycles": "Schrijft per cyclus van 10 seconden één regel met de invoer en de beslissingen van de regelaar, om van een echt kwartier een regressietest te maken. Roterend, hoogstens ongeveer 40 MB. Laat uit tenzij je een scenario wil vastleggen."
         }
@@ -69,7 +69,7 @@
           "peak_high_safety": "Hoge veiligheidsmarge (kW)",
           "peak_critical_safety": "Kritieke veiligheidsmarge (kW)",
           "peak_shed_safety": "Proactieve afschakelmarge (kW)",
-          "peak_aim_safety": "Mikmarge setpoint (kW)",
+          "peak_aim_safety": "Mikmarge instelwaarde (kW)",
           "cost_peak": "Entiteit prijs afname piektarief (€/kWh)",
           "cost_offpeak": "Entiteit prijs afname daltarief (€/kWh)",
           "gain_peak": "Entiteit injectievergoeding piektarief (€/kWh)",
@@ -89,11 +89,11 @@
           "minimal_peak_warning": "Ondergrens voor de maandpiek in kW (bv. 4). De limieten dalen nooit hieronder.",
           "peak_high_safety": "kW afgetrokken van de maandpiek voor de Hoge limiet (bv. 0,4).",
           "peak_critical_safety": "kW afgetrokken van de maandpiek voor de Kritieke limiet (bv. 0,2).",
-          "peak_shed_safety": "kW onder de Hoge limiet waarop de optimizer mikt voor de rest van het kwartier: het stroomsetpoint wordt verlaagd, en het toestel pas als laatste afgeschakeld, vóór de Hoge limiet zelf bereikt wordt (bv. 0,3). Een toestel dat voor de piek is afgeschakeld blijft uit tot het volgende kwartier.",
+          "peak_shed_safety": "kW onder de Hoge limiet waarop EMS mikt voor de rest van het kwartier: de ampère-instelwaarde wordt verlaagd, en het toestel pas als laatste afgeschakeld, vóór de Hoge limiet zelf bereikt wordt (bv. 0,3). Een toestel dat voor de piek is afgeschakeld blijft uit tot het volgende kwartier.",
           "peak_aim_safety": "kW onder de Hoge limiet waar een toestel met regelbare stroom het kwartier laat eindigen (bv. 0,1). Zo'n toestel kan verlaagd worden wanneer iets anders in huis piekt en heeft de afschakelmarge er dus niet bovenop nodig; of het aan mag blijven wordt op de Hoge limiet zelf beoordeeld. Aan/uit-toestellen houden de afschakelmarge.",
           "cost_peak": "Sensor- of getalentiteit met de prijs per kWh afgenomen tijdens piekuren. Leeg laten voor de standaardwaarde (0,40 €/kWh).",
           "cost_offpeak": "Sensor- of getalentiteit met de prijs per kWh afgenomen tijdens daluren. Leeg laten voor de standaardwaarde (0,20 €/kWh).",
-          "gain_peak": "Sensor- of getalentiteit met de vergoeding per geïnjecteerde kWh tijdens piekuren; leeg laten voor de standaardwaarde (0,10 €/kWh). Elke cyclus opnieuw gelezen, dus dynamische tarieven werken. Samen met de twee afnameprijzen stuurt dit de breakeven-beslissing van de off_peak-modus.",
+          "gain_peak": "Sensor- of getalentiteit met de vergoeding per geïnjecteerde kWh tijdens piekuren; leeg laten voor de standaardwaarde (0,10 €/kWh). Elke cyclus opnieuw gelezen, dus dynamische tarieven werken. Samen met de twee afnameprijzen stuurt dit de break-even-beslissing van de modus Daltarief.",
           "gain_offpeak": "Sensor- of getalentiteit met de vergoeding per geïnjecteerde kWh tijdens daluren; leeg laten voor de standaardwaarde (0,10 €/kWh). Gebruik dezelfde entiteit als bij piek wanneer je contract één injectieprijs heeft.",
           "record_cycles": "Schrijft per cyclus van 10 seconden één regel met de invoer en de beslissingen van de regelaar, om van een echt kwartier een regressietest te maken. Roterend, hoogstens ongeveer 40 MB. Laat uit tenzij je een scenario wil vastleggen."
         }
@@ -138,10 +138,10 @@
             "fixed_current": "Voor een toestel dat enkel aan en uit kan: de stroom die het verbruikt. Wordt gebruikt wanneer er geen ampère-instelwaarde gekozen is; het toestel start dan pas wanneer zoveel beschikbaar is en wordt nooit teruggeregeld. Laat leeg voor een toestel met een instelwaarde-entiteit.",
             "fixed_amps_hysteresis_seconds": "Minimale tijd dat het ampère-setpunt wordt vastgehouden voordat het opnieuw mag wijzigen.",
             "power_sensor": "Optionele sensor met het werkelijke vermogen van het apparaat (W); gebruikt voor de budgettering in plaats van een schatting.",
-            "partial_min_excess_amps": "Minimaal gemiddeld overschot (A) om te draaien in de modus partial_solar; 0 schakelt de drempel uit. Starten vereist dit plus de aan/uit-marge van 0,5 A.",
+            "partial_min_excess_amps": "Minimaal gemiddeld overschot (A) om te draaien in de modus Gedeeltelijk zon; 0 schakelt de drempel uit. Starten vereist dit plus de aan/uit-marge van 0,5 A.",
             "connected_sensor": "Optionele binaire sensor; het apparaat wordt overgeslagen zolang die uit is.",
-            "ev_soc_sensor": "Optioneel. Sensor met de laadtoestand (%) van de auto aan deze lader. Zodra ingesteld is het apparaat een laadpaal: is de auto aangesloten (verbonden-sensor aan) en zit de SoC onder de drempel 'Geforceerd laden onder', dan laadt hij van het net zoals in de modus forced (piekbeveiliging blijft gelden). Een onbekende/onbeschikbare SoC forceert nooit.",
-            "ev_car_sensor": "Optioneel, voor een lader die meerdere auto's bedient. Een entiteit waarvan de toestand de naam is van de aangesloten auto (een template-sensor of een input_select). EMS toont de naam bij de status van het apparaat en behandelt een andere naam als een andere auto: wat het over de vorige auto geleerd had (de vastgehouden laadtoestand, hoeveel hij onder zijn setpoint laadt) vervalt, ook als de lader tussendoor nooit \"niet verbonden\" meldde.",
+            "ev_soc_sensor": "Optioneel. Sensor met de laadtoestand (%) van de auto aan deze lader. Zodra ingesteld is het apparaat een laadpaal: is de auto aangesloten (verbonden-sensor aan) en zit de laadtoestand onder de drempel 'Geforceerd laden onder', dan laadt hij van het net zoals in de modus Geforceerd (piekbeveiliging blijft gelden). Een onbekende/onbeschikbare SoC forceert nooit.",
+            "ev_car_sensor": "Optioneel, voor een lader die meerdere auto's bedient. Een entiteit waarvan de toestand de naam is van de aangesloten auto (een template-sensor of een input_select). EMS toont de naam bij de status van het apparaat en behandelt een andere naam als een andere auto: wat het over de vorige auto geleerd had (de vastgehouden laadtoestand, hoeveel hij onder zijn instelwaarde laadt) vervalt, ook als de lader tussendoor nooit \"niet verbonden\" meldde.",
             "battery_capacity_kwh": "Voor de zon-reservering: de bruikbare capaciteit van de batterij van de auto. Zonder deze waarde (of de sensor hieronder) heeft de reservering geen plan.",
             "battery_capacity_sensor": "Optioneel, voor een lader die meerdere auto's bedient: een entiteit met de capaciteit (kWh) van de aangesloten auto. Wordt gebruikt in plaats van het getal hierboven wanneer ze een waarde heeft.",
             "needed_by": "Optioneel. Een datum-tijd- of tijd-helper (of een tijdstempelsensor) met het moment waarop de auto het laaddoel moet hebben bereikt. Op zon na dat moment wordt niet gerekend; een tijd zonder datum betekent het eerstvolgende moment.",
@@ -179,10 +179,10 @@
             "fixed_current": "Voor een toestel dat enkel aan en uit kan: de stroom die het verbruikt. Wordt gebruikt wanneer er geen ampère-instelwaarde gekozen is; het toestel start dan pas wanneer zoveel beschikbaar is en wordt nooit teruggeregeld. Laat leeg voor een toestel met een instelwaarde-entiteit.",
             "fixed_amps_hysteresis_seconds": "Minimale tijd dat het ampère-setpunt wordt vastgehouden voordat het opnieuw mag wijzigen.",
             "power_sensor": "Optionele sensor met het werkelijke vermogen van het apparaat (W); gebruikt voor de budgettering in plaats van een schatting.",
-            "partial_min_excess_amps": "Minimaal gemiddeld overschot (A) om te draaien in de modus partial_solar; 0 schakelt de drempel uit. Starten vereist dit plus de aan/uit-marge van 0,5 A.",
+            "partial_min_excess_amps": "Minimaal gemiddeld overschot (A) om te draaien in de modus Gedeeltelijk zon; 0 schakelt de drempel uit. Starten vereist dit plus de aan/uit-marge van 0,5 A.",
             "connected_sensor": "Optionele binaire sensor; het apparaat wordt overgeslagen zolang die uit is.",
-            "ev_soc_sensor": "Optioneel. Sensor met de laadtoestand (%) van de auto aan deze lader. Zodra ingesteld is het apparaat een laadpaal: is de auto aangesloten (verbonden-sensor aan) en zit de SoC onder de drempel 'Geforceerd laden onder', dan laadt hij van het net zoals in de modus forced (piekbeveiliging blijft gelden). Een onbekende/onbeschikbare SoC forceert nooit.",
-            "ev_car_sensor": "Optioneel, voor een lader die meerdere auto's bedient. Een entiteit waarvan de toestand de naam is van de aangesloten auto (een template-sensor of een input_select). EMS toont de naam bij de status van het apparaat en behandelt een andere naam als een andere auto: wat het over de vorige auto geleerd had (de vastgehouden laadtoestand, hoeveel hij onder zijn setpoint laadt) vervalt, ook als de lader tussendoor nooit \"niet verbonden\" meldde.",
+            "ev_soc_sensor": "Optioneel. Sensor met de laadtoestand (%) van de auto aan deze lader. Zodra ingesteld is het apparaat een laadpaal: is de auto aangesloten (verbonden-sensor aan) en zit de laadtoestand onder de drempel 'Geforceerd laden onder', dan laadt hij van het net zoals in de modus Geforceerd (piekbeveiliging blijft gelden). Een onbekende/onbeschikbare SoC forceert nooit.",
+            "ev_car_sensor": "Optioneel, voor een lader die meerdere auto's bedient. Een entiteit waarvan de toestand de naam is van de aangesloten auto (een template-sensor of een input_select). EMS toont de naam bij de status van het apparaat en behandelt een andere naam als een andere auto: wat het over de vorige auto geleerd had (de vastgehouden laadtoestand, hoeveel hij onder zijn instelwaarde laadt) vervalt, ook als de lader tussendoor nooit \"niet verbonden\" meldde.",
             "battery_capacity_kwh": "Voor de zon-reservering: de bruikbare capaciteit van de batterij van de auto. Zonder deze waarde (of de sensor hieronder) heeft de reservering geen plan.",
             "battery_capacity_sensor": "Optioneel, voor een lader die meerdere auto's bedient: een entiteit met de capaciteit (kWh) van de aangesloten auto. Wordt gebruikt in plaats van het getal hierboven wanneer ze een waarde heeft.",
             "needed_by": "Optioneel. Een datum-tijd- of tijd-helper (of een tijdstempelsensor) met het moment waarop de auto het laaddoel moet hebben bereikt. Op zon na dat moment wordt niet gerekend; een tijd zonder datum betekent het eerstvolgende moment.",
@@ -271,7 +271,7 @@
         "name": "Status"
       },
       "managed_consumption_amps": {
-        "name": "Beheerde Stroom"
+        "name": "Beheerde stroom"
       },
       "managed_consumption_power": {
         "name": "Beheerd vermogen"
