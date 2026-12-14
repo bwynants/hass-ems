@@ -5,7 +5,7 @@
 - **Every appliance has a mode**, chosen with its `Mode` select entity or the mode buttons on the [dashboard card](dashboard-card.md). The choice survives restarts.
 - **`partial_solar`** (the default) runs once the averaged surplus passes a threshold you set, and may top up from the grid.
 - **`full_solar`** never imports: it runs only while the surplus covers the appliance's minimum.
-- **`forced`** runs whenever it can reach its minimum, using solar on top of grid power.
+- **`forced`**, shown as *Always on*, runs whenever it can reach its minimum, using solar on top of grid power. It does not wait for sun or a cheap tariff; peak protection still applies.
 - **`off_peak`** runs freely in the cheap tariff period and only on a worthwhile surplus otherwise.
 - **`unmanaged`** means EMS leaves the appliance alone and counts its draw as house load.
 - **Whatever the mode, the quarter-hour peak limit applies**: see [Peak protection](peak-protection.md).
