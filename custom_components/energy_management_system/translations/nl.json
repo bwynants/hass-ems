@@ -369,7 +369,7 @@
       "charge_once": {
         "name": "Eenmalig laden",
         "state": {
-          "off": "Uit",
+          "off": "Volgens modus",
           "now": "Nu",
           "next_off_peak": "Bij daltarief"
         },
@@ -392,7 +392,7 @@
         "name": "Zon-reservering",
         "state": {
           "off": "Uit",
-          "shadow": "Schaduw (enkel plan)",
+          "shadow": "Simulatie",
           "on": "Aan",
           "auto": "Aan – zelflerend"
         }
