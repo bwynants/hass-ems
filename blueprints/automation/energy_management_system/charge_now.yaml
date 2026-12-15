@@ -1,0 +1,186 @@
+blueprint:
+  name: EMS – charge now, then go back
+  description: >-
+    A toggle that sets an appliance of the Energy Management System to
+    "Always on" and puts it back in its usual mode when the car has reached
+    a state of charge, is unplugged, a time limit has passed, or the toggle
+    is switched off. Peak protection keeps applying all the while.
+  domain: automation
+  author: bwynants
+  source_url: https://github.com/bwynants/hass-ems/blob/main/blueprints/automation/energy_management_system/charge_now.yaml
+  homeassistant:
+    min_version: "2026.8.0"
+  input:
+    toggle:
+      name: Charge now toggle
+      description: >-
+        A Toggle helper made for this (Settings → Devices & services →
+        Helpers). On starts charging; it goes off by itself when charging
+        is done.
+      selector:
+        entity:
+          filter:
+            - domain: input_boolean
+    mode_select:
+      name: Appliance mode
+      description: The "Mode" select of the appliance in EMS.
+      selector:
+        entity:
+          filter:
+            - integration: energy_management_system
+              domain: select
+    return_mode:
+      name: Mode afterwards
+      description: The mode the appliance goes back to.
+      default: off_peak
+      selector:
+        select:
+          options:
+            - label: Off-peak
+              value: off_peak
+            - label: Partial solar
+              value: partial_solar
+            - label: Full solar
+              value: full_solar
+            - label: Unmanaged
+              value: unmanaged
+    stop_conditions:
+      name: When to stop
+      icon: mdi:flag-checkered
+      input:
+        soc_sensor:
+          name: Car battery (optional)
+          description: Stop when the car's state of charge reaches the level below.
+          default: []
+          selector:
+            entity:
+              filter:
+                - domain: sensor
+                  device_class: battery
+        soc_target:
+          name: Stop at
+          default: 80
+          selector:
+            number:
+              min: 10
+              max: 100
+              step: 5
+              unit_of_measurement: "%"
+        connected_sensor:
+          name: Car connected (optional)
+          description: Stop when the car is unplugged.
+          default: []
+          selector:
+            entity:
+              filter:
+                - domain: binary_sensor
+        max_hours:
+          name: Stop after
+          description: The longest the toggle stays on. 0 = no time limit.
+          default: 8
+          selector:
+            number:
+              min: 0
+              max: 48
+              step: 1
+              unit_of_measurement: h
+              mode: box
+
+# Every step is short and they must not overtake each other.
+mode: queued
+max: 10
+
+# For the template triggers below (trigger templates cannot read !input).
+trigger_variables:
+  toggle: !input toggle
+  soc_sensor: !input soc_sensor
+  soc_target: !input soc_target
+  connected_sensor: !input connected_sensor
+  max_hours: !input max_hours
+
+variables:
+  mode_select: !input mode_select
+  return_mode: !input return_mode
+
+triggers:
+  - trigger: state
+    entity_id: !input toggle
+    to: "on"
+    id: start
+  - trigger: state
+    entity_id: !input toggle
+    to: "off"
+    id: stop
+  # Reached the level. An unknown state of charge never stops the charge.
+  - trigger: template
+    id: done
+    value_template: >-
+      {{ soc_sensor is string and soc_sensor != ''
+         and is_state(toggle, 'on')
+         and is_number(states(soc_sensor))
+         and states(soc_sensor) | float >= soc_target | float }}
+  # Unplugged. A sensor that drops out is not an unplugged car.
+  - trigger: template
+    id: done
+    value_template: >-
+      {{ connected_sensor is string and connected_sensor != ''
+         and is_state(toggle, 'on')
+         and is_state(connected_sensor, 'off') }}
+  # The time limit, counted from when the toggle went on. A restart of Home
+  # Assistant starts the count again, so it ends later, never sooner.
+  - trigger: template
+    id: done
+    value_template: >-
+      {{ max_hours | float(0) > 0
+         and is_state(toggle, 'on')
+         and now() - states[toggle].last_changed >= timedelta(hours=max_hours | float(0)) }}
+  # The mode was changed by hand while charging: that choice stands.
+  - trigger: state
+    entity_id: !input mode_select
+    id: mode_changed
+
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: start
+        sequence:
+          - action: select.select_option
+            target:
+              entity_id: !input mode_select
+            data:
+              option: forced
+      # Back to the usual mode, unless somebody already chose another one.
+      - conditions:
+          - condition: trigger
+            id: stop
+          - condition: state
+            entity_id: !input mode_select
+            state: forced
+        sequence:
+          - action: select.select_option
+            target:
+              entity_id: !input mode_select
+            data:
+              option: !input return_mode
+      - conditions:
+          - condition: trigger
+            id: done
+          - condition: state
+            entity_id: !input toggle
+            state: "on"
+        sequence:
+          - action: input_boolean.turn_off
+            target:
+              entity_id: !input toggle
+      - conditions:
+          - condition: trigger
+            id: mode_changed
+          - condition: state
+            entity_id: !input toggle
+            state: "on"
+          - "{{ states(mode_select) not in ('forced', 'unavailable', 'unknown') }}"
+        sequence:
+          - action: input_boolean.turn_off
+            target:
+              entity_id: !input toggle

@@ -192,7 +192,7 @@ The figure is against the month peak itself, not the High limit: after a High th
 
 ## Announcements
 
-The `Quarterly Demand Alert` event entity fires at most once per quarter for each of *high*, *critical* and a closing message (*new month peak* or *cleared*), for use in notification automations. Its timing and attributes are in [Entities](entities.md#quarter-hour-demand).
+The `Quarterly Demand Alert` event entity fires at most once per quarter for each of *high*, *critical* and a closing message (*new month peak* or *cleared*), for use in notification automations. Its timing and attributes are in [Entities](entities.md#quarter-hour-demand). The [peak announcement blueprint](blueprints.md#peak-announcement) turns it into a message without writing an automation.
 
 The announcement is held while EMS is throttling or shedding for the peak, the Critical backstop included. Acting on an appliance that draws nothing does not hold it, since that takes nothing off the meter: once everything managed is off, the announcement follows within a minute if the risk is still there.
 
