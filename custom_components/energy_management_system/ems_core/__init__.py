@@ -45,7 +45,7 @@ from .optimizer import (
 from .issues import overdue, count_failures
 from .decision_log import DecisionLog, decision_dict
 from .verify import CommandVerifier
-from .profile import HourProfile
+from .profile import HourProfile, LayeredProfile
 from . import holdback
 from .solar_accuracy import ForecastAccuracy
 
@@ -94,6 +94,7 @@ __all__ = [
     "decision_dict",
     "CommandVerifier",
     "HourProfile",
+    "LayeredProfile",
     "holdback",
     "ForecastAccuracy",
 ]

@@ -232,6 +232,9 @@ class ExpectedSunSensor(EMSApplianceEntity, SensorEntity):
             "tuned_level": plan["tuned_level"],
             "tuned_nights": plan["tuned_nights"],
             "habit": plan["habit"],
+            # Whose habit that is: the connected car's name, or empty for
+            # the charger's (any car plugged in).
+            "habit_of": plan["habit_of"],
             # The coming days as the workday sensor has them (empty without one).
             "workdays": plan["workdays"],
             "hours": plan["hours"],

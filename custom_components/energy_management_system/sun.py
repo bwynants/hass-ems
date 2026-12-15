@@ -31,7 +31,7 @@ from .const import (
     CONF_CHARGE_TARGET_SOC, DEFAULT_CHARGE_TARGET_SOC, CONF_WORKDAY_SENSOR,
 )
 from .helpers import read_sensor_optional, UNAVAILABLE_STATES
-from .ems_core import ForecastAccuracy, HourProfile, draw_ahead_amps, holdback
+from .ems_core import ForecastAccuracy, HourProfile, LayeredProfile, draw_ahead_amps, holdback
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -45,6 +45,10 @@ FORECAST_MAX_AGE = timedelta(hours=3)
 WORKDAY_REFRESH = timedelta(hours=6)
 # Today and the two days after: as far as an estimate ever looks.
 WORKDAY_DAYS_AHEAD = 2
+# Cars whose own plug-in habit is kept per charger. The names come from the
+# user's car sensor; the cap keeps a sensor that reports nonsense from
+# filling the store.
+MAX_CARS = 6
 
 
 async def async_fetch_solar_forecast(hass: HomeAssistant):
@@ -98,6 +102,9 @@ class SunPlanner:
         self._store = Store(hass, STORAGE_VERSION, f"{DOMAIN}_sun_{entry_id}")
         self.house = HourProfile()
         self.presence: dict[str, HourProfile] = {}
+        # uid -> car name -> that car's own plug-in habit, where a car
+        # sensor says which car is at the charger.
+        self.car_presence: dict[str, dict[str, HourProfile]] = {}
         self.reviews: dict[str, holdback.HoldbackReview] = {}
         self.accuracy = ForecastAccuracy()
         self.solar_wh: dict | None = None
@@ -125,6 +132,11 @@ class SunPlanner:
             uid: HourProfile.from_dict(raw)
             for uid, raw in (data.get("presence") or {}).items()
         }
+        self.car_presence = {
+            uid: {str(car): HourProfile.from_dict(raw) for car, raw in cars.items()}
+            for uid, cars in (data.get("car_presence") or {}).items()
+            if isinstance(cars, dict)
+        }
         self.reviews = {
             uid: holdback.HoldbackReview.from_dict(raw)
             for uid, raw in (data.get("reviews") or {}).items()
@@ -135,6 +147,10 @@ class SunPlanner:
         return {
             "house": self.house.to_dict(),
             "presence": {uid: p.to_dict() for uid, p in self.presence.items()},
+            "car_presence": {
+                uid: {car: p.to_dict() for car, p in cars.items()}
+                for uid, cars in self.car_presence.items()
+            },
             "reviews": {uid: r.to_dict() for uid, r in self.reviews.items()},
             "accuracy": self.accuracy.to_dict(),
         }
@@ -329,6 +345,18 @@ class SunPlanner:
                     local_now, None if connected is None else float(connected), seconds,
                     workday_today,
                 )
+                # Each known car's own habit: plugged in or not. With
+                # something plugged in but no name for it, nobody can say
+                # which car it is, and the time is a gap for all of them.
+                cars = self.car_presence.setdefault(app.uid, {})
+                if app.car is not None and app.car not in cars and len(cars) < MAX_CARS:
+                    cars[app.car] = HourProfile()
+                for name, car_profile in cars.items():
+                    if connected is None or (connected and app.car is None):
+                        here = None
+                    else:
+                        here = 1.0 if connected and app.car == name else 0.0
+                    car_profile.observe(local_now, here, seconds, workday_today)
             mode = coordinator.get_appliance_persistent_setting(
                 app.uid, CONF_SUN_HOLDBACK, None, holdback.MODE_OFF
             )
@@ -370,6 +398,9 @@ class SunPlanner:
                 ),
                 "tuned_share": None, "tuned_level": None, "tuned_nights": None,
                 "habit": None,
+                # Whose plug-in habit the estimate uses: the connected car's
+                # name, or None for the charger's (any car).
+                "habit_of": None,
                 # Working day or not for the days the estimate can cover,
                 # from the optional workday sensor (empty without one).
                 "workdays": {day.isoformat(): value for day, value in sorted(workdays.items())},
@@ -386,6 +417,12 @@ class SunPlanner:
                 needed_by = self._needed_by(raw, local_now)
                 horizon = holdback.horizon_end(local_now, needed_by, forecast)
                 presence = self.presence.get(app.uid) if has_presence else None
+                # The car's own habit where it has one, the charger's
+                # (any car plugged in) for what is not known about it yet.
+                own = self.car_presence.get(app.uid, {}).get(app.car) if has_presence else None
+                if own is not None:
+                    presence = LayeredProfile(own, presence)
+                    plan["habit_of"] = app.car
                 estimate = holdback.expected_sun(
                     local_now, horizon, forecast, self.house, presence,
                     min_kw, max_kw, caution=share, workdays=workdays,
@@ -453,6 +490,8 @@ class SunPlanner:
 
         for uid in set(self.presence) - {a.uid for a in inputs}:
             del self.presence[uid]
+        for uid in set(self.car_presence) - {a.uid for a in inputs}:
+            del self.car_presence[uid]
         for uid in set(self.reviews) - {a.uid for a in inputs}:
             del self.reviews[uid]
         self.plans = plans
@@ -466,6 +505,10 @@ class SunPlanner:
             "house_profile": self.house.to_dict()["buckets"],
             "presence_profiles": {
                 uid: p.to_dict()["buckets"] for uid, p in self.presence.items()
+            },
+            "car_presence_profiles": {
+                uid: {car: p.to_dict()["buckets"] for car, p in cars.items()}
+                for uid, cars in self.car_presence.items()
             },
             "plans": self.plans,
             "workdays": {day.isoformat(): value for day, value in sorted(self.workdays.items())},

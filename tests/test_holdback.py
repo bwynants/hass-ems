@@ -390,3 +390,40 @@ def test_expected_sun_treats_a_holiday_as_a_day_off():
     # The sensor says it is a holiday: the car is expected to be home.
     est = holdback.expected_sun(*args, caution=1.0, workdays={tuesday: False})
     assert est.kwh == pytest.approx(3.0) and est.habit == pytest.approx(1.0)
+
+
+# ---- a habit per car ---------------------------------------------------------
+
+def test_a_cars_own_habit_stands_over_the_chargers_where_it_is_known():
+    from ems_core import LayeredProfile
+    charger, megane = HourProfile(), HourProfile()
+    charger.buckets[(1, 12)] = [1.0, 4]            # some car is always there on Tuesday noon
+    charger.buckets[(1, 15)] = [1.0, 4]
+    megane.buckets[(1, 12)] = [0.0, 4]             # but never the Megane
+    layered = LayeredProfile(megane, charger)
+    assert layered.expect(1, 12) == 0.0
+    # The Megane has no figure for 15h on any day yet: the charger's stands in.
+    assert layered.expect(1, 15) == 1.0
+    # Nothing known anywhere.
+    assert LayeredProfile(HourProfile(), None).expect(1, 12) is None
+    assert LayeredProfile(HourProfile(), HourProfile()).expect(1, 12) is None
+
+
+def test_expected_sun_uses_the_connected_cars_habit():
+    from ems_core import LayeredProfile
+    charger, x1, megane = HourProfile(), HourProfile(), HourProfile()
+    for hour in range(24):
+        charger.buckets[(1, hour)] = [1.0, 4]      # one of the two is always plugged in
+        x1.buckets[(1, hour)] = [1.0 if hour < 12 else 0.0, 4]
+        megane.buckets[(1, hour)] = [0.0 if hour < 12 else 1.0, 4]
+    night = MON.replace(hour=23)
+    solar = _forecast(TUE, {10: 3.5, 11: 3.5, 12: 3.5, 13: 3.5})
+    args = (night, holdback.horizon_end(night), solar, _flat(500.0))
+
+    def estimate(presence):
+        return holdback.expected_sun(*args, presence, 1.4, 3.7, caution=1.0)
+
+    assert estimate(charger).kwh == pytest.approx(12.0)
+    assert estimate(LayeredProfile(x1, charger)).kwh == pytest.approx(6.0)
+    assert estimate(LayeredProfile(x1, charger)).habit == pytest.approx(0.5)
+    assert estimate(LayeredProfile(megane, charger)).kwh == pytest.approx(6.0)

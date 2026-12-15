@@ -63,11 +63,20 @@ As the day passes and less sun is left to come, the level rises back to the targ
 |---|---|---|
 | House load per weekday and hour | EMS's own readings: solar production less the surplus, with the managed appliances taken out | Two days for a rough figure per hour; it sharpens per weekday over the following weeks |
 | Plug-in habit per weekday and hour | The appliance's connected sensor | The same; an hour never seen plugged in counts as "away" |
+| The same, per car | The connected sensor together with the connected-car sensor, where one is configured | The same; until a car has its own figure for an hour, the charger's is used |
 
 | Working day or day off, per hour | The optional workday sensor | A couple of weeks |
 | Share of the forecast counted on | The forecast as it stood before sunrise, against what the panels produced that day | Five full days; 70 % until then |
 
 The first two are running averages over roughly the last eight samples of each weekday-hour, so a changed routine shows within weeks. Everything learned is stored and survives restarts. While an hour has no house figure yet, it is skipped and the status reads `learning`.
+
+## A habit per car
+
+On a charger that serves several cars, with a connected-car sensor configured, each car gets its own plug-in habit next to the charger's. The charger's habit says "a car is usually plugged in on Tuesday at noon"; a car's own says whether it is that car.
+
+The estimate uses the habit of the car that is plugged in. Where that car has no figure for an hour yet, the charger's stands in, so a car seen for the first time is not treated as never home. With no car plugged in, or without a connected-car sensor, the charger's habit is used as before.
+
+EMS keeps a habit for at most six cars per charger.
 
 ## Working days and holidays
 
@@ -114,7 +123,7 @@ On the appliance's device (only for appliances with a car battery sensor):
 |---|---|
 | **Sun hold-back** (select) | `off`, `shadow`, `on` or `auto` (on, [self-tuning](#self-tuning-the-auto-mode)) |
 | **Charge target** (number, %) | What the car should reach |
-| **Expected sun for the car** (sensor, kWh) | The estimate. Attributes: `status` (`ok`, `off`, `no_capacity`, `no_forecast`, `learning`; with `no_capacity` the estimate is still shown, only `grid_charge_until` is missing, e.g. while no car is plugged in), `active`, `grid_charge_until`, `need_kwh`, `needed_by`, `forecast_share` (the share of the forecast counted on), `forecast_share_learned` (false while it is still the 70 % default), `forecast_days` (the days it rests on), `share` and `share_source` (the share really in use, and whether it is the `default`, from the `forecast` or `tuned`), `tuning`, `tuned_share`, `tuned_level`, `tuned_nights` and `habit` (see [Self-tuning](#self-tuning-the-auto-mode)), `workdays` (the coming days as the [workday sensor](#working-days-and-holidays) has them), `hours` (the hour-by-hour working) and `review` |
+| **Expected sun for the car** (sensor, kWh) | The estimate. Attributes: `status` (`ok`, `off`, `no_capacity`, `no_forecast`, `learning`; with `no_capacity` the estimate is still shown, only `grid_charge_until` is missing, e.g. while no car is plugged in), `active`, `grid_charge_until`, `need_kwh`, `needed_by`, `forecast_share` (the share of the forecast counted on), `forecast_share_learned` (false while it is still the 70 % default), `forecast_days` (the days it rests on), `share` and `share_source` (the share really in use, and whether it is the `default`, from the `forecast` or `tuned`), `tuning`, `tuned_share`, `tuned_level`, `tuned_nights`, `habit` and `habit_of` (whose plug-in habit the estimate uses: the connected car's name, or empty for the charger's; see [Self-tuning](#self-tuning-the-auto-mode)), `workdays` (the coming days as the [workday sensor](#working-days-and-holidays) has them), `hours` (the hour-by-hour working) and `review` |
 
 The [dashboard card](dashboard-card.md) has a "Sun hold-back" block on the appliance: the off / shadow / on / self-tuning buttons, the reason when there is no plan, and the plan's figures (expected sun, grid charge until, charge target, needed to target, battery, car needed by, the share counted on, and in shadow and on what the self-tuning would use instead). "Details" unfolds the hour-by-hour working and the daily review.
 
@@ -202,7 +211,8 @@ The diagnostics download has every group's share and night count under `sun_hold
 
 ## Limits to know
 
-- The plug-in habit is per charger: it learns that a car is usually plugged in, not which one.
+- The plug-in habit is per car only with a connected-car sensor; without one it is per charger (any car plugged in). A car's own habit starts when that car is first seen after the update, so for a few weeks the charger's still fills the gaps.
+- "Plugged in" is what is learned, not "at home": a car parked at home without the cable counts as away.
 - The estimate and the offer both assume the charger's current range. A car that takes less than the charger allows gets less than either says.
 - A one-off day at home (a public holiday, a day's leave) is only known with a [workday sensor](#working-days-and-holidays). A day off that moves from week to week has to be entered there too; otherwise every weekday looks like a "sometimes home" day.
 - There is one workday sensor for the whole house. Two cars with different working weeks on one charger share it.
