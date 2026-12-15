@@ -42,6 +42,9 @@ CONF_SOLAR_PRODUCTION = "solar_production_sensor"
 CONF_HOUSE_LOAD = "house_load_sensor"
 CONF_GRID_EXPORT = "grid_export_sensor"
 CONF_PEAK_TARIFF_SENSOR = "peak_tariff_sensor"
+# Optional: a Workday binary sensor (on = working day). Tells the sun hold-back
+# about a public holiday or a day's leave, which the learned habits cannot know.
+CONF_WORKDAY_SENSOR = "workday_sensor"
 CONF_VOLTAGE = "voltage"
 
 # Electricity prices (€/kWh), used by the off_peak-mode breakeven decision.

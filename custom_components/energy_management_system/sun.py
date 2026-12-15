@@ -4,8 +4,10 @@ Learns the house's load and each charger's plug-in habit per hour of the
 week, reads the Energy dashboard's solar forecast, and from those works out
 per appliance how much of tomorrow's sun the car can be expected to take (see
 ``ems_core.holdback`` for the arithmetic and the reasoning). In ``shadow``
-mode the result is only published and reviewed; in ``on`` mode the
-coordinator hands the resulting grid-charge limit to the optimizer.
+mode the result is only published and reviewed; in ``on`` and ``auto`` mode
+the coordinator hands the resulting grid-charge limit to the optimizer.
+``auto`` takes the share of the estimate it counts on from a replay of the
+reviewed nights instead of from the forecast's accuracy.
 
 Nothing here needs configuring beyond the appliance's battery capacity: the
 profiles are learned from EMS's own readings (no recorder queries) and the
@@ -15,7 +17,7 @@ days it was made for (``ems_core.solar_accuracy``).
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 import logging
 
 from homeassistant.core import HomeAssistant
@@ -26,10 +28,10 @@ from .const import (
     DOMAIN, CONTROLLER_UPDATE_INTERVAL, MODE_UNMANAGED, SUNDOWN_SOLAR_W,
     CONF_CONNECTED_SENSOR, CONF_EV_SOC_SENSOR, CONF_BATTERY_CAPACITY_KWH,
     CONF_BATTERY_CAPACITY_SENSOR, CONF_NEEDED_BY, CONF_SUN_HOLDBACK,
-    CONF_CHARGE_TARGET_SOC, DEFAULT_CHARGE_TARGET_SOC,
+    CONF_CHARGE_TARGET_SOC, DEFAULT_CHARGE_TARGET_SOC, CONF_WORKDAY_SENSOR,
 )
 from .helpers import read_sensor_optional, UNAVAILABLE_STATES
-from .ems_core import ForecastAccuracy, HourProfile, holdback
+from .ems_core import ForecastAccuracy, HourProfile, draw_ahead_amps, holdback
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -38,6 +40,11 @@ SAVE_DELAY_SECONDS = 300
 FORECAST_REFRESH = timedelta(minutes=30)
 # A forecast older than this is not planned on.
 FORECAST_MAX_AGE = timedelta(hours=3)
+# The workday sensor is asked about the coming days this often (and at once
+# when a day it has not been asked about comes into view).
+WORKDAY_REFRESH = timedelta(hours=6)
+# Today and the two days after: as far as an estimate ever looks.
+WORKDAY_DAYS_AHEAD = 2
 
 
 async def async_fetch_solar_forecast(hass: HomeAssistant):
@@ -98,6 +105,12 @@ class SunPlanner:
         self._forecast_tried: datetime | None = None
         self._forecast_error: str | None = None
         self._fetching = False
+        # Local date -> working day or not, as the optional workday sensor
+        # says. Empty without one.
+        self.workdays: dict[date, bool] = {}
+        self._workdays_tried: datetime | None = None
+        self._workdays_fetching = False
+        self._workdays_error: str | None = None
         # uid -> the plan published for the sensors, the card and diagnostics.
         self.plans: dict[str, dict] = {}
 
@@ -172,6 +185,59 @@ class SunPlanner:
             return None
         return self.solar_wh
 
+    # ---- working days --------------------------------------------------------
+
+    def _update_workdays(self, now: datetime, today: date, coordinator) -> bool | None:
+        """Keep ``workdays`` current; return whether today is a working day.
+
+        Today comes from the sensor's own state. The days after are asked
+        from the Workday integration in the background. Without a sensor
+        configured nothing is known and everything behaves as before.
+        """
+        entry = getattr(coordinator, "entry", None)
+        config = {**entry.data, **entry.options} if entry is not None else {}
+        entity_id = config.get(CONF_WORKDAY_SENSOR)
+        if not entity_id:
+            self.workdays = {}
+            self._workdays_tried = None
+            return None
+        for old in [day for day in self.workdays if day < today]:
+            del self.workdays[old]
+        state = self.hass.states.get(entity_id)
+        # An unavailable sensor leaves what was read earlier today standing.
+        if state is not None and state.state in ("on", "off"):
+            self.workdays[today] = state.state == "on"
+        ahead = [today + timedelta(days=n) for n in range(1, WORKDAY_DAYS_AHEAD + 1)]
+        due = (
+            self._workdays_tried is None
+            or now - self._workdays_tried >= WORKDAY_REFRESH
+            or (any(day not in self.workdays for day in ahead)
+                and now - self._workdays_tried >= FORECAST_REFRESH)
+        )
+        if due and not self._workdays_fetching:
+            self._workdays_tried = now
+            self._workdays_fetching = True
+            self.hass.async_create_task(self._async_refresh_workdays(entity_id, ahead))
+        return self.workdays.get(today)
+
+    async def _async_refresh_workdays(self, entity_id: str, days: list[date]) -> None:
+        try:
+            for day in days:
+                response = await self.hass.services.async_call(
+                    "workday", "check_date",
+                    {"entity_id": entity_id, "check_date": day},
+                    blocking=True, return_response=True,
+                )
+                answer = ((response or {}).get(entity_id) or {}).get("workday")
+                if isinstance(answer, bool):
+                    self.workdays[day] = answer
+            self._workdays_error = None
+        except Exception as err:  # noqa: BLE001 - another integration's action
+            self._workdays_error = f"{type(err).__name__}: {err}"
+            _LOGGER.warning("could not ask the workday sensor about the coming days: %s", err)
+        finally:
+            self._workdays_fetching = False
+
     # ---- per cycle -----------------------------------------------------------
 
     def _connected(self, raw: dict) -> bool | None:
@@ -225,12 +291,17 @@ class SunPlanner:
         ``excess_amps`` is the gross surplus (the managed appliances' own draw
         added back), so ``solar − excess`` is what the house draws without
         them. Sets ``grid_soc_limit`` on the inputs of appliances whose
-        hold-back is ``on`` and has a plan.
+        hold-back is ``on`` or ``auto`` and has a plan.
         """
         local_now = dt_util.as_local(now)
         seconds = CONTROLLER_UPDATE_INTERVAL
         house_w = max(0.0, energy.solar_w - excess_amps * voltage)
-        self.house.observe(local_now, house_w, seconds)
+        # Working day or day off, where a workday sensor is configured: the
+        # profiles learn both kinds, and the estimate is told about the days
+        # it covers.
+        workday_today = self._update_workdays(now, local_now.date(), coordinator)
+        workdays = dict(self.workdays)
+        self.house.observe(local_now, house_w, seconds, workday_today)
         self.accuracy.observe(local_now, energy.solar_w, seconds)
         self._maybe_refresh_forecast(now)
         forecast = self._forecast(now)
@@ -238,19 +309,25 @@ class SunPlanner:
         # forecast has matched this roof (the fixed default until it is).
         accuracy = self.accuracy.summary(local_now.date())
         day = holdback.solar_day(local_now, forecast)
-        surplus_kw = max(0.0, excess_amps * voltage / 1000.0)
         plans: dict[str, dict] = {}
+        # What the appliances served before each one are drawing: that part
+        # of the surplus is not on offer to it.
+        ahead_amps = draw_ahead_amps(inputs)
 
         for app in inputs:
             raw = raw_by_uid.get(app.uid) or {}
             if app.mode == MODE_UNMANAGED or not raw.get(CONF_EV_SOC_SENSOR):
                 continue
+            surplus_kw = max(
+                0.0, (excess_amps - ahead_amps.get(app.uid, 0.0)) * voltage / 1000.0
+            )
             connected = self._connected(raw)
             has_presence = bool(raw.get(CONF_CONNECTED_SENSOR))
             if has_presence:
                 profile = self.presence.setdefault(app.uid, HourProfile())
                 profile.observe(
-                    local_now, None if connected is None else float(connected), seconds
+                    local_now, None if connected is None else float(connected), seconds,
+                    workday_today,
                 )
             mode = coordinator.get_appliance_persistent_setting(
                 app.uid, CONF_SUN_HOLDBACK, None, holdback.MODE_OFF
@@ -268,7 +345,14 @@ class SunPlanner:
             min_kw = app.min_amps * voltage / 1000.0
             max_kw = app.max_amps * voltage / 1000.0
             review = self.reviews.setdefault(app.uid, holdback.HoldbackReview())
+            # The self-tuning replays the reviewed nights once per solar day,
+            # in every mode: `shadow` and `on` show what `auto` would use.
+            # Without a connected sensor there is no honest record of what
+            # the sun offered the car, so nothing is tuned.
+            if has_presence:
+                review.tune(day, accuracy["share"])
 
+            share = accuracy["share"]
             plan = {
                 "mode": mode, "status": holdback.STATUS_OK, "target_soc": target,
                 "capacity_kwh": capacity, "expected_kwh": None, "need_kwh": None,
@@ -276,6 +360,19 @@ class SunPlanner:
                 "forecast_share": accuracy["share"],
                 "forecast_share_learned": accuracy["learned"],
                 "forecast_days": accuracy["days"],
+                # The share really counted on, and where it comes from.
+                "share": share,
+                "share_source": "forecast" if accuracy["learned"] else "default",
+                # What `auto` uses, or would use, for this car and this day.
+                "tuning": (
+                    holdback.TUNING_LEARNING if has_presence
+                    else holdback.TUNING_NO_CONNECTED_SENSOR
+                ),
+                "tuned_share": None, "tuned_level": None, "tuned_nights": None,
+                "habit": None,
+                # Working day or not for the days the estimate can cover,
+                # from the optional workday sensor (empty without one).
+                "workdays": {day.isoformat(): value for day, value in sorted(workdays.items())},
             }
             if mode == holdback.MODE_OFF:
                 plan["status"] = holdback.STATUS_OFF
@@ -287,11 +384,28 @@ class SunPlanner:
                 # capacity sensor that follows the connected car reads
                 # unknown) the expected sun is still shown.
                 needed_by = self._needed_by(raw, local_now)
+                horizon = holdback.horizon_end(local_now, needed_by, forecast)
+                presence = self.presence.get(app.uid) if has_presence else None
                 estimate = holdback.expected_sun(
-                    local_now, holdback.horizon_end(local_now, needed_by, forecast), forecast,
-                    self.house, self.presence.get(app.uid) if has_presence else None,
-                    min_kw, max_kw, caution=accuracy["share"],
+                    local_now, horizon, forecast, self.house, presence,
+                    min_kw, max_kw, caution=share, workdays=workdays,
                 )
+                plan["habit"] = None if estimate.habit is None else round(estimate.habit, 2)
+                tuned = review.tuned_share(app.car, estimate.habit) if has_presence else None
+                if tuned is not None:
+                    plan.update(
+                        tuning=holdback.TUNING_OK, tuned_share=tuned[0],
+                        tuned_level=tuned[1], tuned_nights=tuned[2],
+                    )
+                    if mode == holdback.MODE_AUTO:
+                        # The tuned share replaces the forecast share; the
+                        # two are never stacked.
+                        share = tuned[0]
+                        plan.update(share=share, share_source="tuned")
+                        estimate = holdback.expected_sun(
+                            local_now, horizon, forecast, self.house, presence,
+                            min_kw, max_kw, caution=share, workdays=workdays,
+                        )
                 plan.update(
                     expected_kwh=round(estimate.kwh, 2),
                     needed_by=needed_by,
@@ -311,17 +425,25 @@ class SunPlanner:
                     need_kwh=holdback.need_kwh(app.soc, target, capacity),
                     grid_soc_limit=round(limit, 1),
                 )
-                if mode == holdback.MODE_ON:
+                if mode in holdback.ACTIVE_MODES:
                     app.grid_soc_limit = limit
                     plan["active"] = True
                 # The review. A night cycle: cheap tariff, no sun, car there.
                 if connected is not False and app.soc is not None:
                     if energy.off_peak and energy.solar_w <= SUNDOWN_SOLAR_W:
+                        # What the night starts from, for the replay. Only on
+                        # a whole estimate, and with the car known to be there.
+                        if estimate.complete and (connected is True or not has_presence):
+                            review.note_start(
+                                day, plan["need_kwh"], estimate.raw_kwh, estimate.habit,
+                                share, app.car,
+                            )
                         review.note_night(day, app.soc, limit, target, capacity, app.car)
-            # What the sun could put in the car right now, whatever the mode:
-            # this is the evidence the shadow weeks collect.
+            # What the sun could put in this car right now, whatever the mode:
+            # this is the evidence the shadow weeks collect, and what the
+            # self-tuning replays. Less what the appliances ahead of it take.
             if connected is not False and surplus_kw >= min_kw:
-                review.note_sun(day, min(max_kw, surplus_kw), seconds)
+                review.note_sun(day, min(max_kw, surplus_kw), seconds, app.car)
             if plan["need_kwh"] is not None:
                 plan["need_kwh"] = round(plan["need_kwh"], 2)
             plan["review"] = review.summary(
@@ -346,6 +468,9 @@ class SunPlanner:
                 uid: p.to_dict()["buckets"] for uid, p in self.presence.items()
             },
             "plans": self.plans,
+            "workdays": {day.isoformat(): value for day, value in sorted(self.workdays.items())},
+            "workdays_error": self._workdays_error,
             "forecast_accuracy": self.accuracy.summary(dt_util.now().date()),
             "reviews": {uid: r.to_dict()["days"] for uid, r in self.reviews.items()},
+            "tuning": {uid: r.to_dict()["tuned"] for uid, r in self.reviews.items()},
         }

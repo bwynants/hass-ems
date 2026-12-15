@@ -9,6 +9,7 @@
           "house_load_sensor": "Huisverbruiksensor",
           "grid_export_sensor": "Netvermogensensor (afname positief)",
           "peak_tariff_sensor": "Piektariefsensor",
+          "workday_sensor": "Werkdagsensor",
           "voltage": "Netspanning",
           "demand_power_current_peak_sensor": "Sensor gemiddelde kwartierafname (huidig kwartier)",
           "demand_power_consumed_sensor": "Verbruiksvermogensensor (voor de schatting)",
@@ -30,6 +31,7 @@
           "house_load_sensor": "Optionele sensor die het totale huisverbruik in watt rapporteert.",
           "grid_export_sensor": "Optionele sensor voor het netto netvermogen (watt): positief bij afname, negatief bij injectie. Het geïnjecteerde (negatieve) deel wordt het overschotbudget; krijgt voorrang op de schatting zon min huisverbruik.",
           "peak_tariff_sensor": "Binaire sensor die aan is tijdens piekuren. Leeg laten als je contract een enkelvoudig tarief heeft: de modus Daltarief wordt dan niet aangeboden en de dalprijzen worden niet gebruikt.",
+          "workday_sensor": "Optionele binaire sensor van de Werkdag-integratie (aan = werkdag). De zon-reservering weet dan dat het morgen een feestdag of een vrije dag is, en verwacht dat het huis en de auto zich gedragen zoals op een vrije dag.",
           "voltage": "Spanning (of een getalentiteit) om watt naar ampère om te rekenen. Standaard 230 V.",
           "demand_power_current_peak_sensor": "Sensor met het lopende gemiddelde vermogen over het huidige kwartier van 15 minuten. Activeert de kwartiervermogen-sensoren.",
           "demand_power_consumed_sensor": "Sensor met het huidige verbruik, gebruikt om de afname tot het einde van het kwartier te voorspellen.",
@@ -61,6 +63,7 @@
           "house_load_sensor": "Huisverbruiksensor",
           "grid_export_sensor": "Netvermogensensor (afname positief)",
           "peak_tariff_sensor": "Piektariefsensor",
+          "workday_sensor": "Werkdagsensor",
           "voltage": "Netspanning",
           "demand_power_current_peak_sensor": "Sensor gemiddelde kwartierafname (huidig kwartier)",
           "demand_power_consumed_sensor": "Verbruiksvermogensensor (voor de schatting)",
@@ -82,6 +85,7 @@
           "house_load_sensor": "Optionele sensor die het totale huisverbruik in watt rapporteert.",
           "grid_export_sensor": "Optionele sensor voor het netto netvermogen (watt): positief bij afname, negatief bij injectie. Het geïnjecteerde (negatieve) deel wordt het overschotbudget; krijgt voorrang op de schatting zon min huisverbruik.",
           "peak_tariff_sensor": "Binaire sensor die aan is tijdens piekuren. Leeg laten als je contract een enkelvoudig tarief heeft: de modus Daltarief wordt dan niet aangeboden en de dalprijzen worden niet gebruikt.",
+          "workday_sensor": "Optionele binaire sensor van de Werkdag-integratie (aan = werkdag). De zon-reservering weet dan dat het morgen een feestdag of een vrije dag is, en verwacht dat het huis en de auto zich gedragen zoals op een vrije dag.",
           "voltage": "Spanning (of een getalentiteit) om watt naar ampère om te rekenen. Standaard 230 V.",
           "demand_power_current_peak_sensor": "Sensor met het lopende gemiddelde vermogen over het huidige kwartier van 15 minuten. Activeert de kwartiervermogen-sensoren.",
           "demand_power_consumed_sensor": "Sensor met het huidige verbruik, gebruikt om de afname tot het einde van het kwartier te voorspellen.",
@@ -366,7 +370,8 @@
         "state": {
           "off": "Uit",
           "shadow": "Schaduw (enkel plan)",
-          "on": "Aan"
+          "on": "Aan",
+          "auto": "Aan – zelflerend"
         }
       }
     },

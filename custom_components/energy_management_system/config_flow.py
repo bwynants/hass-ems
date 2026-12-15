@@ -29,6 +29,7 @@ from .const import (
     CONF_HOUSE_LOAD,
     CONF_GRID_EXPORT,
     CONF_PEAK_TARIFF_SENSOR,
+    CONF_WORKDAY_SENSOR,
     CONF_VOLTAGE,
     CONF_NAME,
     CONF_ENTITY_ID,
@@ -84,6 +85,11 @@ SWITCH_ENTITY_SELECTOR = EntitySelector(
 )
 BINARY_SENSOR_ENTITY_SELECTOR = EntitySelector(
     EntitySelectorConfig(domain="binary_sensor")
+)
+# Only sensors of the Workday integration: other days than today are asked
+# from it with its own `workday.check_date` action.
+WORKDAY_SENSOR_SELECTOR = EntitySelector(
+    EntitySelectorConfig(domain="binary_sensor", integration="workday")
 )
 # Sensor-only selector for the quarterly-demand sources: input_number is
 # deliberately NOT offered (those values are entered as plain numbers).
@@ -161,6 +167,7 @@ def _global_schema(current: dict | None) -> vol.Schema:
         _suggest_marker(CONF_DEMAND_POWER_CONSUMED_SENSOR, current): SENSOR_ONLY_SELECTOR,
         _suggest_marker(CONF_DEMAND_MONTH_MAX_SENSOR, current): SENSOR_ONLY_SELECTOR,
         _suggest_marker(CONF_PEAK_TARIFF_SENSOR, current): BINARY_SENSOR_ENTITY_SELECTOR,
+        _suggest_marker(CONF_WORKDAY_SENSOR, current): WORKDAY_SENSOR_SELECTOR,
         _suggest_marker(CONF_VOLTAGE, current): SENSOR_ENTITY_SELECTOR,
         _default_marker(CONF_MINIMAL_PEAK_WARNING, current, DEFAULT_MINIMAL_PEAK_WARNING): vol.All(vol.Coerce(float), vol.Range(min=0)),
         _default_marker(CONF_PEAK_HIGH_SAFETY, current, DEFAULT_PEAK_HIGH_SAFETY): vol.All(vol.Coerce(float), vol.Range(min=0)),
@@ -303,6 +310,7 @@ class SolarApplianceOptionsFlow(OptionsFlow):
                     CONF_DEMAND_POWER_CONSUMED_SENSOR,
                     CONF_DEMAND_MONTH_MAX_SENSOR,
                     CONF_PEAK_TARIFF_SENSOR,
+    CONF_WORKDAY_SENSOR,
                     CONF_VOLTAGE,
                     CONF_COST_PEAK,
                     CONF_COST_OFFPEAK,

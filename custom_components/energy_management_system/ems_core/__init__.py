@@ -28,6 +28,7 @@ from .energy import (
     breakeven,
     actual_amps,
     managed_consumption_amps,
+    draw_ahead_amps,
     kw_to_amps,
 )
 from .fixed_amps import step_target, decide
@@ -65,6 +66,7 @@ __all__ = [
     "breakeven",
     "actual_amps",
     "managed_consumption_amps",
+    "draw_ahead_amps",
     "kw_to_amps",
     "step_target",
     "decide",
