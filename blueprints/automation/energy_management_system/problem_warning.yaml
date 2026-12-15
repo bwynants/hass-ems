@@ -1,0 +1,139 @@
+blueprint:
+  name: EMS – problem warning
+  description: >-
+    Sends a notification when a problem sensor of the Energy Management System
+    stays on (an appliance that does not follow its command or draws nothing,
+    grid sensors that stopped reporting), repeats it while the problem lasts,
+    and says when it is over.
+  domain: automation
+  author: bwynants
+  source_url: https://github.com/bwynants/hass-ems/blob/main/blueprints/automation/energy_management_system/problem_warning.yaml
+  homeassistant:
+    min_version: "2026.8.0"
+  input:
+    problem_sensors:
+      name: Problem sensors
+      description: >-
+        The EMS binary sensors to watch: "Command not followed" and
+        "Not consuming" of an appliance, "Grid sensors stale" of EMS.
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - integration: energy_management_system
+              domain: binary_sensor
+              device_class: problem
+    notify_targets:
+      name: Notify
+      description: The notify entities to send the message to (a phone, a group).
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: notify
+    delay:
+      name: Wait before warning
+      description: How long the problem must last before the first message.
+      default:
+        minutes: 2
+      selector:
+        duration: {}
+    repeat_minutes:
+      name: Repeat every
+      description: Repeat the message this often while the problem lasts. 0 = do not repeat.
+      default: 60
+      selector:
+        number:
+          min: 0
+          max: 1440
+          step: 5
+          unit_of_measurement: min
+          mode: box
+    notify_solved:
+      name: Say when it is over
+      default: true
+      selector:
+        boolean: {}
+    language:
+      name: Language of the message
+      default: en
+      selector:
+        select:
+          options:
+            - label: English
+              value: en
+            - label: Nederlands
+              value: nl
+    extra_actions:
+      name: Extra actions
+      description: >-
+        Run with every message. The variables `title`, `message`, `sensor`
+        (the entity id) and `solved` (true for the closing message) are available.
+      default: []
+      selector:
+        action: {}
+
+# Each sensor has its own run, which lasts as long as its problem does.
+mode: parallel
+max: 20
+
+variables:
+  language: !input language
+  notify_targets: !input notify_targets
+  repeat_minutes: !input repeat_minutes
+  notify_solved: !input notify_solved
+  sensor: "{{ trigger.entity_id }}"
+  name: "{{ state_attr(sensor, 'friendly_name') or sensor }}"
+
+triggers:
+  - trigger: state
+    entity_id: !input problem_sensors
+    to: "on"
+    for: !input delay
+
+actions:
+  - variables:
+      solved: false
+      title: "{{ 'EMS: probleem' if language == 'nl' else 'EMS: problem' }}"
+      message: "{{ name }}"
+  - repeat:
+      sequence:
+        - if:
+            - "{{ notify_targets | length > 0 }}"
+          then:
+            - action: notify.send_message
+              target:
+                entity_id: !input notify_targets
+              data:
+                title: "{{ title }}"
+                message: "{{ message }}"
+        - choose: []
+          default: !input extra_actions
+        # Until the sensor leaves "on". Without a repeat the wait is a day
+        # long and nothing is sent when it runs out.
+        - wait_template: "{{ not is_state(sensor, 'on') }}"
+          timeout:
+            minutes: "{{ repeat_minutes if repeat_minutes > 0 else 1440 }}"
+      until:
+        - "{{ wait.completed or repeat_minutes == 0 }}"
+  # Only a real "off" is a solved problem: "unavailable" (EMS reloading, Home
+  # Assistant stopping) says nothing, and the trigger warns again if the
+  # problem is still there afterwards.
+  - if:
+      - "{{ notify_solved and is_state(sensor, 'off') }}"
+    then:
+      - variables:
+          solved: true
+          title: "{{ 'EMS: opgelost' if language == 'nl' else 'EMS: solved' }}"
+      - if:
+          - "{{ notify_targets | length > 0 }}"
+        then:
+          - action: notify.send_message
+            target:
+              entity_id: !input notify_targets
+            data:
+              title: "{{ title }}"
+              message: "{{ message }}"
+      - choose: []
+        default: !input extra_actions

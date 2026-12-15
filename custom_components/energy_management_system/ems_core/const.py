@@ -281,11 +281,14 @@ FIXED_AMPS_RAMP_UP_SECONDS = 30
 SETPOINT_UP_AVERAGING_SECONDS = 30
 # Using the quarter's budget. Late in a quarter that started quietly the
 # projected ceiling allows far more than the High limit; a RUNNING appliance
-# on grid power may then ramp up past the High limit, up to this factor times
-# it. The cap is there because the projection knows the tariff, not the
-# connection: the main fuse is not configured anywhere, so the momentary
-# draw is kept within a quarter above what the High limit already allows.
-PEAK_QUARTER_BUDGET_FACTOR = 1.25
+# on grid power may then ramp up past the High limit, to what the quarter
+# still has room for. That room is energy, and the projection turns it into
+# power by dividing by the time left, so it grows without bound toward the
+# end of the quarter. Past the High limit it is therefore spread over at
+# least this many seconds: with less than that left, the leftover is counted
+# as if this much time remained. The appliance's own maximum is the other
+# bound; the connection's own limit (the main fuse) is not known here.
+PEAK_BUDGET_MIN_HORIZON_SECONDS = 180
 # Where a running appliance WITH A SETPOINT steers the quarter: this many kW
 # under the High limit (the aim limit). Such an appliance is its own reserve
 # — as long as it runs above its minimum, a peak elsewhere in the house is

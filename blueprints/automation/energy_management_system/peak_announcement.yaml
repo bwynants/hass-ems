@@ -1,0 +1,150 @@
+blueprint:
+  name: EMS – peak announcement
+  description: >-
+    Sends a notification when the Energy Management System announces a
+    quarter-hour peak it cannot remove itself, with how much to switch off.
+    Optionally also when a new month peak was set or the warning passed.
+  domain: automation
+  author: bwynants
+  source_url: https://github.com/bwynants/hass-ems/blob/main/blueprints/automation/energy_management_system/peak_announcement.yaml
+  homeassistant:
+    min_version: "2026.8.0"
+  input:
+    alert_entity:
+      name: Peak alert
+      description: The "Quarterly Demand Alert" event entity of EMS.
+      selector:
+        entity:
+          filter:
+            - integration: energy_management_system
+              domain: event
+    event_types:
+      name: Announce
+      description: Which announcements to pass on.
+      default:
+        - high
+        - critical
+        - new_month_peak
+      selector:
+        select:
+          multiple: true
+          options:
+            - label: High – a peak is coming and EMS has nothing left to cut
+              value: high
+            - label: Critical – the month peak is about to be passed
+              value: critical
+            - label: New month peak – the quarter ended above the old peak
+              value: new_month_peak
+            - label: Cleared – a warning went out but no new peak was set
+              value: cleared
+    notify_targets:
+      name: Notify
+      description: The notify entities to send the message to (a phone, a group).
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: notify
+    language:
+      name: Language of the message
+      default: en
+      selector:
+        select:
+          options:
+            - label: English
+              value: en
+            - label: Nederlands
+              value: nl
+    extra_actions:
+      name: Extra actions
+      description: >-
+        Run after the notification, for example to speak the message. The
+        variables `title`, `message` and `alert` (type, power, room,
+        reduce_by, month_max, previous_peak, new_peak) are available.
+      default: []
+      selector:
+        action: {}
+
+# One alert at a time, none dropped: High and Critical can follow each other
+# within seconds.
+mode: queued
+max: 5
+
+variables:
+  alert_entity: !input alert_entity
+  language: !input language
+  notify_targets: !input notify_targets
+  # The figures of the event that fired, as numbers (0 where the event has none).
+  alert: >-
+    {% set s = trigger.to_state
+       if (trigger is defined and trigger.to_state is defined and trigger.to_state is not none)
+       else states[alert_entity] %}
+    {% set a = s.attributes %}
+    {{ {
+      'type': a.get('event_type') or '',
+      'power': (a.get('power') or 0) | float(0),
+      'room': (a.get('room') or 0) | float(0),
+      'reduce_by': (a.get('reduce_by') or 0) | float(0),
+      'month_max': (a.get('month_max') or 0) | float(0),
+      'previous_peak': (a.get('previous_peak') or 0) | float(0),
+      'new_peak': (a.get('new_peak') or 0) | float(0),
+    } }}
+  decimal: "{{ ',' if language == 'nl' else '.' }}"
+  power: "{{ ('%.1f' | format(alert.power)) | replace('.', decimal) }} kW"
+  reduce_by: "{{ ('%.1f' | format(alert.reduce_by)) | replace('.', decimal) }} kW"
+  month_max: "{{ ('%.2f' | format(alert.month_max)) | replace('.', decimal) }} kW"
+  previous_peak: "{{ ('%.2f' | format(alert.previous_peak)) | replace('.', decimal) }} kW"
+  new_peak: "{{ ('%.2f' | format(alert.new_peak)) | replace('.', decimal) }} kW"
+  title: >-
+    {% set titles = {
+      'en': {'high': 'Peak warning', 'critical': 'Peak critical',
+             'new_month_peak': 'New month peak', 'cleared': 'Peak warning over'},
+      'nl': {'high': 'Piekwaarschuwing', 'critical': 'Piek kritiek',
+             'new_month_peak': 'Nieuwe maandpiek', 'cleared': 'Piekwaarschuwing voorbij'},
+    } %}
+    {{ titles[language].get(alert.type, alert.type) }}
+  message: >-
+    {% if alert.type in ('high', 'critical') %}
+      {% if alert.room <= 0 %}
+        {{ 'De maandpiek van ' ~ month_max ~ ' is dit kwartier niet meer te houden. Elke kW minder verlaagt de nieuwe piek nog.'
+           if language == 'nl' else
+           'The month peak of ' ~ month_max ~ ' can no longer be kept this quarter. Every kW less still lowers the new peak.' }}
+      {% elif alert.reduce_by > 0 %}
+        {{ 'Het huis verbruikt ' ~ power ~ '. Schakel ' ~ reduce_by ~ ' uit om onder de maandpiek van ' ~ month_max ~ ' te blijven.'
+           if language == 'nl' else
+           'The house draws ' ~ power ~ '. Switch off ' ~ reduce_by ~ ' to stay under the month peak of ' ~ month_max ~ '.' }}
+      {% else %}
+        {{ 'Het huis verbruikt ' ~ power ~ '. Dat past nog onder de maandpiek van ' ~ month_max ~ ', maar met weinig marge.'
+           if language == 'nl' else
+           'The house draws ' ~ power ~ '. That still fits under the month peak of ' ~ month_max ~ ', with little to spare.' }}
+      {% endif %}
+    {% elif alert.type == 'new_month_peak' %}
+      {{ 'De maandpiek is gestegen van ' ~ previous_peak ~ ' naar ' ~ new_peak ~ '.'
+         if language == 'nl' else
+         'The month peak rose from ' ~ previous_peak ~ ' to ' ~ new_peak ~ '.' }}
+    {% else %}
+      {{ 'Het kwartier is geëindigd zonder nieuwe maandpiek (' ~ month_max ~ ').'
+         if language == 'nl' else
+         'The quarter ended without a new month peak (' ~ month_max ~ ').' }}
+    {% endif %}
+
+triggers:
+  - trigger: event.received
+    target:
+      entity_id: !input alert_entity
+    options:
+      event_type: !input event_types
+
+actions:
+  - if:
+      - "{{ notify_targets | length > 0 }}"
+    then:
+      - action: notify.send_message
+        target:
+          entity_id: !input notify_targets
+        data:
+          title: "{{ title }}"
+          message: "{{ message | trim }}"
+  - choose: []
+    default: !input extra_actions

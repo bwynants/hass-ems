@@ -34,7 +34,7 @@ from .const import (
     PEAK_CUT_SETTLE_SECONDS,
     FIXED_AMPS_RAMP_UP_SECONDS,
     SETPOINT_UP_AVERAGING_SECONDS,
-    PEAK_QUARTER_BUDGET_FACTOR,
+    PEAK_BUDGET_MIN_HORIZON_SECONDS,
     SETPOINT_GAP_MAX_AMPS, SETPOINT_GAP_SETTLE_SECONDS, SETPOINT_GAP_SMOOTHING,
     PLAN_BASE_SECONDS, PLAN_RAISE_MIN_AMPS, PLAN_LOWER_MIN_AMPS,
     PLAN_RAISE_WORTH_AMPS,
@@ -519,8 +519,9 @@ def optimize(
     The projected ceiling alone decides whether a RUNNING appliance may stay
     on (the keep ceiling, see ``_Ceilings.keep_ceiling``): a draw above the High limit
     is not a reason to shed while the quarter still ends under the shed limit.
-    A running appliance on grid power may also ramp up against it, capped at
-    PEAK_QUARTER_BUDGET_FACTOR times the High limit (``_Ceilings.ramp_ceiling``);
+    A running appliance on grid power may also ramp up against it, past the
+    High limit, with what is left of the quarter spread over at least
+    PEAK_BUDGET_MIN_HORIZON_SECONDS (``_Ceilings.ramp_ceiling``);
     STARTING stays bound by the lower of the two. ``hold_ramp`` (grid reading
     stale) switches both off.
 
@@ -787,9 +788,15 @@ class _Cycle:
             # draw over the High limit stays visible as peak-limited.
             # Less what the appliances after it have set aside (their
             # minimum), so it does not ramp into their room.
+            # Not for a first setpoint (none written yet, as after a
+            # restart): that one is written in one go, not in steps, so it
+            # stays at what the High limit allows and climbs from there.
             p.reserve = self.reserve_below.get(app.uid, 0.0)
+            ramp = c.ramp_ceiling()
+            if app.has_fixed_amps and state.last_fixed_amps is None and c.peak is not None:
+                ramp = min(ramp, c.peak)
             p.ramp_budget = (
-                self.remaining + max(c.ramp_ceiling(), 0.0) if state.is_on else p.forced_budget
+                self.remaining + max(ramp, 0.0) if state.is_on else p.forced_budget
             ) - p.reserve
         else:
             p.forced_budget = None
@@ -1405,12 +1412,10 @@ class _Ceilings:
         self.hold_ramp = hold_ramp
         self.seconds_left = seconds_left
         self.guard_seconds = min(PEAK_SHED_GUARD_SECONDS, seconds_left)
-        # What a running appliance may ramp up to on grid power beyond the High
-        # limit, when the projection allows it. Drawn down with the allocations
-        # through `peak`.
-        self.overdrive = (
-            peak_amps * (PEAK_QUARTER_BUDGET_FACTOR - 1.0) if peak_amps is not None else 0.0
-        )
+        # Late in the quarter, what a projection allows beyond the High limit
+        # is taken as if PEAK_BUDGET_MIN_HORIZON_SECONDS were left: this is
+        # the share of that extra which remains.
+        self.spread = seconds_left / max(seconds_left, PEAK_BUDGET_MIN_HORIZON_SECONDS)
         if self.shed is not None:
             _LOGGER.debug(
                 "peak ceiling: instantaneous %.2f A, projected %.2f A for the rest of the quarter",
@@ -1484,12 +1489,15 @@ class _Ceilings:
         from the demand side ready-made, on the same clock as the other
         ceilings. Where it is the looser of the two ceilings (the quarter
         started quietly and has budget left that the High limit would leave
-        unused) it may take the setpoint past the High limit, but no further
-        than PEAK_QUARTER_BUDGET_FACTOR times it: the connection's own limit
-        is not known here. With a stale grid reading the High limit stays
-        the cap. In the first minute of a quarter the aim ceiling is the aim
-        limit itself, so the setpoint carries over the boundary at the rate
-        a whole quarter can hold.
+        unused) it takes the setpoint past the High limit, to what the
+        quarter still has room for. Only that part is bounded in time: the
+        leftover is spread over at least PEAK_BUDGET_MIN_HORIZON_SECONDS,
+        so the last minutes do not turn a little energy into a lot of amps.
+        Where the aim ceiling is the tighter one it stands as it is, to the
+        second. With a stale grid reading the High limit stays the cap. In
+        the first minute of a quarter the aim ceiling is the aim limit
+        itself, so the setpoint carries over the boundary at the rate a
+        whole quarter can hold.
 
         Without an aim ceiling (none configured, or an appliance judged on
         the shed limit) the projection in force stands in for it, and the
@@ -1498,9 +1506,9 @@ class _Ceilings:
         aim = self.aim if self.throttlable and self.aim is not None else self.proj
         if aim is None:
             return self.peak
-        if self.hold_ramp:
+        if self.hold_ramp or aim <= self.peak:
             return min(aim, self.peak)
-        return min(aim, self.peak + max(self.overdrive, 0.0))
+        return self.peak + (aim - self.peak) * self.spread
 
     def cut_can_wait(self, draw: float, floor: float, base: float) -> bool:
         """Whether a running appliance's setpoint may be planned, not chased.

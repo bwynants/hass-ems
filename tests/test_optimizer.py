@@ -751,7 +751,7 @@ def test_keep_ceiling_never_starts_an_appliance():
 
 def test_keep_ceiling_scales_a_setpoint_to_the_quarter_budget():
     # A throttleable charger is kept on, not shed, at what the quarter still
-    # allows: -15 + min(30 projected, 1.25 x 19.6 = 24.5) = 9.5 A.
+    # allows: -15 + 30 projected = 15 A.
     app = _app(mode=MODE_FORCED, min_amps=6, max_amps=16,
                has_fixed_amps=True, fixed_amps_value=16.0)
     states = {}
@@ -765,26 +765,68 @@ def test_keep_ceiling_scales_a_setpoint_to_the_quarter_budget():
                      proj_amps=30.0, energy=_energy(),
                      now=t + timedelta(seconds=10 * i))
         assert r.active == ["a"]
-    assert states["a"].last_fixed_amps == 9.5
+    assert states["a"].last_fixed_amps == 15.0
 
 
-def test_quarter_budget_raises_a_running_setpoint_past_the_high_limit():
-    # The quarter started quietly: the projection allows 30 A. A running
-    # charger may use that, capped at 1.25 x the 19.6 A High limit:
-    # -9.6 + 24.5 = 14.9 A -> 15.0 (one step down from 16, inside the
-    # deadband) instead of the 10 A the High limit alone leaves.
+def _at_max_for_a_while(states):
+    """A charger that was started at its 16 A maximum, and runs there."""
     app = _app(mode=MODE_FORCED, min_amps=6, max_amps=16,
                has_fixed_amps=True, fixed_amps_value=16.0)
-    states = {}
     optimize([app], states, excess_amps=0.0, peak_amps=19.6,
              energy=_energy(), now=T0)
-    running = _app(mode=MODE_FORCED, min_amps=6, max_amps=16, has_fixed_amps=True,
-                   fixed_amps_value=16.0, entity_on=True, measured_amps=16.0)
+    return _app(mode=MODE_FORCED, min_amps=6, max_amps=16, has_fixed_amps=True,
+                fixed_amps_value=16.0, entity_on=True, measured_amps=16.0)
+
+
+def test_quarter_budget_keeps_a_running_setpoint_past_the_high_limit():
+    # The quarter started quietly: the projection allows 30 A. A running
+    # charger may use all of that: -9.6 + 30 = 20.4 A, so it stays at its
+    # 16 A maximum instead of the 10 A the High limit alone leaves.
+    states = {}
+    running = _at_max_for_a_while(states)
     r = optimize([running], states, excess_amps=-9.6, peak_amps=19.6,
                  proj_amps=30.0, energy=_energy(), now=T0 + timedelta(seconds=300))
     assert r.active == ["a"]
-    assert r.fixed_amps_commands == [SetFixedAmps("a", 15.0)]
-    assert r.peak_limited == ["a"]              # a grid-ceiling cut, as before
+    assert r.fixed_amps_commands == []
+    assert r.peak_limited == []
+
+
+def test_quarter_budget_is_spread_over_a_minimum_horizon():
+    # One minute before the end the same projection counts for a third of
+    # what it allows beyond the High limit (60 s of a 180 s horizon):
+    # 19.6 + (30 - 19.6) / 3 = 23.07, so -9.6 + 23.07 = 13.47 -> 13.5 A.
+    states = {}
+    running = _at_max_for_a_while(states)
+    r = optimize([running], states, excess_amps=-9.6, peak_amps=19.6,
+                 proj_amps=30.0, energy=_energy(), now=T0 + timedelta(seconds=840))
+    assert r.fixed_amps_commands == [SetFixedAmps("a", 13.5)]
+    assert r.peak_limited == ["a"]
+
+
+def test_minimum_horizon_leaves_a_tighter_projection_alone():
+    # A projection under the High limit is a quarter that is nearly full:
+    # it binds as it is, also in the last minute (-9.6 + 17 = 7.4 -> 7.5 A).
+    states = {}
+    running = _at_max_for_a_while(states)
+    r = optimize([running], states, excess_amps=-9.6, peak_amps=19.6,
+                 proj_amps=17.0, energy=_energy(), now=T0 + timedelta(seconds=840))
+    assert r.fixed_amps_commands == [SetFixedAmps("a", 7.5)]
+
+
+def test_first_setpoint_does_not_use_the_quarter_budget():
+    # No setpoint written yet (after a restart): the first one is written in
+    # one go, so it stays at what the High limit allows (-9.6 + 19.6 = 10 A,
+    # 9.5 with the deadband) and climbs in steps from there.
+    states = {"a": ApplianceState(is_on=True, last_change=T0 - timedelta(hours=1))}
+    running = _app(mode=MODE_FORCED, min_amps=6, max_amps=16, has_fixed_amps=True,
+                   fixed_amps_value=6.0, entity_on=True, measured_amps=6.0)
+    at = T0 + timedelta(seconds=300)
+    r = optimize([running], states, excess_amps=-9.6, peak_amps=19.6,
+                 proj_amps=30.0, energy=_energy(), now=at)
+    assert r.fixed_amps_commands == [SetFixedAmps("a", 9.5)]
+    r = optimize([running], states, excess_amps=-9.6, peak_amps=19.6,
+                 proj_amps=30.0, energy=_energy(), now=at + timedelta(seconds=300))
+    assert r.fixed_amps_commands == [SetFixedAmps("a", 11.5)]
 
 
 def test_quarter_budget_is_gone_at_the_quarter_boundary():
@@ -1525,7 +1567,7 @@ def test_acting_on_an_appliance_that_draws_nothing_is_no_peak_action():
 def test_looser_projection_ramps_a_running_charger_in_capped_steps():
     # A quiet quarter: the projection would allow 9.3 kW. Without it the High
     # ceiling gives -3 + 15.65 = 12.65 -> 12.0 A; with it the charger may go
-    # to -3 + 1.25 x 15.65 = 16.6 -> max, in steps of FIXED_AMPS_MAX_STEP_UP.
+    # to its maximum, in steps of FIXED_AMPS_MAX_STEP_UP.
     app = _charger()
     without = optimize([app], _running(), excess_amps=BASE_A, peak_amps=PEAK_A,
                        energy=_energy(), now=T0)

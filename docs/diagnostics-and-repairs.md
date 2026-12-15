@@ -44,7 +44,7 @@ A repairs issue is not an entity, so an automation or an `alert` cannot watch it
 | `Command not followed` (each appliance) | one of the three command issues above stands for that appliance |
 | `Not consuming` (appliances with a power sensor) | EMS switched the appliance on but it draws nothing. This one has no repairs issue: it is an operational alarm, not something to repair, so watch the binary sensor instead |
 
-An `alert` on them, for example:
+The [problem warning blueprint](blueprints.md#problem-warning) watches them and notifies you. Or write an `alert` on them yourself, for example:
 
 ```yaml
 alert:
