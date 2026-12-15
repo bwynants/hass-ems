@@ -57,6 +57,9 @@
       sun_need: "Needed to target",
       sun_capacity: "Battery",
       sun_needed_by: "Car needed by",
+      sun_share: "Forecast counted on",
+      sun_share_learned: "learned from {days} days",
+      sun_share_default: "default, still learning",
       sun_status_no_capacity: "no grid limit: battery capacity missing or no car connected",
       sun_status_no_forecast: "no solar forecast",
       sun_status_learning: "still learning the house load",
@@ -117,6 +120,9 @@
       sun_need: "Nodig tot laaddoel",
       sun_capacity: "Batterij",
       sun_needed_by: "Auto nodig tegen",
+      sun_share: "Meegerekend van de prognose",
+      sun_share_learned: "geleerd uit {days} dagen",
+      sun_share_default: "standaardwaarde, leert nog",
       sun_status_no_capacity: "geen netlimiet: batterijcapaciteit ontbreekt of geen auto aangesloten",
       sun_status_no_forecast: "geen zonneprognose",
       sun_status_learning: "huisverbruik wordt nog geleerd",
@@ -774,6 +780,12 @@
         fact(t.sun_need, has(a.need_kwh) ? `${this._number(a.need_kwh, 1)} kWh` : null),
         fact(t.sun_capacity, has(a.capacity_kwh) ? `${this._number(a.capacity_kwh, 1)} kWh` : null),
         fact(t.sun_needed_by, a.needed_by ? esc(this._dayTime(a.needed_by)) : null),
+        fact(t.sun_share, has(a.forecast_share)
+          ? `${this._number(a.forecast_share * 100, 0)} % <span class="muted">(${esc(
+              a.forecast_share_learned
+                ? t.sun_share_learned.replace("{days}", a.forecast_days)
+                : t.sun_share_default)})</span>`
+          : null),
       ].join("");
 
       const hours = (a.hours || []).filter((h) => h.solar_kwh > 0 || h.counted_kwh > 0);

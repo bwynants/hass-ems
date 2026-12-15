@@ -46,6 +46,7 @@ from .decision_log import DecisionLog, decision_dict
 from .verify import CommandVerifier
 from .profile import HourProfile
 from . import holdback
+from .solar_accuracy import ForecastAccuracy
 
 __all__ = [
     "modes_for",
@@ -92,4 +93,5 @@ __all__ = [
     "CommandVerifier",
     "HourProfile",
     "holdback",
+    "ForecastAccuracy",
 ]

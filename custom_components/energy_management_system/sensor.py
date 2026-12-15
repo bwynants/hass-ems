@@ -217,6 +217,11 @@ class ExpectedSunSensor(EMSApplianceEntity, SensorEntity):
             "need_kwh": plan["need_kwh"],
             "capacity_kwh": plan["capacity_kwh"],
             "needed_by": plan["needed_by"],
+            # The share of the solar forecast counted on, and the days of
+            # forecast against production it was learned from.
+            "forecast_share": plan["forecast_share"],
+            "forecast_share_learned": plan["forecast_share_learned"],
+            "forecast_days": plan["forecast_days"],
             "hours": plan["hours"],
             "review": plan["review"],
         }
