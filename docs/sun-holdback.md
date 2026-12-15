@@ -52,6 +52,7 @@ As the day passes and less sun is left to come, the level rises back to the targ
 ## What it never does
 
 - **It never holds back below the force-charge level.** *Force charge below* still charges at once.
+- **It never holds back a one-off charge.** [Charge once](modes.md#charge-once) charges past the limit, and that night is left out of the review and the self-tuning.
 - **It never acts on an unknown state of charge.** If the car's battery sensor drops out, charging continues as without the hold-back.
 - **It never counts sun after *Car needed by*.** Set that to tomorrow morning and nothing is held back tonight.
 - **It does not affect other modes.** `forced`, `partial_solar` and `full_solar` ignore it.

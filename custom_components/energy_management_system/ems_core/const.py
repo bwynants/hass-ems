@@ -85,6 +85,7 @@ REASON_AUTO_OFF = "auto_switching_off"          # shell: master switch off
 REASON_NOT_CONNECTED = "not_connected"          # connected sensor off
 REASON_FORCED = "forced"                        # on: mode forced
 REASON_SOC_FORCED = "soc_forced"                # on: car SoC below the threshold
+REASON_CHARGE_ONCE = "charge_once"              # on: a one-off charge is running
 REASON_OFF_PEAK_TARIFF = "off_peak_tariff"      # on: cheap tariff period
 REASON_SOLAR = "solar"                          # on: the surplus covers it
 REASON_PARTIAL_SOLAR = "partial_solar"          # on: averaged surplus over the threshold
@@ -108,7 +109,7 @@ REASON_CRITICAL_THROTTLE = "critical_throttle"  # on: demand critical, cut to mi
 REASON_CRITICAL_OFF = "critical_off"            # off: demand critical
 DECISION_REASONS = [
     REASON_UNMANAGED, REASON_WARMING_UP, REASON_AUTO_OFF, REASON_NOT_CONNECTED,
-    REASON_FORCED, REASON_SOC_FORCED, REASON_OFF_PEAK_TARIFF, REASON_SOLAR,
+    REASON_FORCED, REASON_SOC_FORCED, REASON_CHARGE_ONCE, REASON_OFF_PEAK_TARIFF, REASON_SOLAR,
     REASON_PARTIAL_SOLAR, REASON_BREAKEVEN,
     REASON_NO_SURPLUS, REASON_SOLAR_SPIKE, REASON_BELOW_BREAKEVEN,
     REASON_START_DELAYED, REASON_STOP_DELAYED,

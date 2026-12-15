@@ -468,6 +468,11 @@ class SunPlanner:
                 # The review. A night cycle: cheap tariff, no sun, car there.
                 if connected is not False and app.soc is not None:
                     if energy.off_peak and energy.solar_w <= SUNDOWN_SOLAR_W:
+                        # A one-off charge in the night: it was charged past
+                        # the plan on purpose, so the night says nothing
+                        # about the plan and is left out.
+                        if app.charge_once:
+                            review.note_override(day)
                         # What the night starts from, for the replay. Only on
                         # a whole estimate, and with the car known to be there.
                         if estimate.complete and (connected is True or not has_presence):

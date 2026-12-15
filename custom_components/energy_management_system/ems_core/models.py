@@ -75,6 +75,9 @@ class ApplianceInput:
     # the cheap-tariff free run is off and the car waits for surplus. None:
     # no limit (the feature is off, in shadow, or has no plan).
     grid_soc_limit: float | None = None
+    # A one-off charge is running (see ems_core.charge_once): the appliance
+    # is driven as `forced` whatever its mode, except `unmanaged`.
+    charge_once: bool = False
 
 
 @dataclass

@@ -297,7 +297,10 @@ class HoldbackReview:
         #             and, for the self-tuning, as they stood when the night
         #             began: "need": kWh | None, "raw": kWh (the estimate
         #             before any share), "habit": 0-1 | None, "share": the
-        #             share in force}
+        #             share in force,
+        #             "skipped": True when the night was charged past the
+        #             plan on purpose (a one-off charge): no plan is noted
+        #             for it and it is not replayed}
         self.days: dict[str, dict] = {}
         # The tuned shares: group key -> share, and the nights each rests on.
         # Worked out once per solar day (``tuned_day``).
@@ -311,6 +314,7 @@ class HoldbackReview:
             self.days[key] = {
                 "planned": None, "offered": 0.0, "limit": None, "target": None, "car": None,
                 "need": None, "raw": None, "habit": None, "share": None,
+                "skipped": False,
             }
             for old in sorted(self.days)[:-REVIEW_DAYS]:
                 del self.days[old]
@@ -323,6 +327,8 @@ class HoldbackReview:
         plug-in habit of the coming day. Noted once: later in the night the
         car has charged and the need no longer says what was decided on."""
         record = self._day(day)
+        if record.get("skipped"):
+            return
         if record["need"] is None:
             record["need"] = round(need_kwh, 2)
             record["raw"] = round(raw_kwh, 2)
@@ -337,11 +343,24 @@ class HoldbackReview:
         reaches the limit (the moment the night would stop buying), and
         which car it was."""
         record = self._day(day)
+        if record.get("skipped"):
+            return
         if record["planned"] is None and soc >= limit and limit < target:
             record["planned"] = round(max(0.0, target - soc) / 100.0 * capacity_kwh, 2)
             record["limit"] = round(limit, 1)
             record["target"] = target
             record["car"] = car
+
+    def note_override(self, day: date) -> None:
+        """The night before ``day`` was charged past the plan on purpose (a
+        one-off charge): drop what was noted for it and note nothing more,
+        so it counts neither as a plan in the review nor in the tuning."""
+        record = self._day(day)
+        if not record.get("skipped"):
+            record.update(
+                skipped=True, planned=None, limit=None, target=None,
+                need=None, raw=None, habit=None, share=None,
+            )
 
     def note_sun(self, day: date, usable_kw: float, seconds: float,
                  car: str | None = None) -> None:
@@ -365,7 +384,7 @@ class HoldbackReview:
             day = date.fromisoformat(key)
             record = self.days[key]
             need, raw = record.get("need"), record.get("raw")
-            if day >= today or need is None or raw is None:
+            if day >= today or need is None or raw is None or record.get("skipped"):
                 continue
             if need < TUNE_MIN_KWH or raw < TUNE_MIN_KWH:
                 continue
@@ -458,6 +477,7 @@ class HoldbackReview:
                         "raw": record.get("raw"),
                         "habit": record.get("habit"),
                         "share": record.get("share"),
+                        "skipped": bool(record.get("skipped")),
                     }
         tuned = data.get("tuned") if isinstance(data, dict) else None
         if isinstance(tuned, dict):

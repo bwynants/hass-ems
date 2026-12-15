@@ -50,6 +50,10 @@
       not_consuming: "Switched on but not drawing power",
       force_below: "force charge below",
       car: "Car",
+      once_title: "Charge once",
+      once_waiting_off_peak: "planned for the off-peak tariff",
+      once_waiting_car: "waiting for the car",
+      once_paused: "paused: tariff unknown",
       sun_title: "Sun hold-back",
       sun_expected: "Sun expected",
       grid_until: "Grid charge until",
@@ -120,6 +124,10 @@
       not_consuming: "Ingeschakeld maar verbruikt niets",
       force_below: "geforceerd laden onder",
       car: "Auto",
+      once_title: "Eenmalig laden",
+      once_waiting_off_peak: "gepland bij daltarief",
+      once_waiting_car: "wacht op de auto",
+      once_paused: "gepauzeerd: tarief onbekend",
       sun_title: "Zon-reservering",
       sun_expected: "Verwachte zon",
       grid_until: "Net laden tot",
@@ -487,6 +495,11 @@
       return (this._hass.localize && this._hass.localize(key)) || mode;
     }
 
+    _onceText(choice) {
+      const key = `component.${DOMAIN}.entity.select.charge_once.state.${choice}`;
+      return (this._hass.localize && this._hass.localize(key)) || choice;
+    }
+
     _sunModeText(mode) {
       const key = `component.${DOMAIN}.entity.select.sun_holdback.state.${mode}`;
       return (this._hass.localize && this._hass.localize(key)) || mode;
@@ -755,7 +768,44 @@
           <span class="power">${powerText}</span>
         </div>
         <div class="status">${statusText}</div>
-        ${bar}${warning}${modes}${extra}${this._sun(app)}
+        ${bar}${warning}${modes}${extra}${this._chargeOnce(app)}${this._sun(app)}
+      </div>`;
+    }
+
+    // Charge once: the buttons, and what a requested charge is waiting for.
+    // While it runs the status line says so.
+    _chargeOnce(app) {
+      const t = this._t;
+      const e = app.entities;
+      const select = this._state(e.charge_once);
+      if (!select) return "";
+      const choice = select.state;
+      const asked = choice === "now" || choice === "next_off_peak";
+      const mode = this._state(e.mode);
+      // Not offered for an appliance EMS leaves alone.
+      if (mode && mode.state === "unmanaged") return "";
+      let buttons = "";
+      if (this._config.show_modes) {
+        const options = (select.attributes && select.attributes.options) || [];
+        buttons = options
+          .map((option) => `<button class="mode ${option === choice ? "active" : ""}"
+              data-action="mode" data-entity="${esc(e.charge_once)}" data-mode="${esc(option)}">${esc(this._onceText(option))}</button>`)
+          .join("");
+      } else if (asked) {
+        buttons = `<span class="muted">${esc(this._onceText(choice))}</span>`;
+      } else {
+        return "";
+      }
+      const phase = select.attributes && select.attributes.phase;
+      let note = "";
+      if (asked && phase === "waiting") {
+        note = choice === "next_off_peak" ? t.once_waiting_off_peak : t.once_waiting_car;
+      } else if (asked && phase === "paused") {
+        note = t.once_paused;
+      }
+      return `<div class="sun">
+        <div class="head"><span class="title">${esc(t.once_title)}</span>${buttons}</div>
+        ${note ? `<div class="note">${esc(note)}</div>` : ""}
       </div>`;
     }
 

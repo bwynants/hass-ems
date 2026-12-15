@@ -117,6 +117,12 @@ CONF_NEEDED_BY = "needed_by"
 CONF_SUN_HOLDBACK = "sun_holdback"
 CONF_CHARGE_TARGET_SOC = "charge_target_soc"
 DEFAULT_CHARGE_TARGET_SOC = 80
+# Charge once (see ems_core.charge_once). Runtime settings, persisted in the
+# subentry: the state of charge (%) a one-off charge runs up to, and the
+# longest it lasts (hours, 0 = no limit). The charge itself (asked for,
+# running, since when) is runtime state and lives in the coordinator's store.
+CONF_CHARGE_ONCE_SOC = "charge_once_soc"
+CONF_CHARGE_ONCE_HOURS = "charge_once_hours"
 
 # Hysteresis
 CONF_HYSTERESIS_ON_OFF_SECONDS = "hysteresis_on_off_seconds"

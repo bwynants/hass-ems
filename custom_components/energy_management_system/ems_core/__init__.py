@@ -39,6 +39,7 @@ from .demand_alerts import (
 )
 from .optimizer import (
     optimize, critical_shed, record_excess, force_charge_active, effective_mode,
+    charge_once_active,
     track_car, draws_nothing,
     not_consuming,
 )
@@ -47,6 +48,7 @@ from .decision_log import DecisionLog, decision_dict
 from .verify import CommandVerifier
 from .profile import HourProfile, LayeredProfile
 from . import holdback
+from . import charge_once
 from .solar_accuracy import ForecastAccuracy
 
 __all__ = [
@@ -86,6 +88,7 @@ __all__ = [
     "track_car",
     "draws_nothing",
     "effective_mode",
+    "charge_once_active",
     "not_consuming",
     "overdue",
     "count_failures",
@@ -96,5 +99,6 @@ __all__ = [
     "HourProfile",
     "LayeredProfile",
     "holdback",
+    "charge_once",
     "ForecastAccuracy",
 ]

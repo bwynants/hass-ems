@@ -8,6 +8,7 @@
 - **`forced`**, shown as *Always on*, runs whenever it can reach its minimum, using solar on top of grid power. It does not wait for sun or a cheap tariff; peak protection still applies.
 - **`off_peak`** runs freely in the cheap tariff period and only on a worthwhile surplus otherwise.
 - **`unmanaged`** means EMS leaves the appliance alone and counts its draw as house load.
+- **Charge once** runs an appliance on grid power one time, now or at the next off-peak period, and then returns to its mode by itself: see [Charge once](#charge-once).
 - **Whatever the mode, the quarter-hour peak limit applies**: see [Peak protection](peak-protection.md).
 
 ## The modes
@@ -48,6 +49,50 @@ To charge when the sun covers enough of it, use `partial_solar`. Its threshold (
 ## Electric cars: force charge below a level
 
 Give an appliance the car's state-of-charge sensor (`ev_soc_sensor`) and it gets a *Force charge below* number entity (default 0, which is off). While the car is plugged in and below that level, the appliance is driven as `forced`, whatever mode is selected, and goes back to its own mode at the level. The peak limit still applies, an `unknown` state of charge never forces, and `unmanaged` is never overridden.
+
+## Charge once
+
+EMS never leaves *Always on* (`forced`) by itself, so a charger switched to it for one urgent charge stays there. *Charge once* is for that one charge. Every appliance has a **Charge once** select, with buttons on the [dashboard card](dashboard-card.md):
+
+| Choice | What happens |
+|---|---|
+| `off` | Nothing: the appliance runs in its mode |
+| `now` | It is driven as *Always on* at once |
+| `next_off_peak` | It runs in its own mode until the tariff sensor goes off-peak, and is then driven as *Always on*. If it is already off-peak it starts at once. Offered only when a peak tariff sensor is configured |
+
+The mode itself is never changed. While the charge runs the status reads *On – charging once*; when it ends the select goes back to `off` and the appliance is in its own mode again.
+
+Two settings go with it:
+
+| Setting | |
+|---|---|
+| **Charge once up to** (number, %) | *EV chargers only.* The state of charge at which the charge is done (default 100) |
+| **Charge once for at most** (number, hours) | The longest a charge lasts, counted from when it starts charging (default 8; 0 = no limit) |
+
+**The charge ends when:**
+
+- the car reaches *Charge once up to*;
+- the car is unplugged while it is charging;
+- the appliance has drawn power during the charge and then draws nothing for 5 minutes while EMS has it switched on: a car that stops at its own charge limit. This needs a `power_sensor`;
+- another car is plugged in (with an `ev_car_sensor`);
+- the time limit passes;
+- the off-peak period ends, for `next_off_peak` only, also when the car is not full;
+- you choose another mode by hand, or set the select to `off`.
+
+**It waits when:**
+
+- no car is plugged in yet: a charge asked for in the afternoon starts when the car is there, and for `next_off_peak` when it is also off-peak;
+- the tariff sensor has been unavailable for more than 15 minutes, for `next_off_peak` only: the charge pauses and the appliance runs in its own mode. It goes on when the sensor reads off-peak again and ends when it reads peak.
+
+**What to know:**
+
+- **Peak protection keeps applying.** The charge is throttled, held off or shed for the quarter-hour limit like any `forced` appliance.
+- **An unknown reading ends nothing.** A state of charge or a connected sensor that drops out does not end the charge; the time limit is the backstop.
+- **It survives a restart.** The request, and when the charge started, are kept. The five minutes of drawing nothing count again from zero.
+- **Not for `unmanaged`.** EMS would switch such an appliance on and not off again, so the select stays `off`.
+- **"Off-peak" is the tariff sensor.** The rule that treats the peak window as the cheap one when its price is lower (dynamic tariffs) does not start a `next_off_peak` charge.
+- **The [sun hold-back](sun-holdback.md) is ignored** while the charge runs. A night in which a car was charged once is left out of the hold-back's review and self-tuning.
+- **For automations**: `select.select_option` on `select.<name>_charge_once`. Its `phase` attribute reads `idle`, `waiting`, `active` or `paused`.
 
 ## Electric cars: several cars at one charger
 

@@ -232,6 +232,29 @@ def test_review_keeps_the_car_across_a_save():
     assert old.summary(0.10)[0]["car"] is None
 
 
+def test_a_night_charged_once_is_left_out_of_the_review_and_the_tuning():
+    review = holdback.HoldbackReview()
+    review.note_start(TUE, need_kwh=18.0, raw_kwh=20.0, habit=0.9, share=0.7, car="Megane")
+    review.note_night(TUE, 55.0, 55.0, 80.0, 60.0, car="Megane")
+    assert review.days[TUE.isoformat()]["planned"] == 15.0
+    # A one-off charge in that night: what was noted goes, nothing is added.
+    review.note_override(TUE)
+    review.note_start(TUE, 18.0, 20.0, 0.9, 0.7, car="Megane")
+    review.note_night(TUE, 70.0, 55.0, 80.0, 60.0, car="Megane")
+    record = review.days[TUE.isoformat()]
+    assert record["skipped"] is True
+    assert record["planned"] is None and record["need"] is None
+    for _ in range(360):
+        review.note_sun(TUE, 3.0, 10)
+    row = review.summary(0.10)[0]
+    assert (row["planned_kwh"], row["short_kwh"], row["saving"]) == (0.0, 0.0, 0.0)
+    assert review.nights(TUE + timedelta(days=1)) == []
+    # It stays left out across a save.
+    restored = holdback.HoldbackReview.from_dict(review.to_dict())
+    restored.note_night(TUE, 70.0, 55.0, 80.0, 60.0)
+    assert restored.days[TUE.isoformat()]["planned"] is None
+
+
 def test_review_without_a_holdback_plans_nothing_and_keeps_ninety_days():
     review = holdback.HoldbackReview()
     review.note_night(TUE, 80.0, 80.0, 80.0, 60.0)               # limit at the target

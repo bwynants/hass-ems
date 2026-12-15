@@ -248,6 +248,7 @@
           "not_connected": "Not connected",
           "forced": "On – Always on mode",
           "soc_forced": "On – car below the force-charge level",
+          "charge_once": "On – charging once",
           "off_peak_tariff": "On – off-peak tariff",
           "solar": "On – solar surplus",
           "partial_solar": "On – partial solar surplus",
@@ -365,6 +366,28 @@
           "unmanaged": "Unmanaged"
         }
       },
+      "charge_once": {
+        "name": "Charge once",
+        "state": {
+          "off": "Off",
+          "now": "Now",
+          "next_off_peak": "At off-peak"
+        },
+        "state_attributes": {
+          "phase": {
+            "name": "Phase",
+            "state": {
+              "idle": "Idle",
+              "waiting": "Waiting",
+              "active": "Charging",
+              "paused": "Paused"
+            }
+          },
+          "started_at": {
+            "name": "Started at"
+          }
+        }
+      },
       "sun_holdback": {
         "name": "Sun hold-back",
         "state": {
@@ -381,6 +404,12 @@
       },
       "charge_target_soc": {
         "name": "Charge target"
+      },
+      "charge_once_soc": {
+        "name": "Charge once up to"
+      },
+      "charge_once_hours": {
+        "name": "Charge once for at most"
       }
     }
   }

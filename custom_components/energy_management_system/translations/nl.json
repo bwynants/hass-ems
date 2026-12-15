@@ -248,6 +248,7 @@
           "not_connected": "Niet aangesloten",
           "forced": "Aan – modus Altijd aan",
           "soc_forced": "Aan – auto onder het niveau voor geforceerd laden",
+          "charge_once": "Aan – eenmalig laden",
           "off_peak_tariff": "Aan – daltarief",
           "solar": "Aan – zonne-overschot",
           "partial_solar": "Aan – gedeeltelijk zonne-overschot",
@@ -365,6 +366,28 @@
           "unmanaged": "Onbeheerd"
         }
       },
+      "charge_once": {
+        "name": "Eenmalig laden",
+        "state": {
+          "off": "Uit",
+          "now": "Nu",
+          "next_off_peak": "Bij daltarief"
+        },
+        "state_attributes": {
+          "phase": {
+            "name": "Fase",
+            "state": {
+              "idle": "Niet actief",
+              "waiting": "Wacht",
+              "active": "Laadt",
+              "paused": "Gepauzeerd"
+            }
+          },
+          "started_at": {
+            "name": "Gestart om"
+          }
+        }
+      },
       "sun_holdback": {
         "name": "Zon-reservering",
         "state": {
@@ -381,6 +404,12 @@
       },
       "charge_target_soc": {
         "name": "Laaddoel"
+      },
+      "charge_once_soc": {
+        "name": "Eenmalig laden tot"
+      },
+      "charge_once_hours": {
+        "name": "Eenmalig laden gedurende hoogstens"
       }
     }
   }

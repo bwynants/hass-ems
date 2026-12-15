@@ -33,6 +33,7 @@ _CONDITIONAL_APPLIANCE_ENTITIES = (
     (CONF_EV_SOC_SENSOR, "binary_sensor", "force_charging"),
     (CONF_EV_SOC_SENSOR, "select", "sun_holdback"),
     (CONF_EV_SOC_SENSOR, "number", "charge_target_soc"),
+    (CONF_EV_SOC_SENSOR, "number", "charge_once_soc"),
     (CONF_EV_SOC_SENSOR, "sensor", "expected_sun"),
     (CONF_POWER_SENSOR, "binary_sensor", "not_consuming"),
 )

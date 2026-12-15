@@ -18,6 +18,7 @@ A Home Assistant custom integration (**EMS**) that switches and throttles househ
 - **Peak protection.** Setpoints are scaled against the quarter-hour limit and its projection for the rest of the quarter; a Critical backstop sheds everything if needed.
 - **Off-peak awareness.** `off_peak` appliances run freely in the cheap tariff period and on a worthwhile surplus otherwise.
 - **Electric cars.** Force-charge a plugged-in car below a chosen state of charge, and get a warning when a car should be charging but is not.
+- **Charge once.** One charge on grid power, now or at the next off-peak period, after which the appliance returns to its mode by itself.
 - **Sun hold-back.** Optionally stops the night charge early when tomorrow's sun is expected to deliver the rest; it runs in shadow first, and can tune itself per car on the nights it has reviewed.
 - **Safe on bad data.** EMS waits for its sensors after a restart, holds appliances at their minimum when the meter disappears, and checks that its commands were carried out.
 
