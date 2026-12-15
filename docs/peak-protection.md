@@ -164,7 +164,12 @@ A shed costs the rest of the quarter because of the lockout, and a load peak is 
 - **Hold after a cut.** After a cut made for the grid ceiling, in any mode, there is no upward write for 60 s (`PEAK_CUT_HOLD_SECONDS`): the load that pushed the setpoint down is usually still there.
 - **Faster on grid power.** In `forced` mode, and in `off_peak` at night, the setpoint steps up every 30 s (`FIXED_AMPS_RAMP_UP_SECONDS`) instead of once per write window, so 6 → 16 A takes minutes rather than most of a quarter. The hold after a cut stays the brake.
 - **Up on the average, down on the moment.** A setpoint goes up on the lower of the current budget and its 30 s average (`SETPOINT_UP_AVERAGING_SECONDS`), and down on the current budget alone.
-- **Using the quarter's budget.** Where the projected ceiling is the looser one (a quarter that started quietly), a running appliance's setpoint is scaled against the projection instead of the High limit, capped at 1.25 times the High limit (`PEAK_QUARTER_BUDGET_FACTOR`) because the connection's own limit is not configured. A start never gets that extra, and at the quarter boundary the setpoint is cut back to the High limit at once.
+- **Using the quarter's budget.** Where the projected ceiling is the looser one (a quarter that started quietly), a running appliance's setpoint is scaled against the projection instead of the High limit, so it uses what the quarter still has room for. Three things bound it:
+  - **The appliance's own maximum.** The setpoint also climbs there in steps of 2 A per write, not in one go.
+  - **A minimum horizon.** In the last 3 minutes of a quarter (`PEAK_BUDGET_MIN_HORIZON_SECONDS`) the room beyond the High limit is counted as if 3 minutes were left, so it shrinks toward the boundary instead of growing. The setpoint steps down with it and arrives at the boundary close to what the next quarter can hold.
+  - **No extra for a start or a first setpoint.** A start is judged on the lower of the two ceilings, and a setpoint written for the first time (after a restart) stays at what the High limit allows and climbs from there.
+
+  At the quarter boundary the setpoint is cut back to what a whole quarter can hold at once. EMS does not know the main fuse: on a small connection with a charger larger than it can carry next to the rest of the house, lower the charger's maximum current.
 - **Lockout.** An appliance shed for the peak, by the optimizer or the Critical backstop, stays off until the next quarter: a restart would meet the same tight projection and be shed again. The lockout is stored, so a reload mid-quarter honours it.
 
 ## The High and Critical sensors
