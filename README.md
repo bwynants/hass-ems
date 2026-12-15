@@ -74,7 +74,7 @@ After installing, go to **Settings → Devices & Services → Add Integration** 
 | [Sun hold-back](docs/sun-holdback.md) | Leaving room in the car for tomorrow's sun: set-up, what it works out, the shadow review |
 | [Entities](docs/entities.md) | Every entity EMS creates, per appliance and EMS-wide |
 | [Dashboard card](docs/dashboard-card.md) | The built-in card and its options |
-| [Blueprints](docs/blueprints.md) | Ready-made automations: peak announcement, problem warning, charge now |
+| [Blueprints](docs/blueprints.md) | Ready-made automations: peak announcement, problem warning |
 | [Diagnostics and repairs](docs/diagnostics-and-repairs.md) | The status sensor, the diagnostics download, repairs, the debug log |
 | [Restarts and lost measurements](docs/restarts-and-lost-measurements.md) | Start-up, shutdown, and what happens when the meter stops reporting |
 | [Troubleshooting](docs/troubleshooting.md) | Symptoms and what to check |
