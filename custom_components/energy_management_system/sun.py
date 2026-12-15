@@ -9,7 +9,9 @@ coordinator hands the resulting grid-charge limit to the optimizer.
 
 Nothing here needs configuring beyond the appliance's battery capacity: the
 profiles are learned from EMS's own readings (no recorder queries) and the
-forecast is whatever the Energy dashboard already uses.
+forecast is whatever the Energy dashboard already uses. How much of that
+forecast is counted on is learned too, from what the panels produced on the
+days it was made for (``ems_core.solar_accuracy``).
 """
 from __future__ import annotations
 
@@ -27,7 +29,7 @@ from .const import (
     CONF_CHARGE_TARGET_SOC, DEFAULT_CHARGE_TARGET_SOC,
 )
 from .helpers import read_sensor_optional, UNAVAILABLE_STATES
-from .ems_core import HourProfile, holdback
+from .ems_core import ForecastAccuracy, HourProfile, holdback
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -90,6 +92,7 @@ class SunPlanner:
         self.house = HourProfile()
         self.presence: dict[str, HourProfile] = {}
         self.reviews: dict[str, holdback.HoldbackReview] = {}
+        self.accuracy = ForecastAccuracy()
         self.solar_wh: dict | None = None
         self._forecast_at: datetime | None = None
         self._forecast_tried: datetime | None = None
@@ -113,12 +116,14 @@ class SunPlanner:
             uid: holdback.HoldbackReview.from_dict(raw)
             for uid, raw in (data.get("reviews") or {}).items()
         }
+        self.accuracy = ForecastAccuracy.from_dict(data.get("accuracy"))
 
     def _snapshot(self) -> dict:
         return {
             "house": self.house.to_dict(),
             "presence": {uid: p.to_dict() for uid, p in self.presence.items()},
             "reviews": {uid: r.to_dict() for uid, r in self.reviews.items()},
+            "accuracy": self.accuracy.to_dict(),
         }
 
     def save_soon(self) -> None:
@@ -148,6 +153,12 @@ class SunPlanner:
                 self.solar_wh = result
                 self._forecast_at = now
                 self._forecast_error = None
+                # Its own guard: a failure in the bookkeeping must not be
+                # reported as a forecast that could not be read.
+                try:
+                    self.accuracy.note_forecast(dt_util.as_local(now), result)
+                except Exception:  # noqa: BLE001
+                    _LOGGER.exception("could not record the solar forecast for review")
         except Exception as err:  # noqa: BLE001 - any integration's hook may fail
             self._forecast_error = f"{type(err).__name__}: {err}"
             _LOGGER.warning("could not read the solar forecast: %s", err)
@@ -220,8 +231,12 @@ class SunPlanner:
         seconds = CONTROLLER_UPDATE_INTERVAL
         house_w = max(0.0, energy.solar_w - excess_amps * voltage)
         self.house.observe(local_now, house_w, seconds)
+        self.accuracy.observe(local_now, energy.solar_w, seconds)
         self._maybe_refresh_forecast(now)
         forecast = self._forecast(now)
+        # The share of the forecast that is counted on, learned from how the
+        # forecast has matched this roof (the fixed default until it is).
+        accuracy = self.accuracy.summary(local_now.date())
         day = holdback.solar_day(local_now, forecast)
         surplus_kw = max(0.0, excess_amps * voltage / 1000.0)
         plans: dict[str, dict] = {}
@@ -258,6 +273,9 @@ class SunPlanner:
                 "mode": mode, "status": holdback.STATUS_OK, "target_soc": target,
                 "capacity_kwh": capacity, "expected_kwh": None, "need_kwh": None,
                 "grid_soc_limit": None, "needed_by": None, "active": False, "hours": [],
+                "forecast_share": accuracy["share"],
+                "forecast_share_learned": accuracy["learned"],
+                "forecast_days": accuracy["days"],
             }
             if mode == holdback.MODE_OFF:
                 plan["status"] = holdback.STATUS_OFF
@@ -272,7 +290,7 @@ class SunPlanner:
                 estimate = holdback.expected_sun(
                     local_now, holdback.horizon_end(local_now, needed_by, forecast), forecast,
                     self.house, self.presence.get(app.uid) if has_presence else None,
-                    min_kw, max_kw,
+                    min_kw, max_kw, caution=accuracy["share"],
                 )
                 plan.update(
                     expected_kwh=round(estimate.kwh, 2),
@@ -328,5 +346,6 @@ class SunPlanner:
                 uid: p.to_dict()["buckets"] for uid, p in self.presence.items()
             },
             "plans": self.plans,
+            "forecast_accuracy": self.accuracy.summary(dt_util.now().date()),
             "reviews": {uid: r.to_dict()["days"] for uid, r in self.reviews.items()},
         }
