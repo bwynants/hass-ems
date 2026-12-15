@@ -2,10 +2,11 @@
 
 ## In short
 
-- **Three ready-made automations** for things EMS leaves to you: passing on a peak announcement, warning about a problem, and a "charge now" toggle that puts the mode back afterwards (superseded by the built-in [Charge once](modes.md#charge-once)).
+- **Two ready-made automations** for things EMS leaves to you: passing on a peak announcement, and warning about a problem.
 - **They are not installed with the integration.** Import each one once with its button below, then make as many automations from it as you need.
 - **They only use EMS's own entities**, so they work with any appliance and any notification target.
 - **Messages come in English or Dutch**, chosen per automation.
+- **The "charge now" blueprint is gone.** EMS does this itself with [Charge once](modes.md#charge-once). An automation made from it keeps working, since Home Assistant keeps its own copy of an imported blueprint, but the blueprint can no longer be re-imported. Delete the automation, the blueprint and its Toggle helper once you have switched.
 
 ## Importing
 
@@ -53,31 +54,3 @@ Watches EMS's [problem sensors](diagnostics-and-repairs.md#repairs): an applianc
 | Extra actions | Run with every message. `title`, `message`, `sensor` and `solved` are available |
 
 A sensor that becomes unavailable (EMS reloading, Home Assistant restarting) ends the run without a closing message. If the problem is still there afterwards, the warning comes again after the wait.
-
-## Charge now, then go back
-
-[![Import the charge now blueprint.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fbwynants%2Fhass-ems%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fenergy_management_system%2Fcharge_now.yaml)
-
-> **EMS now does this itself.** Every appliance has a [Charge once](modes.md#charge-once) select that needs no helper and no automation, leaves the mode as it is, and can also wait for the off-peak period. This blueprint stays for one more release for automations already made from it, and will then be removed.
-
-EMS never leaves *Always on* (`forced`) by itself, so a charger switched to it for one urgent charge stays there. This blueprint ties the mode to a toggle: on sets the appliance to *Always on*, and when the toggle goes off the appliance returns to its usual mode. [Peak protection](peak-protection.md) keeps applying the whole time.
-
-First make a **Toggle** helper (Settings → Devices & services → Helpers) and put it on a dashboard.
-
-| Setting | |
-|---|---|
-| Charge now toggle | The Toggle helper |
-| Appliance mode | The appliance's `Mode` select |
-| Mode afterwards | The mode to return to (default Off-peak) |
-| Car battery, Stop at | Optional: the toggle goes off when the car reaches this state of charge (default 80 %) |
-| Car connected | Optional: the toggle goes off when the car is unplugged |
-| Stop after | The toggle goes off after this many hours (default 8; 0 = no limit) |
-
-What to know:
-
-- **The mode afterwards is fixed, not remembered.** It is the mode you choose here, whatever the appliance was in before. That keeps it right across a restart of Home Assistant.
-- **A mode chosen by hand wins.** If you change the mode yourself while the toggle is on, the toggle goes off and your choice stays.
-- **An unknown reading stops nothing.** A state of charge or a connected sensor that drops out does not end the charge; the time limit is the backstop.
-- **After a restart the time limit counts again from zero**, so the charge can end later than set, never sooner.
-
-For a car that must always be charged above a certain level, the appliance's own [*Force charge below*](modes.md#electric-cars-force-charge-below-a-level) does this without an automation.
