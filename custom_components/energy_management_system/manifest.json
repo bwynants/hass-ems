@@ -2,6 +2,7 @@
   "domain": "energy_management_system",
   "name": "Energy Management System",
   "after_dependencies": ["energy"],
+  "categories": ["energy"],
   "codeowners": ["@bwynants"],
   "config_flow": true,
   "dependencies": ["http", "frontend", "websocket_api"],
