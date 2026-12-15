@@ -59,6 +59,7 @@ _APPLIANCE_ENTITIES = (
     ("force_charge_below", "number", "force_charge_below_soc"),
     ("expected_sun", "sensor", "expected_sun"),
     ("sun_holdback", "select", "sun_holdback"),
+    ("charge_once", "select", "charge_once"),
 )
 # The appliance's own (configured) entities the card shows.
 _APPLIANCE_SOURCES = (

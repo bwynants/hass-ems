@@ -41,6 +41,7 @@ from .const import (
     PLAN_NO_SPRINT_SECONDS, PLAN_LOWER_WORTH_AMPS,
     NOT_CONSUMING_AMPS, NOT_CONSUMING_GRACE_SECONDS, SOC_FULL_PERCENT,
     REASON_UNMANAGED, REASON_NOT_CONNECTED, REASON_FORCED, REASON_SOC_FORCED,
+    REASON_CHARGE_ONCE,
     REASON_OFF_PEAK_TARIFF, REASON_SOLAR, REASON_PARTIAL_SOLAR, REASON_BREAKEVEN,
     REASON_NO_SURPLUS, REASON_SOLAR_SPIKE, REASON_BELOW_BREAKEVEN,
     REASON_START_DELAYED, REASON_STOP_DELAYED,
@@ -231,14 +232,27 @@ def held_back_for_sun(app: ApplianceInput) -> bool:
     )
 
 
+def charge_once_active(app: ApplianceInput) -> bool:
+    """True while a one-off charge drives the appliance as ``forced``.
+
+    The shell decides when one is running (see ``ems_core.charge_once``) and
+    sets ``charge_once`` on the input. As with the car-SoC rule, an unmanaged
+    appliance is never overridden.
+    """
+    return app.charge_once and app.mode != MODE_UNMANAGED
+
+
 def effective_mode(app: ApplianceInput) -> str:
     """The mode the optimizer drives this appliance with THIS cycle.
 
     A plugged-in car below its force-charge threshold is driven as ``forced``
     (charge from the grid now, additive solar+grid budget) regardless of the
-    mode the user selected; it reverts once the threshold is reached.
+    mode the user selected; it reverts once the threshold is reached. A
+    one-off charge does the same for as long as it runs.
     """
-    return MODE_FORCED if force_charge_active(app) else app.mode
+    if force_charge_active(app) or charge_once_active(app):
+        return MODE_FORCED
+    return app.mode
 
 
 def not_consuming(app: ApplianceInput, state: ApplianceState, active: bool, now) -> bool:
@@ -474,11 +488,12 @@ def _should_run(
 
 def _on_grid_power(app: ApplianceInput, energy: EnergyInput) -> bool:
     """Whether the appliance's mode runs it on grid power up to the peak
-    limit this cycle: ``forced`` (the car-SoC override included), or
+    limit this cycle: ``forced`` (the car-SoC override and a one-off charge
+    included), or
     ``off_peak`` on the cheap tariff after sundown and not held back."""
     if app.mode == MODE_UNMANAGED:
         return False
-    if app.mode == MODE_FORCED or force_charge_active(app):
+    if effective_mode(app) == MODE_FORCED:
         return True
     return (
         app.mode == MODE_OFF_PEAK and energy.off_peak
@@ -573,6 +588,7 @@ class _Plan:
     mode: str                           # the mode it is driven with this cycle
     gap: float = 0.0                    # what it draws under its setpoint
     soc_forced: bool = False            # the car-SoC rule made it `forced`
+    charge_once: bool = False           # a one-off charge made it `forced`
     forced_additive: bool = False       # on grid power: solar plus grid room
     solar_avail: float = 0.0            # surplus on hand before its own draw
     forced_budget: float | None = None  # what its gate judges on (grid power)
@@ -749,6 +765,11 @@ class _Cycle:
         if p.soc_forced:
             p.mode = MODE_FORCED
             self.forced.append(app.uid)
+        elif charge_once_active(app):
+            # A one-off charge: driven as `forced` the same way, but not
+            # reported as the car-SoC rule.
+            p.charge_once = True
+            p.mode = MODE_FORCED
         if p.soc_forced != state.force_charging:
             state.force_charging = p.soc_forced
             if p.soc_forced:
@@ -1348,6 +1369,8 @@ class _Cycle:
         reason = trace.get("reason", REASON_SOLAR)
         if p.soc_forced and reason == REASON_FORCED:
             reason = REASON_SOC_FORCED
+        elif p.charge_once and reason == REASON_FORCED:
+            reason = REASON_CHARGE_ONCE
         if p.gate_reason is not None:
             reason = p.gate_reason
         elif reason != REASON_STOP_DELAYED and app.has_fixed_amps and (
@@ -1685,7 +1708,7 @@ def _solar_reserves(sorted_apps, states, energy, excess_amps, peak_amps):
                 app, dataclasses.replace(st, full_solar_spike=True),
                 avg - RESERVE_MARGIN_AMPS,
                 excess_amps - solar_claimed - RESERVE_MARGIN_AMPS,
-                energy, MODE_FORCED if force_charge_active(app) else app.mode,
+                energy, effective_mode(app),
             )
         if wanted:
             if app.mode != MODE_FULL_SOLAR:
@@ -1730,7 +1753,7 @@ def _hold_at_min(
         state = states.setdefault(app.uid, ApplianceState())
         state.peak_gate_low_cycles = 0
         mode = effective_mode(app)
-        if mode == MODE_FORCED and app.mode != MODE_FORCED:
+        if force_charge_active(app):
             forced.append(app.uid)
         if not state.is_on or not app.connected:
             reason = REASON_MEASUREMENT_LOST if app.connected else REASON_NOT_CONNECTED

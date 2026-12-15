@@ -23,6 +23,7 @@ from .const import (
     GRID_LOST_SECONDS, TARIFF_HOLD_SECONDS, COMMAND_VERIFY_SECONDS,
     DEMAND_QUARTER_SECONDS,
     CONF_RUNTIME_MODE, CONF_RUNTIME_MODES, DEFAULT_MODE, MODE_OFF_PEAK,
+    CONF_EV_SOC_SENSOR, CONF_CHARGE_ONCE_SOC, CONF_CHARGE_ONCE_HOURS,
 )
 from .issues import (
     IssueReporter, ISSUE_GRID_STALE, ISSUE_SOURCE_UNAVAILABLE, ISSUE_WRITE_FAILED,
@@ -31,7 +32,8 @@ from .issues import (
 )
 from .ems_core.verify import SWITCH, SETPOINT
 from .ems_core import replay
-from .helpers import read_sensor, sensors_stale, not_ready_entities
+from .ems_core import charge_once
+from .helpers import read_sensor, sensors_stale, not_ready_entities, UNAVAILABLE_STATES
 from . import control
 from . import ems_core
 
@@ -146,6 +148,9 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         # the per-appliance status sensors, the changes go to the diagnostics.
         # In memory only — a reload starts a fresh log.
         self.decision_log = ems_core.DecisionLog()
+        # uid -> the appliance's one-off charge (see ems_core.charge_once).
+        # Persisted with the runtime state: it must survive a restart.
+        self.charge_once: dict[str, charge_once.ChargeOnce] = {}
 
     # ---- Runtime-state persistence -------------------------------------------
 
@@ -169,6 +174,12 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
                 last_fixed_amps_change=_parse_dt(raw.get("last_fixed_amps_change")),
                 peak_shed_quarter=_parse_number(raw.get("peak_shed_quarter"), int),
             )
+        for uid, raw in (data.get("charge_once") or {}).items():
+            if not isinstance(raw, dict):
+                continue
+            restored = charge_once.ChargeOnce.from_dict(raw, _parse_dt)
+            if restored.choice != charge_once.OFF:
+                self.charge_once[uid] = restored
         self._persisted_snapshot = self._state_snapshot()
         _LOGGER.debug(
             "restored runtime state for %d appliance(s)", len(self.appliance_states)
@@ -197,7 +208,13 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
                     "peak_shed_quarter": st.peak_shed_quarter,
                 }
                 for uid, st in self.appliance_states.items()
-            }
+            },
+            # One-off charges that were asked for and have not ended.
+            "charge_once": {
+                uid: st.to_dict()
+                for uid, st in self.charge_once.items()
+                if st.choice != charge_once.OFF
+            },
         }
 
     def _persist_state(self) -> None:
@@ -380,6 +397,113 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         except Exception as err:
             _LOGGER.exception("Failed to persist %s for appliance %s: %s", key, appliance_id, err)
             return False
+
+    # ---- Charge once ---------------------------------------------------------
+
+    def charge_once_state(self, appliance_id: str | None) -> charge_once.ChargeOnce:
+        """The appliance's one-off charge; an idle one when none was asked."""
+        return self.charge_once.get(appliance_id) or charge_once.ChargeOnce()
+
+    async def async_set_charge_once(self, appliance_id: str, choice: str) -> None:
+        """The user asked for a one-off charge, or called it off."""
+        if choice not in charge_once.choices_for(self.dual_tariff):
+            return
+        name = self._appliance_name(appliance_id)
+        if choice == charge_once.OFF:
+            if self.charge_once.pop(appliance_id, None) is not None:
+                _LOGGER.info("%s: charge once switched off", name)
+        elif self.appliance_mode(appliance_id) == MODE_UNMANAGED:
+            _LOGGER.warning(
+                "%s: charge once is not available for an unmanaged appliance", name
+            )
+            return
+        else:
+            self.charge_once.setdefault(
+                appliance_id, charge_once.ChargeOnce()
+            ).request(choice)
+            _LOGGER.info("%s: charge once asked for (%s)", name, choice)
+        self._persist_state()
+        await self.async_refresh()
+
+    def cancel_charge_once(self, appliance_id: str, why: str) -> None:
+        """Drop a one-off charge, as when a mode is chosen by hand.
+
+        Not followed by a refresh: the caller does one.
+        """
+        if self.charge_once.pop(appliance_id, None) is not None:
+            _LOGGER.info(
+                "%s: charge once ended (%s)", self._appliance_name(appliance_id), why
+            )
+            self._persist_state()
+
+    def _appliance_name(self, appliance_id: str) -> str:
+        subentry = self._get_subentry(appliance_id)
+        return (subentry.data.get(CONF_NAME) if subentry else None) or appliance_id
+
+    def _known_connected(self, raw: dict) -> bool | None:
+        """The connected sensor's reading; None when unknown or not configured."""
+        entity_id = raw.get(CONF_CONNECTED_SENSOR)
+        if not entity_id:
+            return None
+        state = self.hass.states.get(entity_id)
+        if state is None or state.state in UNAVAILABLE_STATES:
+            return None
+        return state.state == "on"
+
+    def _step_charge_once(self, inputs, raw_by_uid, now) -> None:
+        """Move every one-off charge a cycle on and mark the running ones.
+
+        Sets ``charge_once`` on the inputs of the appliances to drive as
+        ``forced`` this cycle. Runs only once control has started: before
+        that the sources are blank, and a blank connected sensor is not an
+        unplugged car.
+        """
+        for uid in set(self.charge_once) - {app.uid for app in inputs}:
+            del self.charge_once[uid]
+        if not self.charge_once:
+            return
+        # The tariff period as the latch believes it; unknown once the
+        # sensor has been unavailable for too long.
+        believed = self._tariff.value
+        off_peak = None if believed is None else not believed
+        dual_tariff = self.dual_tariff
+        for app in inputs:
+            state = self.charge_once.get(app.uid)
+            if state is None:
+                continue
+            raw = raw_by_uid.get(app.uid) or {}
+            runtime = self.appliance_states.get(app.uid)
+            is_ev = bool(raw.get(CONF_EV_SOC_SENSOR))
+            event = charge_once.step(
+                state,
+                now=now,
+                mode=app.mode,
+                dual_tariff=dual_tariff,
+                off_peak=off_peak,
+                connected=self._known_connected(raw),
+                soc=app.soc if is_ev else None,
+                stop_soc=_parse_number(raw.get(
+                    CONF_CHARGE_ONCE_SOC, charge_once.DEFAULT_STOP_SOC
+                )) if is_ev else None,
+                car=app.car,
+                max_hours=_parse_number(raw.get(
+                    CONF_CHARGE_ONCE_HOURS, charge_once.DEFAULT_MAX_HOURS
+                )) or 0.0,
+                switched_on=bool(
+                    runtime is not None and runtime.is_on
+                    and app.entity_on and app.entity_available
+                ),
+                drawing_amps=(
+                    app.measured_amps
+                    if app.has_power_sensor and app.measured_live else None
+                ),
+            )
+            if event in charge_once.END_EVENTS:
+                _LOGGER.info("%s: charge once ended (%s)", app.name, event)
+                del self.charge_once[app.uid]
+            elif event is not None:
+                _LOGGER.info("%s: charge once %s", app.name, event)
+            app.charge_once = state.active
 
     def _read_sensor(self, entity_id: str | None, default: float = 0.0) -> float:
         """Read a numeric sensor (watts-normalised for power) or return default."""
@@ -821,6 +945,9 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
                 )
             self._seed_states_from_entities(inputs, now)
             self._control_started = True
+
+        # One-off charges: which appliances are driven as `forced` this cycle.
+        self._step_charge_once(inputs, raw_by_uid, now)
 
         demand = self._demand_data()
         if demand:

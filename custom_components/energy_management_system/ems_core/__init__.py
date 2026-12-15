@@ -28,6 +28,7 @@ from .energy import (
     breakeven,
     actual_amps,
     managed_consumption_amps,
+    draw_ahead_amps,
     kw_to_amps,
 )
 from .fixed_amps import step_target, decide
@@ -38,14 +39,16 @@ from .demand_alerts import (
 )
 from .optimizer import (
     optimize, critical_shed, record_excess, force_charge_active, effective_mode,
+    charge_once_active,
     track_car, draws_nothing,
     not_consuming,
 )
 from .issues import overdue, count_failures
 from .decision_log import DecisionLog, decision_dict
 from .verify import CommandVerifier
-from .profile import HourProfile
+from .profile import HourProfile, LayeredProfile
 from . import holdback
+from . import charge_once
 from .solar_accuracy import ForecastAccuracy
 
 __all__ = [
@@ -65,6 +68,7 @@ __all__ = [
     "breakeven",
     "actual_amps",
     "managed_consumption_amps",
+    "draw_ahead_amps",
     "kw_to_amps",
     "step_target",
     "decide",
@@ -84,6 +88,7 @@ __all__ = [
     "track_car",
     "draws_nothing",
     "effective_mode",
+    "charge_once_active",
     "not_consuming",
     "overdue",
     "count_failures",
@@ -92,6 +97,8 @@ __all__ = [
     "decision_dict",
     "CommandVerifier",
     "HourProfile",
+    "LayeredProfile",
     "holdback",
+    "charge_once",
     "ForecastAccuracy",
 ]

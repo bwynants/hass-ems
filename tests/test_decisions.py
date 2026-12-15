@@ -80,6 +80,12 @@ def test_forced_and_soc_forced():
     car = _app(mode=MODE_PARTIAL_SOLAR, soc=20.0, force_charge_below_soc=50.0)
     d = _one(_run(car))
     assert (d.on, d.reason, d.mode) == (True, "soc_forced", MODE_FORCED)
+    # A one-off charge names itself; under both, the car-SoC rule is named.
+    d = _one(_run(_app(mode=MODE_PARTIAL_SOLAR, charge_once=True)))
+    assert (d.on, d.reason, d.mode) == (True, "charge_once", MODE_FORCED)
+    d = _one(_run(_app(mode=MODE_PARTIAL_SOLAR, soc=20.0, force_charge_below_soc=50.0,
+                       charge_once=True)))
+    assert (d.on, d.reason) == (True, "soc_forced")
 
 
 def test_solar_reasons():

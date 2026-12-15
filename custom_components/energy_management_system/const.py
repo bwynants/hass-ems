@@ -42,6 +42,9 @@ CONF_SOLAR_PRODUCTION = "solar_production_sensor"
 CONF_HOUSE_LOAD = "house_load_sensor"
 CONF_GRID_EXPORT = "grid_export_sensor"
 CONF_PEAK_TARIFF_SENSOR = "peak_tariff_sensor"
+# Optional: a Workday binary sensor (on = working day). Tells the sun hold-back
+# about a public holiday or a day's leave, which the learned habits cannot know.
+CONF_WORKDAY_SENSOR = "workday_sensor"
 CONF_VOLTAGE = "voltage"
 
 # Electricity prices (€/kWh), used by the off_peak-mode breakeven decision.
@@ -114,6 +117,12 @@ CONF_NEEDED_BY = "needed_by"
 CONF_SUN_HOLDBACK = "sun_holdback"
 CONF_CHARGE_TARGET_SOC = "charge_target_soc"
 DEFAULT_CHARGE_TARGET_SOC = 80
+# Charge once (see ems_core.charge_once). Runtime settings, persisted in the
+# subentry: the state of charge (%) a one-off charge runs up to, and the
+# longest it lasts (hours, 0 = no limit). The charge itself (asked for,
+# running, since when) is runtime state and lives in the coordinator's store.
+CONF_CHARGE_ONCE_SOC = "charge_once_soc"
+CONF_CHARGE_ONCE_HOURS = "charge_once_hours"
 
 # Hysteresis
 CONF_HYSTERESIS_ON_OFF_SECONDS = "hysteresis_on_off_seconds"

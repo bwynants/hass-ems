@@ -9,6 +9,7 @@
           "house_load_sensor": "House load sensor",
           "grid_export_sensor": "Grid power sensor (import positive)",
           "peak_tariff_sensor": "Peak tariff sensor",
+          "workday_sensor": "Workday sensor",
           "voltage": "Grid voltage",
           "demand_power_current_peak_sensor": "Current quarter-hour average demand sensor",
           "demand_power_consumed_sensor": "Power-consumed sensor (for the estimate)",
@@ -30,6 +31,7 @@
           "house_load_sensor": "Optional sensor reporting total house load in watts.",
           "grid_export_sensor": "Optional net grid power sensor (watts): positive when importing, negative when exporting. The exported (negative) part becomes the surplus budget; preferred over the solar minus house-load estimate.",
           "peak_tariff_sensor": "Binary sensor that is on during peak-tariff hours. Leave empty when your contract has a single tariff: the Off-peak mode is then not offered and the off-peak prices are not used.",
+          "workday_sensor": "Optional binary sensor of the Workday integration (on = working day). The sun hold-back then knows that tomorrow is a public holiday or a day off, and expects the house and the car to behave like on a day off.",
           "voltage": "Voltage (or a number entity) used to convert watts to amps. Defaults to 230 V.",
           "demand_power_current_peak_sensor": "Sensor reporting the running average power over the current 15-minute quarter. Enables the quarterly-demand sensors.",
           "demand_power_consumed_sensor": "Sensor reporting current power consumption, used to project demand to the end of the quarter.",
@@ -61,6 +63,7 @@
           "house_load_sensor": "House load sensor",
           "grid_export_sensor": "Grid power sensor (import positive)",
           "peak_tariff_sensor": "Peak tariff sensor",
+          "workday_sensor": "Workday sensor",
           "voltage": "Grid voltage",
           "demand_power_current_peak_sensor": "Current quarter-hour average demand sensor",
           "demand_power_consumed_sensor": "Power-consumed sensor (for the estimate)",
@@ -82,6 +85,7 @@
           "house_load_sensor": "Optional sensor reporting total house load in watts.",
           "grid_export_sensor": "Optional net grid power sensor (watts): positive when importing, negative when exporting. The exported (negative) part becomes the surplus budget; preferred over the solar minus house-load estimate.",
           "peak_tariff_sensor": "Binary sensor that is on during peak-tariff hours. Leave empty when your contract has a single tariff: the Off-peak mode is then not offered and the off-peak prices are not used.",
+          "workday_sensor": "Optional binary sensor of the Workday integration (on = working day). The sun hold-back then knows that tomorrow is a public holiday or a day off, and expects the house and the car to behave like on a day off.",
           "voltage": "Voltage (or a number entity) used to convert watts to amps. Defaults to 230 V.",
           "demand_power_current_peak_sensor": "Sensor reporting the running average power over the current 15-minute quarter. Enables the quarterly-demand sensors.",
           "demand_power_consumed_sensor": "Sensor reporting current power consumption, used to project demand to the end of the quarter.",
@@ -244,6 +248,7 @@
           "not_connected": "Not connected",
           "forced": "On – Always on mode",
           "soc_forced": "On – car below the force-charge level",
+          "charge_once": "On – charging once",
           "off_peak_tariff": "On – off-peak tariff",
           "solar": "On – solar surplus",
           "partial_solar": "On – partial solar surplus",
@@ -361,12 +366,35 @@
           "unmanaged": "Unmanaged"
         }
       },
+      "charge_once": {
+        "name": "Charge once",
+        "state": {
+          "off": "Off",
+          "now": "Now",
+          "next_off_peak": "At off-peak"
+        },
+        "state_attributes": {
+          "phase": {
+            "name": "Phase",
+            "state": {
+              "idle": "Idle",
+              "waiting": "Waiting",
+              "active": "Charging",
+              "paused": "Paused"
+            }
+          },
+          "started_at": {
+            "name": "Started at"
+          }
+        }
+      },
       "sun_holdback": {
         "name": "Sun hold-back",
         "state": {
           "off": "Off",
           "shadow": "Shadow (plan only)",
-          "on": "On"
+          "on": "On",
+          "auto": "On – self-tuning"
         }
       }
     },
@@ -376,6 +404,12 @@
       },
       "charge_target_soc": {
         "name": "Charge target"
+      },
+      "charge_once_soc": {
+        "name": "Charge once up to"
+      },
+      "charge_once_hours": {
+        "name": "Charge once for at most"
       }
     }
   }

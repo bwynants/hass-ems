@@ -2,7 +2,7 @@
 
 ## In short
 
-- **Three ready-made automations** for things EMS leaves to you: passing on a peak announcement, warning about a problem, and a "charge now" toggle that puts the mode back afterwards.
+- **Three ready-made automations** for things EMS leaves to you: passing on a peak announcement, warning about a problem, and a "charge now" toggle that puts the mode back afterwards (superseded by the built-in [Charge once](modes.md#charge-once)).
 - **They are not installed with the integration.** Import each one once with its button below, then make as many automations from it as you need.
 - **They only use EMS's own entities**, so they work with any appliance and any notification target.
 - **Messages come in English or Dutch**, chosen per automation.
@@ -57,6 +57,8 @@ A sensor that becomes unavailable (EMS reloading, Home Assistant restarting) end
 ## Charge now, then go back
 
 [![Import the charge now blueprint.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fbwynants%2Fhass-ems%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fenergy_management_system%2Fcharge_now.yaml)
+
+> **EMS now does this itself.** Every appliance has a [Charge once](modes.md#charge-once) select that needs no helper and no automation, leaves the mode as it is, and can also wait for the off-peak period. This blueprint stays for one more release for automations already made from it, and will then be removed.
 
 EMS never leaves *Always on* (`forced`) by itself, so a charger switched to it for one urgent charge stays there. This blueprint ties the mode to a toggle: on sets the appliance to *Always on*, and when the toggle goes off the appliance returns to its usual mode. [Peak protection](peak-protection.md) keeps applying the whole time.
 

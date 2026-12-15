@@ -50,6 +50,10 @@
       not_consuming: "Switched on but not drawing power",
       force_below: "force charge below",
       car: "Car",
+      once_title: "Charge once",
+      once_waiting_off_peak: "planned for the off-peak tariff",
+      once_waiting_car: "waiting for the car",
+      once_paused: "paused: tariff unknown",
       sun_title: "Sun hold-back",
       sun_expected: "Sun expected",
       grid_until: "Grid charge until",
@@ -57,9 +61,16 @@
       sun_need: "Needed to target",
       sun_capacity: "Battery",
       sun_needed_by: "Car needed by",
-      sun_share: "Forecast counted on",
-      sun_share_learned: "learned from {days} days",
+      sun_share: "Share counted on",
+      sun_share_learned: "forecast, learned from {days} days",
       sun_share_default: "default, still learning",
+      sun_share_tuned: "tuned on {nights} nights",
+      sun_tuned: "Self-tuning would use",
+      sun_tuned_level_car_day: "this car, this kind of day",
+      sun_tuned_level_car: "this car",
+      sun_tuned_level_charger: "all cars",
+      sun_tuning_learning: "self-tuning: still collecting nights, the forecast share is used",
+      sun_tuning_no_connected_sensor: "self-tuning needs a connected sensor; the forecast share is used",
       sun_status_no_capacity: "no grid limit: battery capacity missing or no car connected",
       sun_status_no_forecast: "no solar forecast",
       sun_status_learning: "still learning the house load",
@@ -113,6 +124,10 @@
       not_consuming: "Ingeschakeld maar verbruikt niets",
       force_below: "geforceerd laden onder",
       car: "Auto",
+      once_title: "Eenmalig laden",
+      once_waiting_off_peak: "gepland bij daltarief",
+      once_waiting_car: "wacht op de auto",
+      once_paused: "gepauzeerd: tarief onbekend",
       sun_title: "Zon-reservering",
       sun_expected: "Verwachte zon",
       grid_until: "Net laden tot",
@@ -120,9 +135,16 @@
       sun_need: "Nodig tot laaddoel",
       sun_capacity: "Batterij",
       sun_needed_by: "Auto nodig tegen",
-      sun_share: "Meegerekend van de prognose",
-      sun_share_learned: "geleerd uit {days} dagen",
+      sun_share: "Aandeel dat meetelt",
+      sun_share_learned: "prognose, geleerd uit {days} dagen",
       sun_share_default: "standaardwaarde, leert nog",
+      sun_share_tuned: "afgesteld op {nights} nachten",
+      sun_tuned: "Zelflerend zou gebruiken",
+      sun_tuned_level_car_day: "deze auto, dit soort dag",
+      sun_tuned_level_car: "deze auto",
+      sun_tuned_level_charger: "alle auto's",
+      sun_tuning_learning: "zelflerend: verzamelt nog nachten, het prognose-aandeel wordt gebruikt",
+      sun_tuning_no_connected_sensor: "zelflerend heeft een verbonden-sensor nodig; het prognose-aandeel wordt gebruikt",
       sun_status_no_capacity: "geen netlimiet: batterijcapaciteit ontbreekt of geen auto aangesloten",
       sun_status_no_forecast: "geen zonneprognose",
       sun_status_learning: "huisverbruik wordt nog geleerd",
@@ -473,6 +495,11 @@
       return (this._hass.localize && this._hass.localize(key)) || mode;
     }
 
+    _onceText(choice) {
+      const key = `component.${DOMAIN}.entity.select.charge_once.state.${choice}`;
+      return (this._hass.localize && this._hass.localize(key)) || choice;
+    }
+
     _sunModeText(mode) {
       const key = `component.${DOMAIN}.entity.select.sun_holdback.state.${mode}`;
       return (this._hass.localize && this._hass.localize(key)) || mode;
@@ -741,7 +768,44 @@
           <span class="power">${powerText}</span>
         </div>
         <div class="status">${statusText}</div>
-        ${bar}${warning}${modes}${extra}${this._sun(app)}
+        ${bar}${warning}${modes}${extra}${this._chargeOnce(app)}${this._sun(app)}
+      </div>`;
+    }
+
+    // Charge once: the buttons, and what a requested charge is waiting for.
+    // While it runs the status line says so.
+    _chargeOnce(app) {
+      const t = this._t;
+      const e = app.entities;
+      const select = this._state(e.charge_once);
+      if (!select) return "";
+      const choice = select.state;
+      const asked = choice === "now" || choice === "next_off_peak";
+      const mode = this._state(e.mode);
+      // Not offered for an appliance EMS leaves alone.
+      if (mode && mode.state === "unmanaged") return "";
+      let buttons = "";
+      if (this._config.show_modes) {
+        const options = (select.attributes && select.attributes.options) || [];
+        buttons = options
+          .map((option) => `<button class="mode ${option === choice ? "active" : ""}"
+              data-action="mode" data-entity="${esc(e.charge_once)}" data-mode="${esc(option)}">${esc(this._onceText(option))}</button>`)
+          .join("");
+      } else if (asked) {
+        buttons = `<span class="muted">${esc(this._onceText(choice))}</span>`;
+      } else {
+        return "";
+      }
+      const phase = select.attributes && select.attributes.phase;
+      let note = "";
+      if (asked && phase === "waiting") {
+        note = choice === "next_off_peak" ? t.once_waiting_off_peak : t.once_waiting_car;
+      } else if (asked && phase === "paused") {
+        note = t.once_paused;
+      }
+      return `<div class="sun">
+        <div class="head"><span class="title">${esc(t.once_title)}</span>${buttons}</div>
+        ${note ? `<div class="note">${esc(note)}</div>` : ""}
       </div>`;
     }
 
@@ -769,10 +833,14 @@
       const head = `<div class="head"><span class="title">${esc(t.sun_title)}</span>${buttons}</div>`;
       if (mode === "off" || !sun) return `<div class="sun">${head}</div>`;
 
-      const note = t["sun_status_" + a.status];
+      // Why there is no plan; or, in `auto`, why the share is not the tuned one.
+      const note = t["sun_status_" + a.status]
+        || (mode === "auto" && a.tuning !== "ok" ? t["sun_tuning_" + a.tuning] : undefined);
       const fact = (label, value) =>
         value === null ? "" : `<div><span>${esc(label)}</span><b>${value}</b></div>`;
       const has = (value) => value !== null && value !== undefined;
+      // `share` since the self-tuning; `forecast_share` from an older backend.
+      const shareNow = has(a.share) ? a.share : a.forecast_share;
       const facts = [
         fact(t.sun_expected, num(sun) === null ? null : `${this._number(num(sun), 1)} kWh`),
         fact(t.grid_until, has(a.grid_charge_until) ? `${this._number(a.grid_charge_until, 0)} %` : null),
@@ -780,11 +848,18 @@
         fact(t.sun_need, has(a.need_kwh) ? `${this._number(a.need_kwh, 1)} kWh` : null),
         fact(t.sun_capacity, has(a.capacity_kwh) ? `${this._number(a.capacity_kwh, 1)} kWh` : null),
         fact(t.sun_needed_by, a.needed_by ? esc(this._dayTime(a.needed_by)) : null),
-        fact(t.sun_share, has(a.forecast_share)
-          ? `${this._number(a.forecast_share * 100, 0)} % <span class="muted">(${esc(
-              a.forecast_share_learned
-                ? t.sun_share_learned.replace("{days}", a.forecast_days)
-                : t.sun_share_default)})</span>`
+        fact(t.sun_share, has(shareNow)
+          ? `${this._number(shareNow * 100, 0)} % <span class="muted">(${esc(
+              a.share_source === "tuned"
+                ? t.sun_share_tuned.replace("{nights}", a.tuned_nights)
+                : a.forecast_share_learned
+                  ? t.sun_share_learned.replace("{days}", a.forecast_days)
+                  : t.sun_share_default)})</span>`
+          : null),
+        // In shadow and on: what the self-tuning would count on instead.
+        fact(t.sun_tuned, mode !== "auto" && has(a.tuned_share)
+          ? `${this._number(a.tuned_share * 100, 0)} % <span class="muted">(${esc(
+              t["sun_tuned_level_" + a.tuned_level] || "")})</span>`
           : null),
       ].join("");
 

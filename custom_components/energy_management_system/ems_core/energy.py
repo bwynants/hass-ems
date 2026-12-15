@@ -92,6 +92,21 @@ def actual_amps(app: ApplianceInput) -> float:
     return app.min_amps if app.min_amps is not None else DEFAULT_MIN_AMPS
 
 
+def draw_ahead_amps(appliances: list[ApplianceInput]) -> dict[str, float]:
+    """Per appliance: the amps the managed appliances served before it draw.
+
+    That part of the gross surplus is not on offer to it. Appliances are
+    served in priority order (lower number first, the given order on a tie).
+    """
+    ahead: dict[str, float] = {}
+    taken = 0.0
+    for app in sorted(appliances, key=lambda a: a.priority):
+        ahead[app.uid] = taken
+        if app.mode != MODE_UNMANAGED and app.entity_on:
+            taken += actual_amps(app)
+    return ahead
+
+
 def managed_consumption_amps(appliances: list[ApplianceInput]) -> float:
     """Sum the amps managed, switched-on appliances are currently drawing.
 

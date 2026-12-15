@@ -1207,6 +1207,49 @@ def test_force_charge_pure_rule():
     assert effective_mode(unmanaged) == MODE_UNMANAGED
 
 
+def test_charge_once_drives_the_appliance_as_forced():
+    # Importing (surplus -3 A): full_solar would stay off; the one-off charge
+    # runs it on grid power, and scales it like `forced`.
+    app = _app(mode=MODE_FULL_SOLAR, has_fixed_amps=True, fixed_amps_value=6,
+               max_amps=16, charge_once=True)
+    assert effective_mode(app) == MODE_FORCED
+    res = optimize([app], {}, excess_amps=-3.0, peak_amps=20.0, energy=_energy(), now=T0)
+    assert res.active == ["a"]
+    assert res.fixed_amps_commands[0].value == 16.0
+    # It is not the car-SoC rule: the force-charging flag stays off.
+    assert res.forced == []
+    assert res.decisions[0].reason in ("charge_once", "peak_limited")
+    assert res.decisions[0].mode == MODE_FORCED
+
+
+def test_charge_once_still_obeys_the_peak_limit():
+    # 2 A of room under the limit: a 6 A appliance cannot start.
+    app = _app(mode=MODE_PARTIAL_SOLAR, charge_once=True)
+    res = optimize([app], {}, excess_amps=0.0, peak_amps=2.0, energy=_energy(), now=T0)
+    assert res.active == []
+    assert res.decisions[0].reason == "peak_blocked"
+
+
+def test_charge_once_never_overrides_unmanaged():
+    app = _app(mode=MODE_UNMANAGED, charge_once=True, entity_on=False)
+    assert effective_mode(app) == MODE_UNMANAGED
+    res = optimize([app], {}, excess_amps=-3.0, peak_amps=20.0, energy=_energy(), now=T0)
+    assert res.active == []
+    assert res.decisions[0].reason == "unmanaged"
+
+
+def test_charge_once_ignores_the_sun_hold_back():
+    # An off_peak car over its grid-charge limit, at night: held back. With
+    # a one-off charge it charges anyway.
+    night = _energy(off_peak=True)
+    car = dict(mode=MODE_OFF_PEAK, soc=70.0, grid_soc_limit=55.0)
+    res = optimize([_app(**car)], {}, excess_amps=0.0, peak_amps=20.0, energy=night, now=T0)
+    assert res.active == []
+    res = optimize([_app(**car, charge_once=True)], {}, excess_amps=0.0, peak_amps=20.0,
+                   energy=night, now=T0)
+    assert res.active == ["a"]
+
+
 def test_force_charge_partial_solar_runs_on_grid():
     # Importing (surplus -3 A): partial_solar would stay off, but the car is
     # plugged in below its threshold -> driven as forced, charges from the grid.

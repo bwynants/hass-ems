@@ -1,6 +1,8 @@
 """Tests for the learned hour profiles and the sun hold-back calculation."""
 from datetime import datetime, timedelta, timezone, date
 
+import pytest
+
 from ems_core import HourProfile, holdback
 from ems_core.optimizer import optimize
 from ems_core.models import ApplianceInput, ApplianceState, EnergyInput
@@ -213,7 +215,8 @@ def test_review_notes_the_plan_once_and_sums_what_the_sun_offered():
     for _ in range(360):                                         # one hour at 3 kW
         review.note_sun(TUE, 3.0, 10)
     row = review.summary(0.10)[0]
-    assert row == {"day": "2026-12-08", "car": "Megane", "planned_kwh": 15.0, "offered_kwh": 3.0,
+    assert row == {"day": "2026-12-08", "car": "Megane", "share": None,
+                   "planned_kwh": 15.0, "offered_kwh": 3.0,
                    "covered_kwh": 3.0, "short_kwh": 12.0, "saving": 0.3}
 
 
@@ -229,11 +232,34 @@ def test_review_keeps_the_car_across_a_save():
     assert old.summary(0.10)[0]["car"] is None
 
 
-def test_review_without_a_holdback_plans_nothing_and_keeps_thirty_days():
+def test_a_night_charged_once_is_left_out_of_the_review_and_the_tuning():
+    review = holdback.HoldbackReview()
+    review.note_start(TUE, need_kwh=18.0, raw_kwh=20.0, habit=0.9, share=0.7, car="Megane")
+    review.note_night(TUE, 55.0, 55.0, 80.0, 60.0, car="Megane")
+    assert review.days[TUE.isoformat()]["planned"] == 15.0
+    # A one-off charge in that night: what was noted goes, nothing is added.
+    review.note_override(TUE)
+    review.note_start(TUE, 18.0, 20.0, 0.9, 0.7, car="Megane")
+    review.note_night(TUE, 70.0, 55.0, 80.0, 60.0, car="Megane")
+    record = review.days[TUE.isoformat()]
+    assert record["skipped"] is True
+    assert record["planned"] is None and record["need"] is None
+    for _ in range(360):
+        review.note_sun(TUE, 3.0, 10)
+    row = review.summary(0.10)[0]
+    assert (row["planned_kwh"], row["short_kwh"], row["saving"]) == (0.0, 0.0, 0.0)
+    assert review.nights(TUE + timedelta(days=1)) == []
+    # It stays left out across a save.
+    restored = holdback.HoldbackReview.from_dict(review.to_dict())
+    restored.note_night(TUE, 70.0, 55.0, 80.0, 60.0)
+    assert restored.days[TUE.isoformat()]["planned"] is None
+
+
+def test_review_without_a_holdback_plans_nothing_and_keeps_ninety_days():
     review = holdback.HoldbackReview()
     review.note_night(TUE, 80.0, 80.0, 80.0, 60.0)               # limit at the target
     assert review.summary(0.1)[0]["planned_kwh"] == 0.0
-    for i in range(40):
+    for i in range(100):
         review.note_sun(TUE + timedelta(days=i), 1.0, 10)
     assert len(review.days) == holdback.REVIEW_DAYS
     restored = holdback.HoldbackReview.from_dict(review.to_dict())
@@ -309,3 +335,118 @@ def test_unknown_soc_never_holds_back_and_forced_ignores_the_limit():
     # The car-SoC force rule wins over the hold-back.
     res, d = _decide(_car(soc=20.0, grid_soc_limit=10.0, force_charge_below_soc=30.0))
     assert res.active == ["car"] and d.reason in ("soc_forced", "peak_limited")
+
+
+# ---- working days and days off ----------------------------------------------
+
+def _learn_week(profile, start, weeks, value_of, workday_of):
+    """Feed whole hours for ``weeks`` weeks from Monday ``start``."""
+    for day in range(7 * weeks):
+        for hour in (10, 12):
+            moment = start.replace(hour=hour) + timedelta(days=day)
+            for i in range(360):
+                profile.observe(moment + timedelta(seconds=10 * i),
+                                value_of(moment), 10, workday_of(moment))
+    profile.observe(start + timedelta(days=7 * weeks), None, 10)
+
+
+def test_profile_learns_which_weekdays_are_working_days():
+    p = HourProfile()
+    # A four-day week: Friday to Sunday at home.
+    _learn_week(p, MON, 3, lambda m: 0.0 if m.weekday() < 4 else 1.0,
+                lambda m: m.weekday() < 4)
+    assert p.usually_workday(1) is True and p.usually_workday(4) is False
+    assert HourProfile().usually_workday(1) is None
+    # An ordinary Tuesday and an ordinary Friday: the weekday's own habit.
+    assert p.expect(1, 12, workday=True) == 0.0
+    assert p.expect(4, 12, workday=False) == 1.0
+    # Without a word from the sensor nothing changes.
+    assert p.expect(1, 12) == 0.0
+
+
+def test_a_holiday_on_a_working_weekday_goes_like_a_day_off_and_the_reverse():
+    p = HourProfile()
+    _learn_week(p, MON, 3, lambda m: 0.0 if m.weekday() < 4 else 1.0,
+                lambda m: m.weekday() < 4)
+    assert p.expect(1, 12, workday=False) == 1.0        # a public holiday on a Tuesday
+    assert p.expect(5, 12, workday=True) == 0.0         # a working Saturday
+
+
+def test_a_weekday_not_seen_yet_takes_its_kind_of_day_before_the_calendar():
+    p = HourProfile()
+    # Only Monday and Saturday seen, each twice.
+    for week in range(2):
+        for day, value, workday in ((0, 0.2, True), (5, 0.9, False)):
+            moment = MON.replace(hour=12) + timedelta(days=day + 7 * week)
+            for i in range(360):
+                p.observe(moment + timedelta(seconds=10 * i), value, 10, workday)
+    p.observe(MON + timedelta(days=21), None, 10)
+    assert p.expect(4, 12, workday=False) == pytest.approx(0.9)   # a Friday off, never seen
+    assert p.expect(4, 12) == pytest.approx(0.2)                  # by the calendar: a weekday
+
+
+def test_profile_with_working_days_survives_a_save_and_old_profiles_load():
+    p = HourProfile()
+    _learn_week(p, MON, 3, lambda m: 0.0 if m.weekday() < 4 else 1.0,
+                lambda m: m.weekday() < 4)
+    restored = HourProfile.from_dict(p.to_dict())
+    assert restored.kinds == p.kinds and restored.buckets == p.buckets
+    assert restored.expect(1, 12, workday=False) == 1.0
+    old = HourProfile.from_dict({"buckets": {"1:12": [0.4, 3]}})
+    assert old.kinds == {} and old.expect(1, 12, workday=False) == 0.4
+    # The two kinds of day are not weekdays: they do not count as learned hours.
+    assert HourProfile.from_dict({"buckets": {"7:12": [0.4, 3]}}).learned_hours == 0
+
+
+def test_expected_sun_treats_a_holiday_as_a_day_off():
+    house, presence = HourProfile(), HourProfile()
+    _learn_week(house, MON, 3, lambda m: 500.0, lambda m: m.weekday() < 4)
+    _learn_week(presence, MON, 3, lambda m: 0.0 if m.weekday() < 4 else 1.0,
+                lambda m: m.weekday() < 4)
+    tuesday = date(2026, 12, 29)
+    night = datetime(2026, 12, 28, 23, 0, tzinfo=TZ)
+    solar = _forecast(tuesday, {12: 3.5})
+    args = (night, holdback.horizon_end(night), solar, house, presence, 1.4, 3.7)
+    # An ordinary Tuesday: the car is at work, nothing is expected.
+    assert holdback.expected_sun(*args, caution=1.0).kwh == 0.0
+    assert holdback.expected_sun(*args, caution=1.0, workdays={tuesday: True}).kwh == 0.0
+    # The sensor says it is a holiday: the car is expected to be home.
+    est = holdback.expected_sun(*args, caution=1.0, workdays={tuesday: False})
+    assert est.kwh == pytest.approx(3.0) and est.habit == pytest.approx(1.0)
+
+
+# ---- a habit per car ---------------------------------------------------------
+
+def test_a_cars_own_habit_stands_over_the_chargers_where_it_is_known():
+    from ems_core import LayeredProfile
+    charger, megane = HourProfile(), HourProfile()
+    charger.buckets[(1, 12)] = [1.0, 4]            # some car is always there on Tuesday noon
+    charger.buckets[(1, 15)] = [1.0, 4]
+    megane.buckets[(1, 12)] = [0.0, 4]             # but never the Megane
+    layered = LayeredProfile(megane, charger)
+    assert layered.expect(1, 12) == 0.0
+    # The Megane has no figure for 15h on any day yet: the charger's stands in.
+    assert layered.expect(1, 15) == 1.0
+    # Nothing known anywhere.
+    assert LayeredProfile(HourProfile(), None).expect(1, 12) is None
+    assert LayeredProfile(HourProfile(), HourProfile()).expect(1, 12) is None
+
+
+def test_expected_sun_uses_the_connected_cars_habit():
+    from ems_core import LayeredProfile
+    charger, x1, megane = HourProfile(), HourProfile(), HourProfile()
+    for hour in range(24):
+        charger.buckets[(1, hour)] = [1.0, 4]      # one of the two is always plugged in
+        x1.buckets[(1, hour)] = [1.0 if hour < 12 else 0.0, 4]
+        megane.buckets[(1, hour)] = [0.0 if hour < 12 else 1.0, 4]
+    night = MON.replace(hour=23)
+    solar = _forecast(TUE, {10: 3.5, 11: 3.5, 12: 3.5, 13: 3.5})
+    args = (night, holdback.horizon_end(night), solar, _flat(500.0))
+
+    def estimate(presence):
+        return holdback.expected_sun(*args, presence, 1.4, 3.7, caution=1.0)
+
+    assert estimate(charger).kwh == pytest.approx(12.0)
+    assert estimate(LayeredProfile(x1, charger)).kwh == pytest.approx(6.0)
+    assert estimate(LayeredProfile(x1, charger)).habit == pytest.approx(0.5)
+    assert estimate(LayeredProfile(megane, charger)).kwh == pytest.approx(6.0)

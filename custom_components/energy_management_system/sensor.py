@@ -222,6 +222,21 @@ class ExpectedSunSensor(EMSApplianceEntity, SensorEntity):
             "forecast_share": plan["forecast_share"],
             "forecast_share_learned": plan["forecast_share_learned"],
             "forecast_days": plan["forecast_days"],
+            # The share really in use and where it comes from (`default`,
+            # `forecast` or `tuned`), and what the self-tuning uses or would
+            # use for the connected car on a day like the coming one.
+            "share": plan["share"],
+            "share_source": plan["share_source"],
+            "tuning": plan["tuning"],
+            "tuned_share": plan["tuned_share"],
+            "tuned_level": plan["tuned_level"],
+            "tuned_nights": plan["tuned_nights"],
+            "habit": plan["habit"],
+            # Whose habit that is: the connected car's name, or empty for
+            # the charger's (any car plugged in).
+            "habit_of": plan["habit_of"],
+            # The coming days as the workday sensor has them (empty without one).
+            "workdays": plan["workdays"],
             "hours": plan["hours"],
             "review": plan["review"],
         }

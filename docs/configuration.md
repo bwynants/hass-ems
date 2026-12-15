@@ -18,6 +18,7 @@
 | `house_load_sensor` | ❌ | Entity ID of your house load sensor (W) |
 | `grid_export_sensor` | ❌ | Entity ID of your net grid power sensor (W), **import positive / export negative**. The exported (negative) part is used as the surplus budget |
 | `peak_tariff_sensor` | ❌ | Binary sensor — `on` during **peak**-tariff hours (off ⇒ off-peak). Leave it unset on a single tariff: the `off_peak` mode is then not offered, see [A single tariff](modes.md#a-single-tariff). An unavailable sensor keeps its last value for 15 minutes, then counts as peak. A change of period is acted on once it has been read for 30 seconds, so a sensor that flips for a moment during a restart or reload does not switch a night charge off |
+| `workday_sensor` | ❌ | Binary sensor of Home Assistant's Workday integration — `on` on a working day. Used by the [sun hold-back](sun-holdback.md#working-days-and-holidays) to know about public holidays and days off. Without it nothing changes |
 | `voltage` | ❌ | Grid voltage in Volts (default: `230`) |
 | `demand_power_current_peak_sensor` | ❌ | Sensor with the running average power over the current 15-min quarter (kW/W). Enables the quarterly-demand feature |
 | `demand_power_consumed_sensor` | ❌ | Current power-consumption sensor, used to project demand to the quarter's end |
