@@ -29,7 +29,7 @@ A contract with one price around the clock has no cheap period, so there is noth
 
 - `off_peak` is not offered in the `Mode` select or on the card.
 - An appliance that still has `off_peak` stored is run as `partial_solar`, so it never charges from the grid on its own. A repairs issue asks you to choose another mode; the stored mode comes back when a tariff sensor is configured.
-- The off-peak import and export prices are not used, and the sun hold-back, which only acts in `off_peak`, does nothing.
+- The off-peak import and export prices are not used.
 - Peak protection is the same as with two tariffs.
 
 To charge when the sun covers enough of it, use `partial_solar`. Its threshold (`partial_min_excess_amps`) sets how much grid power you accept with the sun: a 9 A appliance with a threshold of 4 A starts when the sun covers 4 A and takes the other 5 A from the grid. Each kWh then costs (5 × import price + 4 × export compensation) / 9. A higher threshold makes the mix cheaper and the appliance run less often.
@@ -91,12 +91,11 @@ Two settings go with it:
 - **It survives a restart.** The request, and when the charge started, are kept. The five minutes of drawing nothing count again from zero.
 - **Not for `unmanaged`.** EMS would switch such an appliance on and not off again, so the select stays `off`.
 - **"Off-peak" is the tariff sensor.** The rule that treats the peak window as the cheap one when its price is lower (dynamic tariffs) does not start a `next_off_peak` charge.
-- **The [sun hold-back](sun-holdback.md) is ignored** while the charge runs. A night in which a car was charged once is left out of the hold-back's review and self-tuning.
 - **For automations**: `select.select_option` on `select.<name>_charge_once`. Its `phase` attribute reads `idle`, `waiting`, `active` or `paused`.
 
 ## Electric cars: several cars at one charger
 
-When two cars share a charger, the state-of-charge sensor and the capacity sensor are usually template sensors that follow whichever car is plugged in. Give the appliance a third one, the `ev_car_sensor`, whose state is the name of that car:
+When two cars share a charger, the state-of-charge sensor is usually a template sensor that follows whichever car is plugged in. Give the appliance a second one, the `ev_car_sensor`, whose state is the name of that car:
 
 ```yaml
 template:
@@ -108,14 +107,10 @@ template:
           {% else %}{{ none }}{% endif %}
 ```
 
-- **The name is shown** in the status sensor's `car` attribute, on the dashboard card, in the decision log and in the sun hold-back's daily review.
+- **The name is shown** in the status sensor's `car` attribute, on the dashboard card and in the decision log.
 - **Another name is another car.** What EMS learnt about the previous car is dropped: the state of charge it was holding over a sensor dropout, how far the car charged under its setpoint, and the *not consuming* timer. This also covers the cable moving from one car to the other so quickly that the charger never reports "not connected".
 - **A dropout is not a swap.** While something stays plugged in and the sensor reads `unknown`, the last known car is kept.
-- **Nothing is decided on the name.** Use the same conditions in the three template sensors, so they change together.
-
-## Electric cars: leaving room for tomorrow's sun
-
-In `off_peak` mode a car is normally filled from the grid overnight. The optional [sun hold-back](sun-holdback.md) stops the night charge earlier when tomorrow's sun is expected to deliver the rest.
+- **Nothing is decided on the name.** Use the same conditions in both template sensors, so they change together.
 
 ## Why is it on or off?
 

@@ -1,22 +1,22 @@
 """How well the solar forecast has matched this roof — pure.
 
-The sun hold-back decides at night on tomorrow's forecast. A forecast is
-wrong in its own way per installation: one runs steadily high, another is
+Whoever plans on tomorrow's forecast has to know how far to trust it. A
+forecast is wrong in its own way per installation: one runs steadily high, another is
 right on clear days and far off on broken cloud. Instead of one fixed
 discount for everybody, this module keeps, per day, the forecast as it stood
 before that day's sun came up and what the panels then really produced, and
 derives from those days the share of a forecast that can be counted on.
 
 That share is a low quantile of "produced ÷ forecast", not the middle: the
-hold-back errs on the side of a full car, so it plans on what the sun
-delivered on most days, not on the average day. It is never more than the
+planning errs on the cautious side, so it counts on what the sun delivered
+on most days, not on the average day. It is never more than the
 forecast itself, and until enough days are known it is the fixed default.
 """
 from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta, timezone
 
-from .holdback import DEFAULT_CAUTION
+from .forecast import DEFAULT_CAUTION
 
 # Days of history kept.
 KEEP_DAYS = 45

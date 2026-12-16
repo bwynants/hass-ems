@@ -31,7 +31,7 @@
           "house_load_sensor": "Optionele sensor die het totale huisverbruik in watt rapporteert.",
           "grid_export_sensor": "Optionele sensor voor het netto netvermogen (watt): positief bij afname, negatief bij injectie. Het geïnjecteerde (negatieve) deel wordt het overschotbudget; krijgt voorrang op de schatting zon min huisverbruik.",
           "peak_tariff_sensor": "Binaire sensor die aan is tijdens piekuren. Leeg laten als je contract een enkelvoudig tarief heeft: de modus Daltarief wordt dan niet aangeboden en de dalprijzen worden niet gebruikt.",
-          "workday_sensor": "Optionele binaire sensor van de Werkdag-integratie (aan = werkdag). De zon-reservering weet dan dat het morgen een feestdag of een vrije dag is, en verwacht dat het huis en de auto zich gedragen zoals op een vrije dag.",
+          "workday_sensor": "Optionele binaire sensor van de Werkdag-integratie (aan = werkdag). EMS weet dan dat een dag een feestdag of een vrije dag is, en verwacht dat het huis zich gedraagt zoals op een vrije dag.",
           "voltage": "Spanning (of een getalentiteit) om watt naar ampère om te rekenen. Standaard 230 V.",
           "demand_power_current_peak_sensor": "Sensor met het lopende gemiddelde vermogen over het huidige kwartier van 15 minuten. Activeert de kwartiervermogen-sensoren.",
           "demand_power_consumed_sensor": "Sensor met het huidige verbruik, gebruikt om de afname tot het einde van het kwartier te voorspellen.",
@@ -85,7 +85,7 @@
           "house_load_sensor": "Optionele sensor die het totale huisverbruik in watt rapporteert.",
           "grid_export_sensor": "Optionele sensor voor het netto netvermogen (watt): positief bij afname, negatief bij injectie. Het geïnjecteerde (negatieve) deel wordt het overschotbudget; krijgt voorrang op de schatting zon min huisverbruik.",
           "peak_tariff_sensor": "Binaire sensor die aan is tijdens piekuren. Leeg laten als je contract een enkelvoudig tarief heeft: de modus Daltarief wordt dan niet aangeboden en de dalprijzen worden niet gebruikt.",
-          "workday_sensor": "Optionele binaire sensor van de Werkdag-integratie (aan = werkdag). De zon-reservering weet dan dat het morgen een feestdag of een vrije dag is, en verwacht dat het huis en de auto zich gedragen zoals op een vrije dag.",
+          "workday_sensor": "Optionele binaire sensor van de Werkdag-integratie (aan = werkdag). EMS weet dan dat een dag een feestdag of een vrije dag is, en verwacht dat het huis zich gedraagt zoals op een vrije dag.",
           "voltage": "Spanning (of een getalentiteit) om watt naar ampère om te rekenen. Standaard 230 V.",
           "demand_power_current_peak_sensor": "Sensor met het lopende gemiddelde vermogen over het huidige kwartier van 15 minuten. Activeert de kwartiervermogen-sensoren.",
           "demand_power_consumed_sensor": "Sensor met het huidige verbruik, gebruikt om de afname tot het einde van het kwartier te voorspellen.",
@@ -128,9 +128,6 @@
             "connected_sensor": "Verbonden-sensor",
             "ev_soc_sensor": "Laadtoestand-sensor van de auto (SoC)",
             "ev_car_sensor": "Sensor aangesloten auto",
-            "battery_capacity_kwh": "Batterijcapaciteit auto (kWh)",
-            "battery_capacity_sensor": "Sensor batterijcapaciteit auto",
-            "needed_by": "Auto nodig tegen",
             "hysteresis_on_off_seconds": "Aan/uit-hysteresis (seconden)",
             "averaging_window_seconds": "Middelingsvenster (seconden)"
           },
@@ -146,9 +143,6 @@
             "connected_sensor": "Optionele binaire sensor; het apparaat wordt overgeslagen zolang die uit is.",
             "ev_soc_sensor": "Optioneel. Sensor met de laadtoestand (%) van de auto aan deze lader. Zodra ingesteld is het apparaat een laadpaal: is de auto aangesloten (verbonden-sensor aan) en zit de laadtoestand onder de drempel 'Geforceerd laden onder', dan laadt hij van het net zoals in de modus Altijd aan (piekbeveiliging blijft gelden). Een onbekende/onbeschikbare SoC forceert nooit.",
             "ev_car_sensor": "Optioneel, voor een lader die meerdere auto's bedient. Een entiteit waarvan de toestand de naam is van de aangesloten auto (een template-sensor of een input_select). EMS toont de naam bij de status van het apparaat en behandelt een andere naam als een andere auto: wat het over de vorige auto geleerd had (de vastgehouden laadtoestand, hoeveel hij onder zijn instelwaarde laadt) vervalt, ook als de lader tussendoor nooit \"niet verbonden\" meldde.",
-            "battery_capacity_kwh": "Voor de zon-reservering: de bruikbare capaciteit van de batterij van de auto. Zonder deze waarde (of de sensor hieronder) heeft de reservering geen plan.",
-            "battery_capacity_sensor": "Optioneel, voor een lader die meerdere auto's bedient: een entiteit met de capaciteit (kWh) van de aangesloten auto. Wordt gebruikt in plaats van het getal hierboven wanneer ze een waarde heeft.",
-            "needed_by": "Optioneel. Een datum-tijd- of tijd-helper (of een tijdstempelsensor) met het moment waarop de auto het laaddoel moet hebben bereikt. Op zon na dat moment wordt niet gerekend; een tijd zonder datum betekent het eerstvolgende moment.",
             "hysteresis_on_off_seconds": "Minimale tijd dat een aan/uit-toestand wordt vastgehouden voordat die mag wijzigen, om snel schakelen te voorkomen.",
             "averaging_window_seconds": "Venster waarover het overschotvermogen wordt gemiddeld."
           }
@@ -169,9 +163,6 @@
             "connected_sensor": "Verbonden-sensor",
             "ev_soc_sensor": "Laadtoestand-sensor van de auto (SoC)",
             "ev_car_sensor": "Sensor aangesloten auto",
-            "battery_capacity_kwh": "Batterijcapaciteit auto (kWh)",
-            "battery_capacity_sensor": "Sensor batterijcapaciteit auto",
-            "needed_by": "Auto nodig tegen",
             "hysteresis_on_off_seconds": "Aan/uit-hysteresis (seconden)",
             "averaging_window_seconds": "Middelingsvenster (seconden)"
           },
@@ -187,9 +178,6 @@
             "connected_sensor": "Optionele binaire sensor; het apparaat wordt overgeslagen zolang die uit is.",
             "ev_soc_sensor": "Optioneel. Sensor met de laadtoestand (%) van de auto aan deze lader. Zodra ingesteld is het apparaat een laadpaal: is de auto aangesloten (verbonden-sensor aan) en zit de laadtoestand onder de drempel 'Geforceerd laden onder', dan laadt hij van het net zoals in de modus Altijd aan (piekbeveiliging blijft gelden). Een onbekende/onbeschikbare SoC forceert nooit.",
             "ev_car_sensor": "Optioneel, voor een lader die meerdere auto's bedient. Een entiteit waarvan de toestand de naam is van de aangesloten auto (een template-sensor of een input_select). EMS toont de naam bij de status van het apparaat en behandelt een andere naam als een andere auto: wat het over de vorige auto geleerd had (de vastgehouden laadtoestand, hoeveel hij onder zijn instelwaarde laadt) vervalt, ook als de lader tussendoor nooit \"niet verbonden\" meldde.",
-            "battery_capacity_kwh": "Voor de zon-reservering: de bruikbare capaciteit van de batterij van de auto. Zonder deze waarde (of de sensor hieronder) heeft de reservering geen plan.",
-            "battery_capacity_sensor": "Optioneel, voor een lader die meerdere auto's bedient: een entiteit met de capaciteit (kWh) van de aangesloten auto. Wordt gebruikt in plaats van het getal hierboven wanneer ze een waarde heeft.",
-            "needed_by": "Optioneel. Een datum-tijd- of tijd-helper (of een tijdstempelsensor) met het moment waarop de auto het laaddoel moet hebben bereikt. Op zon na dat moment wordt niet gerekend; een tijd zonder datum betekent het eerstvolgende moment.",
             "hysteresis_on_off_seconds": "Minimale tijd dat een aan/uit-toestand wordt vastgehouden voordat die mag wijzigen, om snel schakelen te voorkomen.",
             "averaging_window_seconds": "Venster waarover het overschotvermogen wordt gemiddeld."
           }
@@ -266,7 +254,6 @@
           "peak_blocked": "Uit – geen ruimte onder de pieklimiet",
           "peak_shed": "Uit – afgeschakeld voor de piek",
           "peak_lockout": "Uit – afgeschakeld voor de piek tot het volgende kwartier",
-          "sun_holdback": "Uit – wacht op de zon van morgen",
           "measurement_lost": "Netmeting weg – op minimum gehouden, niets gestart",
           "critical_throttle": "Aan – kwartiervermogen kritiek, naar minimum",
           "critical_off": "Uit – kwartiervermogen kritiek"
@@ -310,9 +297,6 @@
       },
       "peak_ceiling": {
         "name": "Ruimte onder de maandpiek"
-      },
-      "expected_sun": {
-        "name": "Verwachte zon voor de auto"
       }
     },
     "binary_sensor": {
@@ -387,23 +371,11 @@
             "name": "Gestart om"
           }
         }
-      },
-      "sun_holdback": {
-        "name": "Zon-reservering",
-        "state": {
-          "off": "Uit",
-          "shadow": "Simulatie",
-          "on": "Aan",
-          "auto": "Aan – zelflerend"
-        }
       }
     },
     "number": {
       "force_charge_below_soc": {
         "name": "Geforceerd laden onder"
-      },
-      "charge_target_soc": {
-        "name": "Laaddoel"
       },
       "charge_once_soc": {
         "name": "Eenmalig laden tot"

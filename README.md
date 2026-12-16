@@ -19,7 +19,6 @@ A Home Assistant custom integration (**EMS**) that switches and throttles househ
 - **Off-peak awareness.** `off_peak` appliances run freely in the cheap tariff period and on a worthwhile surplus otherwise.
 - **Electric cars.** Force-charge a plugged-in car below a chosen state of charge, and get a warning when a car should be charging but is not.
 - **Charge once.** One charge on grid power, now or at the next off-peak period, after which the appliance returns to its mode by itself.
-- **Sun hold-back.** Optionally stops the night charge early when tomorrow's sun is expected to deliver the rest; it runs in shadow first, and can tune itself per car on the nights it has reviewed.
 - **Safe on bad data.** EMS waits for its sensors after a restart, holds appliances at their minimum when the meter disappears, and checks that its commands were carried out.
 
 ## Requirements
@@ -71,7 +70,6 @@ After installing, go to **Settings → Devices & Services → Add Integration** 
 | [Configuration](docs/configuration.md) | Every set-up field, adding appliances, how the surplus is calculated |
 | [Runtime modes](docs/modes.md) | What each mode does, the rules they share, force-charging a car |
 | [Peak protection](docs/peak-protection.md) | The capacity tariff: limits, throttling, shedding, warnings |
-| [Sun hold-back](docs/sun-holdback.md) | Leaving room in the car for tomorrow's sun: set-up, what it works out, the shadow review |
 | [Entities](docs/entities.md) | Every entity EMS creates, per appliance and EMS-wide |
 | [Dashboard card](docs/dashboard-card.md) | The built-in card and its options |
 | [Blueprints](docs/blueprints.md) | Ready-made automations: peak announcement, problem warning |

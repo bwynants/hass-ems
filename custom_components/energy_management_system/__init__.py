@@ -31,11 +31,20 @@ _MIGRATED_ENTRIES: set[str] = set()
 _CONDITIONAL_APPLIANCE_ENTITIES = (
     (CONF_EV_SOC_SENSOR, "number", "force_charge_below_soc"),
     (CONF_EV_SOC_SENSOR, "binary_sensor", "force_charging"),
-    (CONF_EV_SOC_SENSOR, "select", "sun_holdback"),
-    (CONF_EV_SOC_SENSOR, "number", "charge_target_soc"),
     (CONF_EV_SOC_SENSOR, "number", "charge_once_soc"),
-    (CONF_EV_SOC_SENSOR, "sensor", "expected_sun"),
     (CONF_POWER_SENSOR, "binary_sensor", "not_consuming"),
+)
+
+# Left behind by the removed sun hold-back: its per-appliance entities
+# (domain, unique_id suffix) and the keys it kept in the appliance subentries.
+_REMOVED_APPLIANCE_ENTITIES = (
+    ("select", "sun_holdback"),
+    ("number", "charge_target_soc"),
+    ("sensor", "expected_sun"),
+)
+_REMOVED_APPLIANCE_KEYS = (
+    "sun_holdback", "charge_target_soc",
+    "battery_capacity_kwh", "battery_capacity_sensor", "needed_by",
 )
 
 # Dedicated debug log file, written to the HA config dir so it can be read
@@ -189,6 +198,32 @@ def _cleanup_conditional_appliance_entities(hass: HomeAssistant, entry: ConfigEn
                 ent_reg.async_remove(entity_id)
 
 
+def _cleanup_removed_appliance_features(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Drop what the removed sun hold-back left behind, per appliance.
+
+    Its entities would linger as unavailable rows in the registry, and its
+    settings as dead keys in the subentry. Runs before the update listener is
+    registered, so rewriting a subentry does not reload the entry. A second
+    run finds nothing to do.
+    """
+    ent_reg = er.async_get(hass)
+    for subentry in list(entry.subentries.values()):
+        if subentry.subentry_type != SUBENTRY_TYPE_APPLIANCE:
+            continue
+        for domain, suffix in _REMOVED_APPLIANCE_ENTITIES:
+            unique_id = f"{DOMAIN}_{subentry.subentry_id}_{suffix}"
+            entity_id = ent_reg.async_get_entity_id(domain, DOMAIN, unique_id)
+            if entity_id:
+                _PKG_LOGGER.info("Removing %s (feature removed)", entity_id)
+                ent_reg.async_remove(entity_id)
+        if any(key in subentry.data for key in _REMOVED_APPLIANCE_KEYS):
+            data = {
+                key: value for key, value in subentry.data.items()
+                if key not in _REMOVED_APPLIANCE_KEYS
+            }
+            hass.config_entries.async_update_subentry(entry, subentry, data=data)
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Optional per-cycle debug log to ems_debug.log — opt-in (off by default),
     # set up off the event loop (file open blocks).
@@ -204,6 +239,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # so a reload doesn't re-scan the registry.
     if entry.entry_id not in _MIGRATED_ENTRIES:
         _cleanup_stale_entities(hass, entry)
+        _cleanup_removed_appliance_features(hass, entry)
         _MIGRATED_ENTRIES.add(entry.entry_id)
     # Not a one-time migration: a reconfigure that clears the SoC or power
     # sensor reloads the entry, and that reload must drop the orphaned entities.
@@ -217,7 +253,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     coordinator = SolarApplianceCoordinator(hass, entry)
     coordinator.demand_coordinator = demand_coordinator
-    # Sun hold-back: restore the learned profiles before the first cycle.
+    # The learned house load and forecast accuracy: restored before the first cycle.
     coordinator.sun = SunPlanner(hass, entry.entry_id)
     await coordinator.sun.async_load()
     # Optional cycle recording for the replay tests — opt-in, and opened off

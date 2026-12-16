@@ -56,3 +56,43 @@ async def test_unmanaged_appliance_is_never_commanded(hass, freezer, calls):
     set_power(hass, GRID, 9000)
     await run_cycles(hass, freezer, calls, 3)
     assert calls.all == []
+
+
+async def test_setup_clears_what_the_removed_sun_hold_back_left_behind(hass, calls):
+    from homeassistant.helpers import entity_registry as er
+
+    set_sources(hass)
+    hass.states.async_set("sensor.car_battery", "60")
+    entry = make_entry(
+        "forced", ev_soc_sensor="sensor.car_battery", sun_holdback="shadow",
+        charge_target_soc=80, battery_capacity_kwh=60.0,
+        battery_capacity_sensor="sensor.capacity", needed_by="input_datetime.needed",
+    )
+    entry.add_to_hass(hass)
+    (uid,) = entry.subentries
+    registry = er.async_get(hass)
+    domain = "energy_management_system"
+    for platform, suffix in (
+        ("select", "sun_holdback"), ("number", "charge_target_soc"), ("sensor", "expected_sun"),
+    ):
+        registry.async_get_or_create(
+            platform, domain, f"{domain}_{uid}_{suffix}",
+            config_entry=entry, config_subentry_id=uid,
+        )
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    for platform, suffix in (
+        ("select", "sun_holdback"), ("number", "charge_target_soc"), ("sensor", "expected_sun"),
+    ):
+        assert registry.async_get_entity_id(platform, domain, f"{domain}_{uid}_{suffix}") is None
+    data = entry.subentries[uid].data
+    for key in ("sun_holdback", "charge_target_soc", "battery_capacity_kwh",
+                "battery_capacity_sensor", "needed_by"):
+        assert key not in data
+    # What still exists is left alone.
+    assert data["ev_soc_sensor"] == "sensor.car_battery"
+    assert registry.async_get_entity_id(
+        "number", domain, f"{domain}_{uid}_force_charge_below_soc"
+    )

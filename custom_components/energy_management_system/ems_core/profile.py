@@ -1,9 +1,9 @@
 """A quantity learned per hour of the week — pure.
 
-Used for what the house draws and for whether a car is plugged in: both are
-habits that repeat by weekday and hour. Samples are fed cycle by cycle; each
-finished clock hour becomes one sample of its (weekday, hour) bucket, kept as
-a running mean over the last few weeks.
+Used for what the house draws: a habit that repeats by weekday and hour.
+Samples are fed cycle by cycle; each finished clock hour becomes one sample
+of its (weekday, hour) bucket, kept as a running mean over the last few
+weeks.
 
 Optionally each hour is also told whether its day was a working day (from a
 workday sensor). The profile then learns, next to the weekdays, what a
@@ -183,22 +183,3 @@ class HourProfile:
             except (ValueError, TypeError, IndexError):
                 continue
         return profile
-
-
-class LayeredProfile:
-    """A profile that falls back on another for what it does not know yet.
-
-    Used for a car's own plug-in habit over the charger's: a car seen for a
-    few days has no figure for most hours, and until it has, the charger's
-    habit (any car plugged in) is the best there is.
-    """
-
-    def __init__(self, own: HourProfile, fallback: HourProfile | None) -> None:
-        self.own = own
-        self.fallback = fallback
-
-    def expect(self, weekday: int, hour: int, workday: bool | None = None) -> float | None:
-        value = self.own.expect(weekday, hour, workday)
-        if value is None and self.fallback is not None:
-            value = self.fallback.expect(weekday, hour, workday)
-        return value

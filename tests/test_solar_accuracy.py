@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone, date
 import pytest
 
 from ems_core import ForecastAccuracy
-from ems_core.holdback import DEFAULT_CAUTION
+from ems_core.forecast import DEFAULT_CAUTION
 from ems_core.solar_accuracy import (
     KEEP_DAYS, MIN_DAYS, MAX_SHARE, MIN_SHARE, weighted_quantile,
 )

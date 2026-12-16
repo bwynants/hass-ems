@@ -93,7 +93,7 @@ async def async_get_config_entry_diagnostics(
         "demand": getattr(demand, "data", None),
         "appliance_states": states,
         "decision_log": list(coordinator.decision_log.entries),
-        "sun_holdback": coordinator.sun.diagnostics() if coordinator.sun else None,
+        "solar_forecast": coordinator.sun.diagnostics() if coordinator.sun else None,
         "charge_once": {
             uid: state.to_dict() for uid, state in coordinator.charge_once.items()
         },

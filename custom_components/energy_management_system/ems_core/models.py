@@ -70,11 +70,6 @@ class ApplianceInput:
     # any decision: it is recorded with the decision, and a change of it is a
     # car swap (see ``optimizer.track_car``).
     car: str | None = None
-    # Sun hold-back (see ems_core.holdback): the state of charge (%) up to
-    # which an `off_peak` charger may charge from the grid. At or above it
-    # the cheap-tariff free run is off and the car waits for surplus. None:
-    # no limit (the feature is off, in shadow, or has no plan).
-    grid_soc_limit: float | None = None
     # A one-off charge is running (see ems_core.charge_once): the appliance
     # is driven as `forced` whatever its mode, except `unmanaged`.
     charge_once: bool = False

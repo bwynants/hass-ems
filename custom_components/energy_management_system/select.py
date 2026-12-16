@@ -5,10 +5,10 @@ from homeassistant.components.select import SelectEntity
 from homeassistant.config_entries import ConfigEntry
 from .const import (
     DOMAIN, CONF_RUNTIME_MODE, CONF_RUNTIME_MODES, CONF_NAME,
-    CONF_EV_SOC_SENSOR, CONF_SUN_HOLDBACK, get_appliances,
+    get_appliances,
 )
 from . import ems_core
-from .ems_core import charge_once, holdback
+from .ems_core import charge_once
 from .entity import EMSApplianceEntity
 from .coordinator import SolarApplianceCoordinator
 
@@ -21,9 +21,6 @@ async def async_setup_entry(hass, entry: ConfigEntry, async_add_entities):
             SolarApplianceModeSelect(coordinator, app),
             ChargeOnceSelect(coordinator, app),
         ]
-        # EV chargers also get the sun hold-back switch (off / shadow / on).
-        if app.get(CONF_EV_SOC_SENSOR):
-            entities.append(SunHoldbackSelect(coordinator, app))
         async_add_entities(entities, config_subentry_id=app["subentry_id"])
 
 
@@ -126,37 +123,4 @@ class ChargeOnceSelect(EMSApplianceEntity, SelectEntity):
         if option not in self.options:
             return
         await self.coordinator.async_set_charge_once(self._appliance_id, option)
-        self.async_write_ha_state()
-
-
-class SunHoldbackSelect(EMSApplianceEntity, SelectEntity):
-    """Sun hold-back for an EV charger: off, shadow (plan and review only) or on.
-
-    Persisted in the appliance subentry like the mode, and applied on the
-    next cycle without a reload.
-    """
-
-    _attr_translation_key = "sun_holdback"
-    _attr_icon = "mdi:weather-sunny-alert"
-    _attr_options = list(holdback.MODES)
-
-    def __init__(self, coordinator: SolarApplianceCoordinator, appliance):
-        super().__init__(coordinator)
-        self._appliance_id = appliance["subentry_id"]
-        self._appliance_name = appliance[CONF_NAME]
-        self._attr_unique_id = f"{DOMAIN}_{self._appliance_id}_sun_holdback"
-
-    @property
-    def current_option(self) -> str:
-        value = self.coordinator.get_appliance_persistent_setting(
-            self._appliance_id, CONF_SUN_HOLDBACK, None, holdback.MODE_OFF
-        )
-        return value if value in holdback.MODES else holdback.MODE_OFF
-
-    async def async_select_option(self, option: str) -> None:
-        if option not in holdback.MODES:
-            return
-        await self.coordinator.async_set_appliance_persistent_setting(
-            self._appliance_id, CONF_SUN_HOLDBACK, option, title=self._appliance_name
-        )
         self.async_write_ha_state()

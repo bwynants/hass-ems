@@ -42,8 +42,8 @@ CONF_SOLAR_PRODUCTION = "solar_production_sensor"
 CONF_HOUSE_LOAD = "house_load_sensor"
 CONF_GRID_EXPORT = "grid_export_sensor"
 CONF_PEAK_TARIFF_SENSOR = "peak_tariff_sensor"
-# Optional: a Workday binary sensor (on = working day). Tells the sun hold-back
-# about a public holiday or a day's leave, which the learned habits cannot know.
+# Optional: a Workday binary sensor (on = working day). Tells the learned house
+# load about a public holiday or a day's leave, which the habits cannot know.
 CONF_WORKDAY_SENSOR = "workday_sensor"
 CONF_VOLTAGE = "voltage"
 
@@ -106,17 +106,6 @@ CONF_EV_CAR_SENSOR = "ev_car_sensor"
 # Per-appliance runtime setting (number entity), persisted in the subentry like
 # CONF_RUNTIME_MODE: force charging while the car's SoC is below this (%).
 CONF_FORCE_CHARGE_BELOW_SOC = "force_charge_below_soc"
-# Sun hold-back (see sun.py / ems_core.holdback). Config: the car's battery
-# capacity as a number, or as a sensor for a charger that serves several cars,
-# and an optional entity with the moment the car is needed. Runtime settings
-# (entities, persisted in the subentry like the mode): the hold-back mode
-# (off / shadow / on) and the charge target (%).
-CONF_BATTERY_CAPACITY_KWH = "battery_capacity_kwh"
-CONF_BATTERY_CAPACITY_SENSOR = "battery_capacity_sensor"
-CONF_NEEDED_BY = "needed_by"
-CONF_SUN_HOLDBACK = "sun_holdback"
-CONF_CHARGE_TARGET_SOC = "charge_target_soc"
-DEFAULT_CHARGE_TARGET_SOC = 80
 # Charge once (see ems_core.charge_once). Runtime settings, persisted in the
 # subentry: the state of charge (%) a one-off charge runs up to, and the
 # longest it lasts (hours, 0 = no limit). The charge itself (asked for,
