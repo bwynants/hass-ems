@@ -144,18 +144,18 @@ async def test_battery_takes_the_sun_before_an_appliance_after_it(
     set_sources(hass, grid=-2000.0, solar=3000.0, house=1000.0)
     set_battery(hass)
     coordinator = await setup(hass, make_entry())
-    await run_cycles(hass, freezer, calls, 2)
+    await run_cycles(hass, freezer, calls, 1)
+    # The first cycle of control tells it to take the 2 kW.
+    assert batt_calls.power == [2000.0]
 
+    # It does: the meter reads zero and its own meter 2 kW. What is left for
+    # the appliances is nothing, and the setpoint stands.
+    set_sources(hass, grid=0.0, solar=3000.0, house=1000.0)
+    set_battery(hass, charge=2000.0)
+    await run_cycles(hass, freezer, calls, 4)
     assert batt_calls.power[-1] == 2000.0
     assert calls.all == []
     assert coordinator.data["excess_amps"] == pytest.approx(0.0, abs=0.01)
-
-    # The battery now charges and the meter reads zero: the surplus is the same.
-    set_sources(hass, grid=0.0, solar=3000.0, house=1000.0)
-    set_battery(hass, charge=2000.0)
-    await run_cycles(hass, freezer, calls, 2)
-    assert batt_calls.power[-1] == 2000.0
-    assert calls.all == []
     assert coordinator.battery_data["reason"] == "charging_solar"
 
 
