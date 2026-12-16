@@ -30,7 +30,7 @@ What they cover, each with one on/off appliance on a switch and sensors set by t
 
 | File | What it checks |
 |---|---|
-| `test_startup.py` | The warm-up commands nothing until the sources report and gives up after the grace; a running appliance is taken over without a command; `unmanaged` is never commanded |
+| `test_startup.py` | The warm-up commands nothing until the sources, the demand ones included, report and gives up after the grace; a running appliance is taken over without a command; `unmanaged` is never commanded |
 | `test_shutdown.py` | Nothing is decided or commanded after `homeassistant_stop`, also in the last stage where `hass.is_stopping` is False again; a tariff change during shutdown is ignored |
 | `test_tariff_and_grid.py` | A tariff blip or an unavailable tariff sensor does not stop a night charge, a real change does; a lost grid reading starts nothing |
 | `test_reload.py` | A reload keeps the runtime state and sends no command; auto switching off commands nothing; a mode change is applied without a reload |

@@ -16,6 +16,7 @@ from .const import (
     CONF_SOLAR_PRODUCTION, CONF_HOUSE_LOAD,
     CONF_ENTITY_ID, CONF_POWER_SENSOR, CONF_FIXED_AMPS, CONF_CONNECTED_SENSOR,
     CONF_DEMAND_POWER_CONSUMED_SENSOR, CONF_DEMAND_POWER_CURRENT_PEAK_SENSOR, MODE_UNMANAGED, STARTUP_GRACE_SECONDS,
+    CONF_DEMAND_MONTH_MAX_SENSOR,
     PEAK_ACTION_HOLD_SECONDS,
     NOT_CONSUMING_AMPS,
     ISSUE_SOURCE_UNAVAILABLE_SECONDS, ISSUE_WRITE_FAILURES,
@@ -1261,6 +1262,34 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             ids.extend(battery_control.source_entities(batt))
         return ids
 
+    async def _demand_not_sourced(self, config: dict) -> list:
+        """The demand sources peak control still waits on at start-up.
+
+        The demand coordinator runs on its own timer and only turns peak
+        control on once both its sources have reported (``sourced``). After a
+        restart its first refresh ran before the meter had populated, so the
+        first control cycle could see every ceiling as None. The optimizer
+        then treats the house as having no peak control at all: an off-peak
+        charge falls back to the solar budget, none at night, and the charger
+        is written down to its minimum for a cycle, then ramped back up.
+
+        Once the sources do report, refresh the demand side at once rather
+        than waiting up to a cycle for its own timer.
+        """
+        dc = self.demand_coordinator
+        ids = [
+            config.get(CONF_DEMAND_POWER_CURRENT_PEAK_SENSOR),
+            config.get(CONF_DEMAND_MONTH_MAX_SENSOR),
+        ]
+        if dc is None or not all(ids):
+            return []
+        waiting = not_ready_entities(self.hass, ids)
+        if waiting:
+            return waiting
+        if not dc.feature_active:
+            await dc.async_refresh()
+        return [] if dc.feature_active else ids
+
     def _seed_states_from_entities(self, inputs, now) -> None:
         """Adopt the appliances' real state as the controller's starting point.
 
@@ -1397,6 +1426,7 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             missing = not_ready_entities(
                 self.hass, self._source_entities(config, inputs, raw_by_uid)
             )
+            missing += await self._demand_not_sourced(config)
             expired = now >= self._warmup_deadline
             # Critical demand overrides the wait: the shed protects the monthly
             # peak and works off the appliances' own on/off state, not the

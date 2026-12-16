@@ -96,3 +96,52 @@ async def test_setup_clears_what_the_removed_sun_hold_back_left_behind(hass, cal
     assert registry.async_get_entity_id(
         "number", domain, f"{domain}_{uid}_force_charge_below_soc"
     )
+
+
+_AVERAGE = "sensor.quarter_average"
+_MONTH_MAX = "sensor.month_max"
+_DEMAND = {
+    "demand_power_current_peak_sensor": _AVERAGE,
+    "demand_month_max_sensor": _MONTH_MAX,
+}
+
+
+def _set_demand(hass, average, month_max) -> None:
+    for entity_id, value in ((_AVERAGE, average), (_MONTH_MAX, month_max)):
+        hass.states.async_set(
+            entity_id, str(value), {"device_class": "power", "unit_of_measurement": "kW"}
+        )
+
+
+async def test_warm_up_waits_for_the_demand_sources(hass, freezer, calls):
+    # Everything else has reported, the meter has not. Started now, the first
+    # cycle ran without any peak ceiling: an off-peak charge was written down
+    # to its minimum for a cycle, then ramped back.
+    set_sources(hass)
+    _set_demand(hass, STATE_UNAVAILABLE, STATE_UNAVAILABLE)
+    coordinator = await setup(hass, make_entry("forced", entry_data=_DEMAND))
+    await run_cycles(hass, freezer, calls, 3)
+    assert coordinator.data["warming_up"] is True
+    assert _AVERAGE in coordinator.data["warming_up_waiting_on"]
+    assert calls.all == []
+
+    _set_demand(hass, 0.5, 5.0)
+    await run_cycles(hass, freezer, calls, 3)
+    assert not coordinator.data.get("warming_up")
+    assert coordinator.demand_coordinator.feature_active
+    assert calls.all == [("turn_on", PLUG)]
+
+
+async def test_warm_up_refreshes_the_demand_side_once_its_sources_report(hass, calls):
+    # The meter reports between two demand refreshes: the first control cycle
+    # after that must not run on the demand side's stale "not sourced" data.
+    set_sources(hass)
+    _set_demand(hass, STATE_UNAVAILABLE, STATE_UNAVAILABLE)
+    coordinator = await setup(hass, make_entry("forced", entry_data=_DEMAND))
+    assert not coordinator.demand_coordinator.feature_active
+
+    _set_demand(hass, 0.5, 5.0)
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert coordinator.demand_coordinator.feature_active
+    assert not coordinator.data.get("warming_up")

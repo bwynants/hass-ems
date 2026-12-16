@@ -22,6 +22,7 @@ Home Assistant sets this integration up before the inverter, meter and power int
 
 - grid, solar, house load, voltage and tariff;
 - each managed appliance's switch, power sensor, setpoint and connected sensor.
+- with peak protection configured, the quarter average and month peak sensors, until peak control has a reading from both. Without that, the first cycle would run without any quarter-hour ceiling and write an off-peak charger down to its minimum.
 
 While it waits:
 
