@@ -37,7 +37,7 @@ What they cover, each with one on/off appliance on a switch and sensors set by t
 | `test_car.py` | The connected-car sensor: the name is published, a dropout keeps the car, another name drops the held state of charge |
 | `test_demand_room.py` | The room under the month peak, with what is drawn now and how much is too much |
 | `test_demand_alert.py` | The High / Critical announcement carries the power figures, and is not held once the shed has nothing left to do |
-| `test_battery.py` | The home battery: the budget the appliances are left, a car is never fed, the reserve, a peak answered only once nothing is left to cut, the write order with a direction select, the stop on unload, the set-up flow, a stored kWh that costs too much, the off-peak choice, a boost |
+| `test_battery.py` | The home battery: the budget the appliances are left, a car is never fed, the reserve, a peak answered only once nothing is left to cut, the write order with a direction select, the stop on unload, the set-up flow, a stored kWh that costs too much, the off-peak choice, a boost, taking over a battery whose setpoint only exists in its control mode, giving it back, the Anker preset |
 | `test_grid_stale.py` | A meter that is quiet on a flat load is not stale while the quarter average moves; with everything silent it is |
 
 `tests/ha/conftest.py` has the helpers: `make_entry`, `set_sources`, `run_cycles` (moves the clock one cycle at a time) and `calls` (the switch commands EMS sent). The frontend is not installed in the test run; the card registration is patched out.
@@ -49,6 +49,7 @@ What they cover, each with one on/off appliance on a switch and sensors set by t
 | Decisions: surplus, modes, peak gate, setpoints | `ems_core/` | `tests/test_*.py` and the replay scenarios |
 | The home battery's decisions | `ems_core/battery.py` | `tests/test_battery.py` |
 | Reading entities, sending commands, start-up and shutdown | `control.py`, `battery_control.py`, `coordinator.py` | `tests/ha/` |
+| Battery presets: which entity of a known integration is what | `battery_presets.py` | `tests/ha/test_battery.py` |
 | Repairs, the card's data, the config flow | `issues.py`, `card.py`, `config_flow.py` | Not tested inside Home Assistant; checked on a running instance |
 | The dashboard card | `www/ems-card.js` | Not unit-tested |
 

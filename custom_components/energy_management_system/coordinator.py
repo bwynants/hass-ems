@@ -27,7 +27,11 @@ from .const import (
     get_battery, CONF_IS_BATTERY, CONF_BATTERY_SOC_SENSOR,
     CONF_BATTERY_CHARGE_POWER_SENSOR, CONF_BATTERY_DISCHARGE_POWER_SENSOR,
     CONF_BATTERY_POWER_ENTITY, CONF_BATTERY_CAPACITY_KWH, CONF_BATTERY_ROOM_FOR_SUN,
-    CONF_BATTERY_OFFPEAK_DISCHARGE,
+    CONF_BATTERY_OFFPEAK_DISCHARGE, CONF_BATTERY_DIRECTION_ENTITY,
+    CONF_BATTERY_DIRECTION_CHARGE, CONF_BATTERY_DIRECTION_DISCHARGE,
+    CONF_BATTERY_CONTROL_ENTITY, CONF_BATTERY_CONTROL_OPTION,
+    CONF_BATTERY_RELEASE_OPTION, CONF_BATTERY_SETPOINT_SCALE,
+    CONF_BATTERY_INVERT_SETPOINT,
 )
 from .issues import (
     IssueReporter, ISSUE_GRID_STALE, ISSUE_SOURCE_UNAVAILABLE, ISSUE_WRITE_FAILED,
@@ -64,10 +68,17 @@ _APPLIANCE_SOURCE_KEYS = (
     CONF_ENTITY_ID, CONF_POWER_SENSOR, CONF_FIXED_AMPS,
     CONF_CONNECTED_SENSOR,
 )
-_BATTERY_SOURCE_KEYS = (
-    CONF_BATTERY_SOC_SENSOR, CONF_BATTERY_CHARGE_POWER_SENSOR,
-    CONF_BATTERY_DISCHARGE_POWER_SENSOR, CONF_BATTERY_POWER_ENTITY,
+# What of the battery's config is kept with the runtime state while EMS
+# drives it: enough to give it back after its subentry was removed.
+_BATTERY_DEVICE_KEYS = (
+    CONF_NAME, CONF_BATTERY_POWER_ENTITY, CONF_BATTERY_DIRECTION_ENTITY,
+    CONF_BATTERY_DIRECTION_CHARGE, CONF_BATTERY_DIRECTION_DISCHARGE,
+    CONF_BATTERY_CONTROL_ENTITY, CONF_BATTERY_CONTROL_OPTION,
+    CONF_BATTERY_RELEASE_OPTION, CONF_BATTERY_SETPOINT_SCALE,
+    CONF_BATTERY_INVERT_SETPOINT,
 )
+# How many cycles a battery whose subentry is gone is tried to be given back.
+BATTERY_RELEASE_TRIES = 30
 # A battery that does something else than it was told for this long is
 # reported (see ``_battery_followed``).
 BATTERY_NOT_FOLLOWED_SECONDS = 180
@@ -183,6 +194,15 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         # it was counted to discharge this cycle (W).
         self._battery_boost = False
         self._battery_discharge_w = 0.0
+        # How the battery's entities are read and written.
+        self.battery_driver = battery_control.BatteryDriver(hass)
+        # EMS has taken the battery over (put it in the mode that obeys the
+        # setpoint, or written one): it is given back when the mode is set
+        # to unmanaged, or once its subentry is gone. Kept with the runtime
+        # state, with what is needed to reach the device then.
+        self._battery_taken = False
+        self._battery_device: dict | None = None
+        self._battery_release_tries = 0
 
     # ---- Runtime-state persistence -------------------------------------------
 
@@ -212,7 +232,11 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             restored = charge_once.ChargeOnce.from_dict(raw, _parse_dt)
             if restored.choice != charge_once.OFF:
                 self.charge_once[uid] = restored
-        self.battery_state = battery.BatteryState.from_dict(data.get("battery"))
+        stored = data.get("battery") if isinstance(data.get("battery"), dict) else {}
+        self.battery_state = battery.BatteryState.from_dict(stored)
+        self._battery_taken = bool(stored.get("taken"))
+        device = stored.get("device")
+        self._battery_device = dict(device) if isinstance(device, dict) else None
         self._persisted_snapshot = self._state_snapshot()
         _LOGGER.debug(
             "restored runtime state for %d appliance(s)", len(self.appliance_states)
@@ -255,6 +279,8 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
                 "restoring": self.battery_state.restoring,
                 "at_reserve": self.battery_state.at_reserve,
                 "at_floor": self.battery_state.at_floor,
+                "taken": self._battery_taken,
+                "device": self._battery_device if self._battery_taken else None,
             },
         }
 
@@ -908,7 +934,7 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         if raw is None:
             self.battery_data = None
             return None, None
-        batt = battery_control.build_battery_input(self.hass, raw, self)
+        batt = self.battery_driver.build_input(raw, self)
         charge_w, discharge_w = battery.readings(batt, self.battery_state, now)
         self._battery_grid_w = energy.grid_w
         if energy.grid_w is not None:
@@ -1004,6 +1030,16 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
     ):
         """Decide the battery for this cycle, write its power, publish it."""
         state = self.battery_state
+        # A device that is not in the mode that obeys the setpoint is put
+        # there first; the setpoint follows next cycle, once its entity is
+        # there. Not while EMS is not controlling: then it stays as it is.
+        if batt.mode != MODE_UNMANAGED and not self.battery_driver.engaged(raw):
+            if batt.available and not hold:
+                if await self.battery_driver.async_engage(raw):
+                    self._note_battery_taken(raw)
+                    # Whatever it was told before no longer stands.
+                    state.power_w = None
+            batt.available = False
         self._battery_followed(batt, now)
         self._step_battery_charge_once(batt, raw, now)
         # Room for the sun: the forecast as the last cycle left it.
@@ -1103,9 +1139,10 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         before = state.power_w
         decision = battery.decide(batt, state, ctx, now)
         if decision.reason == battery.REASON_UNMANAGED:
-            # Handed back while a setpoint was in force: stop it once.
-            if before:
-                await battery_control.async_write_power(self.hass, raw, 0.0)
+            # Handed back: stop it and put it back in its own mode, once.
+            if self._battery_taken or before:
+                await self.battery_driver.async_release(raw)
+                self._battery_taken = False
             state.power_w = None
             self._battery_write_failures = 0
         elif decision.write:
@@ -1113,8 +1150,9 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
                 _LOGGER.info(
                     "%s: %s W (%s)", batt.name, round(decision.power_w), decision.reason
                 )
-            if await battery_control.async_write_power(self.hass, raw, decision.power_w):
+            if await self.battery_driver.async_write(raw, decision.power_w):
                 self._battery_write_failures = 0
+                self._note_battery_taken(raw)
             else:
                 # Written again next cycle.
                 state.written_at = None
@@ -1167,9 +1205,42 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         raw = get_battery(self.entry)
         if raw is None or not self.battery_state.power_w:
             return
+        if not self.battery_driver.engaged(raw):
+            return
         _LOGGER.info("%s: battery set to 0 W (EMS stops controlling)", raw.get(CONF_NAME))
-        await battery_control.async_write_power(self.hass, raw, 0.0)
+        await self.battery_driver.async_write(raw, 0.0)
         self.battery_state.power_w = 0.0
+
+    def _note_battery_taken(self, raw: dict) -> None:
+        """EMS drives the battery from here on: remember how to reach it."""
+        self._battery_taken = True
+        self._battery_device = {
+            key: raw[key] for key in _BATTERY_DEVICE_KEYS if raw.get(key) is not None
+        }
+
+    async def _release_removed_battery(self) -> None:
+        """Give back a battery whose subentry is gone while EMS still drove it.
+
+        Removing the battery reloads the entry, and by then its config is no
+        longer there: what was kept with the runtime state is used. Tried
+        for a few cycles, until the device's entities answer.
+        """
+        if not self._battery_taken or not self._battery_device:
+            self._battery_taken = False
+            self._battery_device = None
+            return
+        device = self._battery_device
+        self._battery_release_tries += 1
+        control_id = device.get(CONF_BATTERY_CONTROL_ENTITY)
+        power_id = device.get(CONF_BATTERY_POWER_ENTITY)
+        reachable = self.hass.states.get(control_id or power_id or "") is not None
+        if reachable or self._battery_release_tries >= BATTERY_RELEASE_TRIES:
+            if reachable:
+                _LOGGER.info("%s: battery removed from EMS, giving it back", device.get(CONF_NAME))
+                await self.battery_driver.async_release(device)
+            self._battery_taken = False
+            self._battery_device = None
+            self._persist_state()
 
     # ---- Startup warm-up ------------------------------------------------------
 
@@ -1187,7 +1258,7 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             ids.extend(raw.get(key) for key in _APPLIANCE_SOURCE_KEYS)
         batt = get_battery(self.entry)
         if batt is not None:
-            ids.extend(batt.get(key) for key in _BATTERY_SOURCE_KEYS)
+            ids.extend(battery_control.source_entities(batt))
         return ids
 
     def _seed_states_from_entities(self, inputs, now) -> None:
@@ -1279,6 +1350,8 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         # The home battery: read it, and take what it does out of the grid
         # reading, so everything below sees the grid as it is without it.
         batt, batt_raw = self._read_battery(now, energy)
+        if batt is None and self._battery_taken:
+            await self._release_removed_battery()
         # The core keys everything by appliance uid; map back to display names
         # for the user-facing data and logs.
         names_by_uid = {i.uid: i.name for i in inputs}

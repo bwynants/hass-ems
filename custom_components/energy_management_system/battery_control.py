@@ -10,7 +10,12 @@ A battery is driven through up to three entities:
   discharges. Without one the power number is taken to be signed, negative
   discharging;
 * a **control mode** select (optional): the device's operating mode, with the
-  option in which it obeys the setpoint.
+  option in which it obeys the setpoint, and optionally the option the
+  device is given back in when EMS lets go of it.
+
+``BatteryDriver`` is the one place that knows how those are read and
+written. It keeps what it has to remember between cycles: the direction it
+last chose, and the setpoint entity's bounds from when it could last be read.
 """
 from __future__ import annotations
 
@@ -28,7 +33,8 @@ from .const import (
     CONF_BATTERY_MAX_DISCHARGE_W, CONF_BATTERY_FLOOR_SOC, CONF_BATTERY_FULL_SOC,
     CONF_BATTERY_RESERVE_SOC, MODE_UNMANAGED,
     CONF_BATTERY_EFFICIENCY, CONF_BATTERY_CYCLE_COST, CONF_BATTERY_MIN_DISCHARGE_W,
-    CONF_BATTERY_BOOST_SOC,
+    CONF_BATTERY_BOOST_SOC, CONF_BATTERY_RELEASE_OPTION, CONF_BATTERY_SETPOINT_SCALE,
+    CONF_BATTERY_INVERT_SETPOINT, CONF_BATTERY_INVERT_SENSOR,
 )
 from .helpers import (
     read_number_bounds, read_number_step, read_sensor_optional, read_text,
@@ -62,104 +68,22 @@ def signed_setpoint(raw: dict) -> bool:
     return not raw.get(CONF_BATTERY_DIRECTION_ENTITY)
 
 
-def power_limits(hass, raw: dict) -> tuple[float, float, float, float]:
-    """``(min, max charge, max discharge, step)`` in watts.
+def source_entities(raw: dict) -> list:
+    """The battery's entities that must report before control starts.
 
-    From the power entity's own bounds, lowered by the configured maxima
-    where they are set. A signed entity's minimum is its discharge limit.
+    Not the setpoint of a battery with an operating-mode select: on some
+    devices it only exists while the device is in the mode that obeys it,
+    which is the mode EMS has yet to switch it to.
     """
-    bounds = read_number_bounds(hass, raw.get(CONF_BATTERY_POWER_ENTITY))
-    step = read_number_step(hass, raw.get(CONF_BATTERY_POWER_ENTITY)) or 1.0
-    if bounds is None:
-        low, high = 0.0, None
+    ids = [
+        raw.get(CONF_BATTERY_SOC_SENSOR), raw.get(CONF_BATTERY_CHARGE_POWER_SENSOR),
+        raw.get(CONF_BATTERY_DISCHARGE_POWER_SENSOR),
+    ]
+    if raw.get(CONF_BATTERY_CONTROL_ENTITY) and raw.get(CONF_BATTERY_CONTROL_OPTION):
+        ids.append(raw.get(CONF_BATTERY_CONTROL_ENTITY))
     else:
-        low, high = bounds
-    if signed_setpoint(raw):
-        min_w = 0.0
-        entity_charge = high
-        entity_discharge = -low if low < 0 else high
-    else:
-        min_w = max(0.0, low)
-        entity_charge = entity_discharge = high
-
-    def limit(key: str, entity_max: float | None) -> float:
-        configured = raw.get(key)
-        try:
-            configured = float(configured) if configured else None
-        except (TypeError, ValueError):
-            configured = None
-        if configured is None:
-            return entity_max if entity_max is not None else FALLBACK_MAX_W
-        return configured if entity_max is None else min(configured, entity_max)
-
-    return (
-        min_w,
-        max(0.0, limit(CONF_BATTERY_MAX_CHARGE_W, entity_charge)),
-        max(0.0, limit(CONF_BATTERY_MAX_DISCHARGE_W, entity_discharge)),
-        step,
-    )
-
-
-def read_powers(hass, raw: dict) -> tuple[float | None, float | None]:
-    """Measured ``(charge, discharge)`` in watts; None where unavailable.
-
-    With only a charge sensor configured it is taken to be signed: positive
-    charging, negative discharging.
-    """
-    charge = read_sensor_optional(hass, raw.get(CONF_BATTERY_CHARGE_POWER_SENSOR))
-    discharge_id = raw.get(CONF_BATTERY_DISCHARGE_POWER_SENSOR)
-    if not discharge_id:
-        if charge is None:
-            return None, None
-        return max(0.0, charge), max(0.0, -charge)
-    discharge = read_sensor_optional(hass, discharge_id)
-    if charge is None or discharge is None:
-        return None, None
-    # Some devices report the discharge as a negative number.
-    return max(0.0, charge), abs(discharge)
-
-
-def build_battery_input(hass, raw: dict, coordinator) -> BatteryInput:
-    """Resolve the battery's sensors, config and settings for this cycle."""
-    uid = raw["subentry_id"]
-    min_w, max_charge, max_discharge, step = power_limits(hass, raw)
-    charge_w, discharge_w = read_powers(hass, raw)
-    mode = battery.effective_mode(
-        raw.get(CONF_RUNTIME_MODE, MODE_UNMANAGED), coordinator.dual_tariff, min_w
-    )
-    floor = _number(raw, CONF_BATTERY_FLOOR_SOC, battery.DEFAULT_FLOOR_SOC)
-    reserve = max(floor, _number(raw, CONF_BATTERY_RESERVE_SOC, battery.DEFAULT_RESERVE_SOC))
-    return BatteryInput(
-        uid=uid,
-        name=raw.get(CONF_NAME, "Battery"),
-        mode=mode,
-        priority=raw.get(CONF_PRIORITY, DEFAULT_PRIORITY),
-        soc=read_sensor_optional(hass, raw.get(CONF_BATTERY_SOC_SENSOR)),
-        charge_w=charge_w,
-        discharge_w=discharge_w,
-        max_charge_w=max_charge,
-        max_discharge_w=max_discharge,
-        min_w=min_w,
-        step_w=step,
-        available=all(
-            _available(hass, raw.get(key)) for key in (
-                CONF_BATTERY_POWER_ENTITY, CONF_BATTERY_DIRECTION_ENTITY,
-                CONF_BATTERY_CONTROL_ENTITY,
-            )
-        ) and bool(raw.get(CONF_BATTERY_POWER_ENTITY)),
-        reserve_soc=reserve,
-        floor_soc=floor,
-        full_soc=_number(raw, CONF_BATTERY_FULL_SOC, battery.DEFAULT_FULL_SOC),
-        efficiency=min(1.0, max(0.5, _number(
-            raw, CONF_BATTERY_EFFICIENCY, battery.DEFAULT_EFFICIENCY * 100.0
-        ) / 100.0)),
-        cycle_cost=max(0.0, _number(raw, CONF_BATTERY_CYCLE_COST, battery.DEFAULT_CYCLE_COST)),
-        min_discharge_w=max(0.0, _number(
-            raw, CONF_BATTERY_MIN_DISCHARGE_W, battery.DEFAULT_MIN_DISCHARGE_W
-        )),
-        # A boost never takes the battery under its reserve.
-        boost_floor_soc=max(reserve, _number(raw, CONF_BATTERY_BOOST_SOC, reserve)),
-    )
+        ids.append(raw.get(CONF_BATTERY_POWER_ENTITY))
+    return ids
 
 
 async def _select(hass, entity_id: str, option: str) -> None:
@@ -176,42 +100,238 @@ async def _set_value(hass, entity_id: str, value: float) -> None:
     )
 
 
-async def async_write_power(hass, raw: dict, power_w: float) -> bool:
-    """Make the battery charge (``power_w`` > 0) or discharge (< 0) at that power.
+class BatteryDriver:
+    """Reads and writes one battery through its entities."""
 
-    False when a service call failed. The order matters on a device with a
-    separate direction: the power goes to zero before the direction turns,
-    so the old power is never applied the wrong way round. A device that was
-    in another operating mode is switched to the one that obeys the setpoint
-    first; it may still hold a setpoint from an earlier time, which the
-    write that follows replaces.
-    """
-    name = raw.get(CONF_NAME, "battery")
-    power_id = raw.get(CONF_BATTERY_POWER_ENTITY)
-    if not power_id:
-        return False
-    try:
+    def __init__(self, hass) -> None:
+        self.hass = hass
+        # The direction option this driver last selected. None: not yet, in
+        # this run. Some integrations drop a setpoint written before the
+        # direction was chosen in the same session, so it is always chosen
+        # once, also for 0 W.
+        self._direction: str | None = None
+        # (low, high, step) of the setpoint entity, in its own unit, from
+        # when it could last be read.
+        self._bounds: tuple[float, float | None, float] | None = None
+
+    # ---- reading -------------------------------------------------------------
+
+    def scale(self, raw: dict) -> float:
+        """Watts per unit of the setpoint entity.
+
+        Configured, or from the entity's own unit (kW). An entity in another
+        unit (amps, percent) needs the configured figure.
+        """
+        try:
+            configured = float(raw.get(CONF_BATTERY_SETPOINT_SCALE) or 0.0)
+        except (TypeError, ValueError):
+            configured = 0.0
+        if configured > 0:
+            return configured
+        state = self.hass.states.get(raw.get(CONF_BATTERY_POWER_ENTITY) or "")
+        unit = str(state.attributes.get("unit_of_measurement") or "") if state else ""
+        return 1000.0 if unit.strip().lower() == "kw" else 1.0
+
+    def engaged(self, raw: dict) -> bool:
+        """Whether the device is in the mode that obeys the setpoint."""
         control_id = raw.get(CONF_BATTERY_CONTROL_ENTITY)
-        control_option = raw.get(CONF_BATTERY_CONTROL_OPTION)
-        if control_id and control_option and read_text(hass, control_id) != control_option:
-            _LOGGER.info("%s: switching %s to %s", name, control_id, control_option)
-            await _set_value(hass, power_id, 0.0)
-            await _select(hass, control_id, control_option)
-        direction_id = raw.get(CONF_BATTERY_DIRECTION_ENTITY)
-        if not direction_id:
-            await _set_value(hass, power_id, power_w)
+        option = raw.get(CONF_BATTERY_CONTROL_OPTION)
+        if not control_id or not option:
+            return True
+        return read_text(self.hass, control_id) == option
+
+    def limits(self, raw: dict) -> tuple[float, float, float, float]:
+        """``(min, max charge, max discharge, step)`` in watts.
+
+        From the setpoint entity's own bounds, lowered by the configured
+        maxima where they are set. A signed entity's minimum is its
+        discharge limit. While the entity cannot be read, the bounds it had
+        when it last could.
+        """
+        power_id = raw.get(CONF_BATTERY_POWER_ENTITY)
+        bounds = read_number_bounds(self.hass, power_id)
+        if bounds is not None:
+            self._bounds = (*bounds, read_number_step(self.hass, power_id) or 1.0)
+        low, high, step = self._bounds if self._bounds is not None else (0.0, None, 1.0)
+        scale = self.scale(raw)
+        low, step = low * scale, step * scale
+        high = None if high is None else high * scale
+        if signed_setpoint(raw):
+            if raw.get(CONF_BATTERY_INVERT_SETPOINT) and high is not None:
+                low, high = -high, -low
+            min_w = 0.0
+            entity_charge = high
+            entity_discharge = -low if low < 0 else high
         else:
-            if power_w != 0:
-                wanted = raw.get(
-                    CONF_BATTERY_DIRECTION_CHARGE if power_w > 0
-                    else CONF_BATTERY_DIRECTION_DISCHARGE
-                )
-                if wanted and read_text(hass, direction_id) != wanted:
-                    await _set_value(hass, power_id, 0.0)
-                    await _select(hass, direction_id, wanted)
-            await _set_value(hass, power_id, abs(power_w))
-        _LOGGER.debug("%s: battery power set to %.0f W", name, power_w)
-        return True
-    except Exception as err:  # noqa: BLE001 - another integration's entities
-        _LOGGER.warning("%s: could not set the battery power to %.0f W: %s", name, power_w, err)
-        return False
+            min_w = max(0.0, low)
+            entity_charge = entity_discharge = high
+
+        def limit(key: str, entity_max: float | None) -> float:
+            configured = raw.get(key)
+            try:
+                configured = float(configured) if configured else None
+            except (TypeError, ValueError):
+                configured = None
+            if configured is None:
+                return entity_max if entity_max is not None else FALLBACK_MAX_W
+            return configured if entity_max is None else min(configured, entity_max)
+
+        return (
+            min_w,
+            max(0.0, limit(CONF_BATTERY_MAX_CHARGE_W, entity_charge)),
+            max(0.0, limit(CONF_BATTERY_MAX_DISCHARGE_W, entity_discharge)),
+            step,
+        )
+
+    def read_powers(self, raw: dict) -> tuple[float | None, float | None]:
+        """Measured ``(charge, discharge)`` in watts; None where unavailable.
+
+        With only a charge sensor configured it is taken to be signed:
+        positive charging, negative discharging, or the other way round
+        when the sensor is marked as inverted.
+        """
+        charge = read_sensor_optional(self.hass, raw.get(CONF_BATTERY_CHARGE_POWER_SENSOR))
+        discharge_id = raw.get(CONF_BATTERY_DISCHARGE_POWER_SENSOR)
+        if not discharge_id:
+            if charge is None:
+                return None, None
+            if raw.get(CONF_BATTERY_INVERT_SENSOR):
+                charge = -charge
+            return max(0.0, charge), max(0.0, -charge)
+        discharge = read_sensor_optional(self.hass, discharge_id)
+        if charge is None or discharge is None:
+            return None, None
+        # Some devices report either as a negative number.
+        return abs(charge), abs(discharge)
+
+    def build_input(self, raw: dict, coordinator) -> BatteryInput:
+        """Resolve the battery's sensors, config and settings for this cycle."""
+        hass = self.hass
+        uid = raw["subentry_id"]
+        min_w, max_charge, max_discharge, step = self.limits(raw)
+        charge_w, discharge_w = self.read_powers(raw)
+        mode = battery.effective_mode(
+            raw.get(CONF_RUNTIME_MODE, MODE_UNMANAGED), coordinator.dual_tariff, min_w
+        )
+        floor = _number(raw, CONF_BATTERY_FLOOR_SOC, battery.DEFAULT_FLOOR_SOC)
+        reserve = max(floor, _number(raw, CONF_BATTERY_RESERVE_SOC, battery.DEFAULT_RESERVE_SOC))
+        # What has to answer for a write to go out: the operating-mode
+        # select always; the setpoint and the direction once the device is
+        # in the mode that has them.
+        available = bool(raw.get(CONF_BATTERY_POWER_ENTITY)) and _available(
+            hass, raw.get(CONF_BATTERY_CONTROL_ENTITY)
+        )
+        if available and self.engaged(raw):
+            available = _available(hass, raw.get(CONF_BATTERY_POWER_ENTITY)) and _available(
+                hass, raw.get(CONF_BATTERY_DIRECTION_ENTITY)
+            )
+        return BatteryInput(
+            uid=uid,
+            name=raw.get(CONF_NAME, "Battery"),
+            mode=mode,
+            priority=raw.get(CONF_PRIORITY, DEFAULT_PRIORITY),
+            soc=read_sensor_optional(hass, raw.get(CONF_BATTERY_SOC_SENSOR)),
+            charge_w=charge_w,
+            discharge_w=discharge_w,
+            max_charge_w=max_charge,
+            max_discharge_w=max_discharge,
+            min_w=min_w,
+            step_w=step,
+            available=available,
+            reserve_soc=reserve,
+            floor_soc=floor,
+            full_soc=_number(raw, CONF_BATTERY_FULL_SOC, battery.DEFAULT_FULL_SOC),
+            efficiency=min(1.0, max(0.5, _number(
+                raw, CONF_BATTERY_EFFICIENCY, battery.DEFAULT_EFFICIENCY * 100.0
+            ) / 100.0)),
+            cycle_cost=max(0.0, _number(raw, CONF_BATTERY_CYCLE_COST, battery.DEFAULT_CYCLE_COST)),
+            min_discharge_w=max(0.0, _number(
+                raw, CONF_BATTERY_MIN_DISCHARGE_W, battery.DEFAULT_MIN_DISCHARGE_W
+            )),
+            # A boost never takes the battery under its reserve.
+            boost_floor_soc=max(reserve, _number(raw, CONF_BATTERY_BOOST_SOC, reserve)),
+        )
+
+    # ---- writing -------------------------------------------------------------
+
+    async def async_engage(self, raw: dict) -> bool:
+        """Put the device in the mode that obeys the setpoint.
+
+        The setpoint itself follows in the next cycle: on some devices its
+        entity only comes to life once the device is in that mode. Whatever
+        setpoint the device still holds from an earlier time stands until
+        then, at most a cycle.
+        """
+        name = raw.get(CONF_NAME, "battery")
+        control_id = raw.get(CONF_BATTERY_CONTROL_ENTITY)
+        option = raw.get(CONF_BATTERY_CONTROL_OPTION)
+        try:
+            _LOGGER.info("%s: switching %s to %s", name, control_id, option)
+            await _select(self.hass, control_id, option)
+            self._direction = None
+            return True
+        except Exception as err:  # noqa: BLE001 - another integration's entities
+            _LOGGER.warning("%s: could not switch %s to %s: %s", name, control_id, option, err)
+            return False
+
+    async def async_write(self, raw: dict, power_w: float) -> bool:
+        """Make the battery charge (``power_w`` > 0) or discharge (< 0) at that power.
+
+        False when a service call failed. On a device with a separate
+        direction the power goes to zero before the direction turns, so the
+        old power is never applied the wrong way round; and the direction is
+        chosen before the first setpoint of a run, also for 0 W.
+        """
+        name = raw.get(CONF_NAME, "battery")
+        power_id = raw.get(CONF_BATTERY_POWER_ENTITY)
+        if not power_id:
+            return False
+        scale = self.scale(raw)
+        try:
+            direction_id = raw.get(CONF_BATTERY_DIRECTION_ENTITY)
+            if not direction_id:
+                value = -power_w if raw.get(CONF_BATTERY_INVERT_SETPOINT) else power_w
+                await _set_value(self.hass, power_id, value / scale)
+            else:
+                charge = raw.get(CONF_BATTERY_DIRECTION_CHARGE)
+                discharge = raw.get(CONF_BATTERY_DIRECTION_DISCHARGE)
+                if power_w > 0:
+                    wanted = charge
+                elif power_w < 0:
+                    wanted = discharge
+                else:
+                    wanted = self._direction or charge
+                if wanted and self._direction != wanted:
+                    await _set_value(self.hass, power_id, 0.0)
+                    await _select(self.hass, direction_id, wanted)
+                    self._direction = wanted
+                await _set_value(self.hass, power_id, abs(power_w) / scale)
+            _LOGGER.debug("%s: battery power set to %.0f W", name, power_w)
+            return True
+        except Exception as err:  # noqa: BLE001 - another integration's entities
+            _LOGGER.warning(
+                "%s: could not set the battery power to %.0f W: %s", name, power_w, err
+            )
+            return False
+
+    async def async_release(self, raw: dict) -> bool:
+        """Let go of the battery: 0 W, then back in its own mode.
+
+        The own mode is the configured release option of the operating-mode
+        select; without one the device stays where it is, at 0 W.
+        """
+        name = raw.get(CONF_NAME, "battery")
+        ok = True
+        if self.engaged(raw) and _available(self.hass, raw.get(CONF_BATTERY_POWER_ENTITY)):
+            ok = await self.async_write(raw, 0.0)
+        control_id = raw.get(CONF_BATTERY_CONTROL_ENTITY)
+        option = raw.get(CONF_BATTERY_RELEASE_OPTION)
+        if control_id and option and _available(self.hass, control_id):
+            try:
+                _LOGGER.info("%s: giving the battery back: %s to %s", name, control_id, option)
+                await _select(self.hass, control_id, option)
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.warning("%s: could not switch %s to %s: %s", name, control_id, option, err)
+                ok = False
+        self._direction = None
+        return ok

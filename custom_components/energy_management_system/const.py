@@ -166,3 +166,12 @@ CONF_BATTERY_MIN_DISCHARGE_W = "min_discharge_w"
 # never), and the state of charge (%) down to which a boost may take it.
 CONF_BATTERY_OFFPEAK_DISCHARGE = "offpeak_discharge"
 CONF_BATTERY_BOOST_SOC = "boost_soc"
+# The option of the operating-mode select the battery is given back in when
+# EMS lets go of it (mode set to unmanaged, battery removed).
+CONF_BATTERY_RELEASE_OPTION = "release_option"
+# Watts per unit of the setpoint entity, for one that is not in W or kW.
+CONF_BATTERY_SETPOINT_SCALE = "setpoint_scale"
+# A signed setpoint that discharges on a positive value; a signed power
+# sensor that reads negative while charging.
+CONF_BATTERY_INVERT_SETPOINT = "invert_setpoint"
+CONF_BATTERY_INVERT_SENSOR = "invert_sensor"

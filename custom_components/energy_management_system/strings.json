@@ -211,41 +211,9 @@
       "step": {
         "user": {
           "title": "Add home battery",
-          "description": "A new battery starts in the mode Unmanaged: EMS counts with it but does not drive it, and its status shows what EMS would do. Choose another mode when that looks right.",
+          "description": "Pick your battery to have its entities filled in, or set it up by hand. A battery has to take a power setpoint in watts; one that only has modes is not supported.",
           "data": {
-            "name": "Name",
-            "priority": "Priority",
-            "soc_sensor": "State of charge sensor",
-            "charge_power_sensor": "Charge power sensor",
-            "discharge_power_sensor": "Discharge power sensor",
-            "power_entity": "Power setpoint",
-            "direction_entity": "Direction select",
-            "control_entity": "Operating mode select",
-            "capacity_kwh": "Capacity (kWh)",
-            "max_charge_w": "Maximum charge power (W)",
-            "max_discharge_w": "Maximum discharge power (W)",
-            "floor_soc": "Discharge floor of the device (%)",
-            "full_soc": "Charge limit of the device (%)",
-            "efficiency": "Round-trip efficiency (%)",
-            "cycle_cost": "Cost per cycle (per kWh)",
-            "min_discharge_w": "Minimum discharge power (W)"
-          },
-          "data_description": {
-            "priority": "Above its reserve the battery takes the sun in this order with the appliances: lower numbers first. Below the reserve it always comes first.",
-            "soc_sensor": "The battery's state of charge in percent.",
-            "charge_power_sensor": "What the battery is charging with (W), preferably at its grid connection (AC side). Without a discharge sensor below it is taken to be signed: positive charging, negative discharging.",
-            "discharge_power_sensor": "Optional. What the battery is discharging with (W), for a device that reports the two directions apart.",
-            "power_entity": "The number entity that sets the battery's power in watts. Its own minimum, maximum and step are used. Without a direction select it is taken to be signed: negative discharges.",
-            "direction_entity": "Optional. The select that says whether the power setpoint charges or discharges. The next step asks which option is which.",
-            "control_entity": "Optional. The battery's operating-mode select. EMS switches it to the option that obeys the power setpoint (asked in the next step) before it writes.",
-            "capacity_kwh": "Optional. Used for the reserve in kWh and for leaving room for the sun.",
-            "max_charge_w": "Optional. Lower than the power entity's own maximum, to charge with less.",
-            "max_discharge_w": "Optional. Lower than the power entity's own maximum: for example 800 W on an ordinary socket.",
-            "floor_soc": "The state of charge the device itself never discharges below. What lies between it and the reserve is what a peak can draw on.",
-            "full_soc": "The state of charge at which the device stops charging.",
-            "efficiency": "What comes back out of what goes in. With the prices from the set-up it decides whether storing and discharging pay.",
-            "cycle_cost": "The wear of the battery per kWh discharged, in the currency of your prices: purchase price ÷ (capacity × number of cycles). 0 leaves it out.",
-            "min_discharge_w": "A shortfall under this, averaged over a minute, is not discharged for; once discharging, down to half of it. 0 discharges for any shortfall."
+            "preset": "Battery"
           }
         },
         "reconfigure": {
@@ -266,7 +234,10 @@
             "full_soc": "Charge limit of the device (%)",
             "efficiency": "Round-trip efficiency (%)",
             "cycle_cost": "Cost per cycle (per kWh)",
-            "min_discharge_w": "Minimum discharge power (W)"
+            "min_discharge_w": "Minimum discharge power (W)",
+            "setpoint_scale": "Watts per unit of the setpoint",
+            "invert_setpoint": "Setpoint discharges on a positive value",
+            "invert_sensor": "Power sensor is negative while charging"
           },
           "data_description": {
             "priority": "Above its reserve the battery takes the sun in this order with the appliances: lower numbers first. Below the reserve it always comes first.",
@@ -283,7 +254,10 @@
             "full_soc": "The state of charge at which the device stops charging.",
             "efficiency": "What comes back out of what goes in. With the prices from the set-up it decides whether storing and discharging pay.",
             "cycle_cost": "The wear of the battery per kWh discharged, in the currency of your prices: purchase price ÷ (capacity × number of cycles). 0 leaves it out.",
-            "min_discharge_w": "A shortfall under this, averaged over a minute, is not discharged for; once discharging, down to half of it. 0 discharges for any shortfall."
+            "min_discharge_w": "A shortfall under this, averaged over a minute, is not discharged for; once discharging, down to half of it. 0 discharges for any shortfall.",
+            "setpoint_scale": "Optional. Only for a power setpoint that is not in W or kW: how many watts one unit is (230 for a setpoint in amps at 230 V, a hundredth of the rated power for one in percent).",
+            "invert_setpoint": "For a signed power setpoint (no direction select) on which a positive value discharges and a negative one charges.",
+            "invert_sensor": "For a single signed power sensor that reads negative while charging and positive while discharging."
           }
         },
         "device": {
@@ -292,12 +266,66 @@
           "data": {
             "direction_charge": "Direction: charging",
             "direction_discharge": "Direction: discharging",
-            "control_option": "Operating mode that obeys the setpoint"
+            "control_option": "Operating mode that obeys the setpoint",
+            "release_option": "Operating mode to give the battery back in"
           },
           "data_description": {
             "direction_charge": "The option of the direction select that makes the battery charge.",
             "direction_discharge": "The option of the direction select that makes the battery discharge.",
-            "control_option": "The option of the operating-mode select in which the battery follows the power setpoint (third-party or external control)."
+            "control_option": "The option of the operating-mode select in which the battery follows the power setpoint (third-party or external control).",
+            "release_option": "Optional. The option the battery is put in when EMS lets go of it: when its mode is set to Unmanaged, and when the battery is removed from EMS. Left empty it stays where it is, at 0 W."
+          }
+        },
+        "entities": {
+          "title": "Add home battery",
+          "description": "A new battery starts in the mode Unmanaged: EMS counts with it but does not drive it, and its status shows what EMS would do. Choose another mode when that looks right.\n\nNot found on the device, to fill in yourself: {missing}",
+          "data": {
+            "name": "Name",
+            "priority": "Priority",
+            "soc_sensor": "State of charge sensor",
+            "charge_power_sensor": "Charge power sensor",
+            "discharge_power_sensor": "Discharge power sensor",
+            "power_entity": "Power setpoint",
+            "direction_entity": "Direction select",
+            "control_entity": "Operating mode select",
+            "capacity_kwh": "Capacity (kWh)",
+            "max_charge_w": "Maximum charge power (W)",
+            "max_discharge_w": "Maximum discharge power (W)",
+            "floor_soc": "Discharge floor of the device (%)",
+            "full_soc": "Charge limit of the device (%)",
+            "efficiency": "Round-trip efficiency (%)",
+            "cycle_cost": "Cost per cycle (per kWh)",
+            "min_discharge_w": "Minimum discharge power (W)",
+            "setpoint_scale": "Watts per unit of the setpoint",
+            "invert_setpoint": "Setpoint discharges on a positive value",
+            "invert_sensor": "Power sensor is negative while charging"
+          },
+          "data_description": {
+            "priority": "Above its reserve the battery takes the sun in this order with the appliances: lower numbers first. Below the reserve it always comes first.",
+            "soc_sensor": "The battery's state of charge in percent.",
+            "charge_power_sensor": "What the battery is charging with (W), preferably at its grid connection (AC side). Without a discharge sensor below it is taken to be signed: positive charging, negative discharging.",
+            "discharge_power_sensor": "Optional. What the battery is discharging with (W), for a device that reports the two directions apart.",
+            "power_entity": "The number entity that sets the battery's power in watts. Its own minimum, maximum and step are used. Without a direction select it is taken to be signed: negative discharges.",
+            "direction_entity": "Optional. The select that says whether the power setpoint charges or discharges. The next step asks which option is which.",
+            "control_entity": "Optional. The battery's operating-mode select. EMS switches it to the option that obeys the power setpoint (asked in the next step) before it writes.",
+            "capacity_kwh": "Optional. Used for the reserve in kWh and for leaving room for the sun.",
+            "max_charge_w": "Optional. Lower than the power entity's own maximum, to charge with less.",
+            "max_discharge_w": "Optional. Lower than the power entity's own maximum: for example 800 W on an ordinary socket.",
+            "floor_soc": "The state of charge the device itself never discharges below. What lies between it and the reserve is what a peak can draw on.",
+            "full_soc": "The state of charge at which the device stops charging.",
+            "efficiency": "What comes back out of what goes in. With the prices from the set-up it decides whether storing and discharging pay.",
+            "cycle_cost": "The wear of the battery per kWh discharged, in the currency of your prices: purchase price ÷ (capacity × number of cycles). 0 leaves it out.",
+            "min_discharge_w": "A shortfall under this, averaged over a minute, is not discharged for; once discharging, down to half of it. 0 discharges for any shortfall.",
+            "setpoint_scale": "Optional. Only for a power setpoint that is not in W or kW: how many watts one unit is (230 for a setpoint in amps at 230 V, a hundredth of the rated power for one in percent).",
+            "invert_setpoint": "For a signed power setpoint (no direction select) on which a positive value discharges and a negative one charges.",
+            "invert_sensor": "For a single signed power sensor that reads negative while charging and positive while discharging."
+          }
+        },
+        "preset": {
+          "title": "The battery's device",
+          "description": "Pick the battery. Its entities are looked up and filled in on the next page, for you to check.",
+          "data": {
+            "device": "Device"
           }
         }
       },
@@ -553,6 +581,14 @@
       },
       "battery_boost_soc": {
         "name": "Boost down to"
+      }
+    }
+  },
+  "selector": {
+    "battery_preset": {
+      "options": {
+        "manual": "Another battery: set it up by hand",
+        "anker_solarbank_max_ac": "Anker SOLIX Solarbank Max AC"
       }
     }
   }

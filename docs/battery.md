@@ -3,7 +3,8 @@
 ## In short
 
 - **What it is for.** A home battery stores the sun for the house, and keeps a reserve for the quarter-hour peak.
-- **What you need.** A state-of-charge sensor, a power sensor, and a number entity that sets the battery's power in watts. Any battery with those works.
+- **What you need.** A state-of-charge sensor, a power sensor, and a number entity that sets the battery's power. Any battery with those works; one that only has modes does not. See [Is your battery suitable](#is-your-battery-suitable).
+- **A preset fills in the entities** of a battery EMS knows: for now the Anker SOLIX Solarbank Max AC.
 - **Below its reserve the battery comes first.** It takes the sun before any appliance, and is charged back up from the grid in the cheap tariff period.
 - **Above its reserve it follows its priority and its mode**, like an appliance.
 - **It never charges a car**, unless you ask for it once: a [boost](#a-boost-the-battery-for-the-car-once). It discharges for the house and for appliances that are not themselves a battery.
@@ -19,16 +20,24 @@ EMS drives the battery itself: every control cycle (10 seconds) it works out the
 |---|---|
 | A state of charge sensor (%) | Required |
 | A power sensor (W) | Required. One signed sensor (positive charging), or one for charging and one for discharging. Preferably what the battery takes from and gives to the grid (the AC side): see [Which power sensor](#which-power-sensor) |
-| A number entity for the power (W) | Required. Signed (negative discharges), or with a separate select for the direction |
+| A number entity for the power | Required. Signed (negative discharges, or the other way round), or with a separate select for the direction. In W or kW; another unit (amps, percent) with the watts one unit stands for |
 | A select for the operating mode | Optional. For a battery that only obeys the setpoint in one of its modes |
 
 The battery's own self-consumption mode is not used. In it the battery would discharge into a car on grid power, and a reserve could not be kept.
+
+**Not supported:** a battery that cannot be told a power. Those that only switch between modes (self-consumption, hold, force charge), take a target for the grid instead of for themselves, or only let their backup reserve be moved, leave the regulating to the device. The rules below, the priority order and "never into a car" first, cannot be kept on them.
+
+**How to check yours:** in Home Assistant, open the battery's device and look for a number entity in W or kW that makes it charge or discharge at that power when you change it by hand. If setting it to 500 makes the battery charge 500 W, and its own power sensor follows, it will work.
 
 **The battery must not have a watchdog problem you cannot live with.** If Home Assistant stops, EMS first sets the battery to 0 W. If Home Assistant crashes, the battery keeps doing what it was last told, up to its own limits. See [Safety](#safety).
 
 ## Setting it up
 
 Open the integration, **Add home battery**:
+
+1. **Pick the battery**: a preset, or *Another battery: set it up by hand*.
+2. **With a preset, pick the battery's device.** EMS looks its entities up and fills in the form of the next step. They are found by the id the battery's integration gives them, not by name, so renamed entities are found too. An entity the device does not have (any more) is named at the top of the form, for you to fill in.
+3. **Check the form:**
 
 | Field | Required | |
 |---|---|---|
@@ -49,7 +58,11 @@ Open the integration, **Add home battery**:
 | Minimum discharge power (W) | ❌ | A shortfall under this is not discharged for (default 100; 0 discharges for any shortfall) |
 | Charge limit of the device (%) | ❌ | The state of charge at which it stops charging (default 100). Set it to the charge limit in the battery's own app: with a higher value here, a battery that stops at its own limit is reported as not doing what EMS asked |
 
-With a direction or an operating-mode select, a second step asks which of its options means what. The options are read from the entity.
+| Watts per unit of the setpoint | ❌ | Only for a setpoint that is not in W or kW: 230 for one in amps at 230 V, a hundredth of the rated power for one in percent |
+| Setpoint discharges on a positive value | ❌ | For a signed setpoint that works the other way round |
+| Power sensor is negative while charging | ❌ | For a single signed power sensor that works the other way round |
+
+4. **With a direction or an operating-mode select, a last step asks which of its options means what.** The options are read from the entity. For the operating mode these are the option that obeys the setpoint and, optionally, the option to [give the battery back](#taking-over-and-giving-back) in.
 
 Then:
 
@@ -59,13 +72,22 @@ Then:
 
 ### Anker SOLIX Solarbank Max AC
 
-Not tested on the device; what follows is from Anker's documentation and has to be confirmed on your unit.
+Not tested on the device. The preset was written from the source of the official integration (`anker-charging/ha-anker-solix-official`, version 1.5.1) and has to be confirmed on your unit.
 
-- Use the official integration (`anker-charging/ha-anker-solix-official`), which talks to the battery locally over Modbus. Switch on third-party control in the Anker app.
-- **Power setpoint:** the battery power number. **Direction select:** the battery power direction. **Operating mode select:** the operating mode, with *third-party control* as the option that obeys the setpoint.
-- The default discharge power is 800 W. The full 3,500 W needs a dedicated circuit and is unlocked in the Anker app.
+- Use that integration, which talks to the battery locally over Modbus, and switch on third-party control in the Anker app.
+- **The preset fills in:** the state of charge, the battery charging and discharging power, the battery power setpoint, the battery power direction (*charge* / *discharge*), and the operating mode, with *third-party control* as the mode that obeys the setpoint and *self-consumption* as the mode to give the battery back in. The capacity and the device's two charge limits are read from the device.
+- **Maximum power:** the setpoint entity allows up to 10 kW, whatever the battery can do. The preset therefore fills in the factory defaults: 3,000 W charging and 800 W discharging. Raise the discharge power to 3,500 W only once the battery is on a dedicated circuit and that is unlocked in the Anker app.
+- **The setpoint and the direction only exist in third-party control.** In any other mode those two entities are unavailable in Home Assistant. That is expected: EMS switches the mode first and writes a cycle later.
 - Firmware up to 1.0.2.23 stops answering when the internet connection drops.
 - Features of the Anker app (backup reserve, fast charging, storm guard) override the setpoint. EMS reports a battery that does not do what it was told, see [Repairs](#repairs).
+
+## Taking over and giving back
+
+- **A new battery is not touched.** It starts `unmanaged`, in whatever mode it is in.
+- **Taking over takes two cycles** on a battery with an operating-mode select: EMS first puts it in the mode that obeys the setpoint, and writes the setpoint in the next cycle. On some batteries the setpoint entity only exists in that mode. Whatever setpoint the battery still held from an earlier time stands for those 10 seconds.
+- **The direction is chosen before the first setpoint**, also for 0 W, and again after every take-over.
+- **Giving back:** when you set the mode to `unmanaged`, the battery is set to 0 W and then put in the *operating mode to give the battery back in*, where one is configured. The same happens when the battery is removed from EMS, or EMS itself is removed. Without that option the battery stays where it is, at 0 W.
+- **Not on a failure.** When EMS stops controlling for another reason (auto switching off, lost readings, a restart), the battery stays in the mode that obeys the setpoint, at 0 W: its own mode might discharge into a car.
 
 ## How it is driven
 
@@ -86,7 +108,7 @@ Above the reserve the battery charges according to its mode:
 | Mode | Charging |
 |---|---|
 | `full_solar` (*Solar only*) | The sun only |
-| `partial_solar` | Starts once the sun covers part of the battery's minimum charge power and takes the rest from the grid. Only offered when the power setpoint has a minimum above 0 |
+| `partial_solar` | Starts once the sun covers part of the battery's minimum charge power and takes the rest from the grid. Only offered when the power setpoint has a minimum of 200 W or more |
 | `off_peak` (*Off-peak from the grid*) | The sun by day; from the grid in the cheap tariff period. Only offered with a peak tariff sensor |
 | `forced` (*Always from the grid*) | From the grid whenever there is room under the quarter-hour limit |
 | `unmanaged` | EMS does not drive the battery |
@@ -249,7 +271,7 @@ The states of *Status*:
 ## Safety
 
 - **EMS sets the battery to 0 W** when *Auto switching* is switched off, when the grid sensors are stale or lost, when Home Assistant shuts down, and when the integration is reloaded or removed.
-- **After the mode is set to `unmanaged`** the battery is set to 0 W once and then left alone. A battery with an operating-mode select stays in the mode that obeys the setpoint: put it back in its own mode yourself.
+- **After the mode is set to `unmanaged`** the battery is set to 0 W, given back in its own mode where that is configured, and then left alone: see [Taking over and giving back](#taking-over-and-giving-back).
 - **While the battery's sensors are unavailable** nothing is written. After a minute EMS assumes the worst case for the appliances: no charging is counted, and the last discharge is still counted.
 - **Nothing is charged from the grid while the house is over the quarter-hour limit.**
 - **What EMS cannot prevent:** if Home Assistant crashes or loses the battery, a battery without a watchdog keeps its last setpoint. A charge goes on to its charge limit and can set a peak; a discharge goes on to its floor.

@@ -211,41 +211,9 @@
       "step": {
         "user": {
           "title": "Thuisbatterij toevoegen",
-          "description": "Een nieuwe batterij start in de modus Onbeheerd: EMS rekent ermee maar stuurt ze niet aan, en haar status toont wat EMS zou doen. Kies een andere modus zodra dat er goed uitziet.",
+          "description": "Kies je batterij om haar entiteiten te laten invullen, of stel ze zelf in. Een batterij moet een vermogen in watt aannemen; een toestel dat alleen standen kent, wordt niet ondersteund.",
           "data": {
-            "name": "Naam",
-            "priority": "Prioriteit",
-            "soc_sensor": "Laadtoestand-sensor",
-            "charge_power_sensor": "Sensor laadvermogen",
-            "discharge_power_sensor": "Sensor ontlaadvermogen",
-            "power_entity": "Instelwaarde vermogen",
-            "direction_entity": "Keuze richting",
-            "control_entity": "Keuze werkmodus",
-            "capacity_kwh": "Capaciteit (kWh)",
-            "max_charge_w": "Maximaal laadvermogen (W)",
-            "max_discharge_w": "Maximaal ontlaadvermogen (W)",
-            "floor_soc": "Ontlaadondergrens van het toestel (%)",
-            "full_soc": "Laadlimiet van het toestel (%)",
-            "efficiency": "Rendement heen en terug (%)",
-            "cycle_cost": "Kost per cyclus (per kWh)",
-            "min_discharge_w": "Minimaal ontlaadvermogen (W)"
-          },
-          "data_description": {
-            "priority": "Boven de reserve neemt de batterij de zon in deze volgorde met de toestellen: lagere nummers eerst. Onder de reserve gaat ze altijd voor.",
-            "soc_sensor": "De laadtoestand van de batterij in procent.",
-            "charge_power_sensor": "Waarmee de batterij laadt (W), bij voorkeur aan haar netaansluiting (AC-zijde). Zonder sensor voor het ontlaadvermogen hieronder geldt hij als getekend: positief laden, negatief ontladen.",
-            "discharge_power_sensor": "Optioneel. Waarmee de batterij ontlaadt (W), voor een toestel dat de twee richtingen apart meldt.",
-            "power_entity": "De number-entiteit die het vermogen van de batterij in watt instelt. Haar eigen minimum, maximum en stap worden gebruikt. Zonder keuze voor de richting geldt ze als getekend: negatief ontlaadt.",
-            "direction_entity": "Optioneel. De keuze-entiteit die zegt of het vermogen laadt of ontlaadt. De volgende stap vraagt welke optie wat is.",
-            "control_entity": "Optioneel. De werkmodus van de batterij. EMS zet ze op de optie die de instelwaarde volgt (gevraagd in de volgende stap) voor het schrijft.",
-            "capacity_kwh": "Optioneel. Gebruikt voor de reserve in kWh en om ruimte te laten voor de zon.",
-            "max_charge_w": "Optioneel. Lager dan het maximum van de vermogen-entiteit, om met minder te laden.",
-            "max_discharge_w": "Optioneel. Lager dan het maximum van de vermogen-entiteit: bijvoorbeeld 800 W op een gewoon stopcontact.",
-            "floor_soc": "De laadtoestand waaronder het toestel zelf nooit ontlaadt. Wat tussen die grens en de reserve ligt, is waar een piek uit kan putten.",
-            "full_soc": "De laadtoestand waarop het toestel stopt met laden.",
-            "efficiency": "Wat er weer uitkomt van wat erin gaat. Met de prijzen uit de instellingen bepaalt het of opslaan en ontladen loont.",
-            "cycle_cost": "De slijtage van de batterij per ontladen kWh, in de munt van je prijzen: aankoopprijs ÷ (capaciteit × aantal cycli). Bij 0 telt het niet mee.",
-            "min_discharge_w": "Voor een tekort hieronder, gemiddeld over een minuut, wordt niet ontladen; eenmaal bezig tot de helft ervan. Bij 0 wordt voor elk tekort ontladen."
+            "preset": "Batterij"
           }
         },
         "reconfigure": {
@@ -266,7 +234,10 @@
             "full_soc": "Laadlimiet van het toestel (%)",
             "efficiency": "Rendement heen en terug (%)",
             "cycle_cost": "Kost per cyclus (per kWh)",
-            "min_discharge_w": "Minimaal ontlaadvermogen (W)"
+            "min_discharge_w": "Minimaal ontlaadvermogen (W)",
+            "setpoint_scale": "Watt per eenheid van de instelwaarde",
+            "invert_setpoint": "Instelwaarde ontlaadt bij een positieve waarde",
+            "invert_sensor": "Vermogenssensor is negatief bij laden"
           },
           "data_description": {
             "priority": "Boven de reserve neemt de batterij de zon in deze volgorde met de toestellen: lagere nummers eerst. Onder de reserve gaat ze altijd voor.",
@@ -283,7 +254,10 @@
             "full_soc": "De laadtoestand waarop het toestel stopt met laden.",
             "efficiency": "Wat er weer uitkomt van wat erin gaat. Met de prijzen uit de instellingen bepaalt het of opslaan en ontladen loont.",
             "cycle_cost": "De slijtage van de batterij per ontladen kWh, in de munt van je prijzen: aankoopprijs ÷ (capaciteit × aantal cycli). Bij 0 telt het niet mee.",
-            "min_discharge_w": "Voor een tekort hieronder, gemiddeld over een minuut, wordt niet ontladen; eenmaal bezig tot de helft ervan. Bij 0 wordt voor elk tekort ontladen."
+            "min_discharge_w": "Voor een tekort hieronder, gemiddeld over een minuut, wordt niet ontladen; eenmaal bezig tot de helft ervan. Bij 0 wordt voor elk tekort ontladen.",
+            "setpoint_scale": "Optioneel. Alleen voor een instelwaarde die niet in W of kW staat: hoeveel watt één eenheid is (230 voor een instelwaarde in ampère op 230 V, een honderdste van het nominaal vermogen voor een in procent).",
+            "invert_setpoint": "Voor een getekende instelwaarde (zonder keuze voor de richting) waarbij een positieve waarde ontlaadt en een negatieve laadt.",
+            "invert_sensor": "Voor één getekende vermogenssensor die negatief is bij laden en positief bij ontladen."
           }
         },
         "device": {
@@ -292,12 +266,66 @@
           "data": {
             "direction_charge": "Richting: laden",
             "direction_discharge": "Richting: ontladen",
-            "control_option": "Werkmodus die de instelwaarde volgt"
+            "control_option": "Werkmodus die de instelwaarde volgt",
+            "release_option": "Werkmodus om de batterij in terug te geven"
           },
           "data_description": {
             "direction_charge": "De optie van de richtingkeuze waarmee de batterij laadt.",
             "direction_discharge": "De optie van de richtingkeuze waarmee de batterij ontlaadt.",
-            "control_option": "De optie van de werkmodus waarin de batterij de instelwaarde volgt (externe aansturing, third-party control)."
+            "control_option": "De optie van de werkmodus waarin de batterij de instelwaarde volgt (externe aansturing, third-party control).",
+            "release_option": "Optioneel. De optie waarin de batterij gezet wordt wanneer EMS ze loslaat: als haar modus op Onbeheerd gezet wordt, en als de batterij uit EMS verwijderd wordt. Leeg gelaten blijft ze waar ze is, op 0 W."
+          }
+        },
+        "entities": {
+          "title": "Thuisbatterij toevoegen",
+          "description": "Een nieuwe batterij start in de modus Onbeheerd: EMS rekent ermee maar stuurt ze niet aan, en haar status toont wat EMS zou doen. Kies een andere modus zodra dat er goed uitziet.\n\nNiet gevonden op het toestel, zelf in te vullen: {missing}",
+          "data": {
+            "name": "Naam",
+            "priority": "Prioriteit",
+            "soc_sensor": "Laadtoestand-sensor",
+            "charge_power_sensor": "Sensor laadvermogen",
+            "discharge_power_sensor": "Sensor ontlaadvermogen",
+            "power_entity": "Instelwaarde vermogen",
+            "direction_entity": "Keuze richting",
+            "control_entity": "Keuze werkmodus",
+            "capacity_kwh": "Capaciteit (kWh)",
+            "max_charge_w": "Maximaal laadvermogen (W)",
+            "max_discharge_w": "Maximaal ontlaadvermogen (W)",
+            "floor_soc": "Ontlaadondergrens van het toestel (%)",
+            "full_soc": "Laadlimiet van het toestel (%)",
+            "efficiency": "Rendement heen en terug (%)",
+            "cycle_cost": "Kost per cyclus (per kWh)",
+            "min_discharge_w": "Minimaal ontlaadvermogen (W)",
+            "setpoint_scale": "Watt per eenheid van de instelwaarde",
+            "invert_setpoint": "Instelwaarde ontlaadt bij een positieve waarde",
+            "invert_sensor": "Vermogenssensor is negatief bij laden"
+          },
+          "data_description": {
+            "priority": "Boven de reserve neemt de batterij de zon in deze volgorde met de toestellen: lagere nummers eerst. Onder de reserve gaat ze altijd voor.",
+            "soc_sensor": "De laadtoestand van de batterij in procent.",
+            "charge_power_sensor": "Waarmee de batterij laadt (W), bij voorkeur aan haar netaansluiting (AC-zijde). Zonder sensor voor het ontlaadvermogen hieronder geldt hij als getekend: positief laden, negatief ontladen.",
+            "discharge_power_sensor": "Optioneel. Waarmee de batterij ontlaadt (W), voor een toestel dat de twee richtingen apart meldt.",
+            "power_entity": "De number-entiteit die het vermogen van de batterij in watt instelt. Haar eigen minimum, maximum en stap worden gebruikt. Zonder keuze voor de richting geldt ze als getekend: negatief ontlaadt.",
+            "direction_entity": "Optioneel. De keuze-entiteit die zegt of het vermogen laadt of ontlaadt. De volgende stap vraagt welke optie wat is.",
+            "control_entity": "Optioneel. De werkmodus van de batterij. EMS zet ze op de optie die de instelwaarde volgt (gevraagd in de volgende stap) voor het schrijft.",
+            "capacity_kwh": "Optioneel. Gebruikt voor de reserve in kWh en om ruimte te laten voor de zon.",
+            "max_charge_w": "Optioneel. Lager dan het maximum van de vermogen-entiteit, om met minder te laden.",
+            "max_discharge_w": "Optioneel. Lager dan het maximum van de vermogen-entiteit: bijvoorbeeld 800 W op een gewoon stopcontact.",
+            "floor_soc": "De laadtoestand waaronder het toestel zelf nooit ontlaadt. Wat tussen die grens en de reserve ligt, is waar een piek uit kan putten.",
+            "full_soc": "De laadtoestand waarop het toestel stopt met laden.",
+            "efficiency": "Wat er weer uitkomt van wat erin gaat. Met de prijzen uit de instellingen bepaalt het of opslaan en ontladen loont.",
+            "cycle_cost": "De slijtage van de batterij per ontladen kWh, in de munt van je prijzen: aankoopprijs ÷ (capaciteit × aantal cycli). Bij 0 telt het niet mee.",
+            "min_discharge_w": "Voor een tekort hieronder, gemiddeld over een minuut, wordt niet ontladen; eenmaal bezig tot de helft ervan. Bij 0 wordt voor elk tekort ontladen.",
+            "setpoint_scale": "Optioneel. Alleen voor een instelwaarde die niet in W of kW staat: hoeveel watt één eenheid is (230 voor een instelwaarde in ampère op 230 V, een honderdste van het nominaal vermogen voor een in procent).",
+            "invert_setpoint": "Voor een getekende instelwaarde (zonder keuze voor de richting) waarbij een positieve waarde ontlaadt en een negatieve laadt.",
+            "invert_sensor": "Voor één getekende vermogenssensor die negatief is bij laden en positief bij ontladen."
+          }
+        },
+        "preset": {
+          "title": "Het toestel van de batterij",
+          "description": "Kies de batterij. Haar entiteiten worden opgezocht en op de volgende pagina ingevuld, zodat je ze kan nakijken.",
+          "data": {
+            "device": "Toestel"
           }
         }
       },
@@ -553,6 +581,14 @@
       },
       "battery_boost_soc": {
         "name": "Boost tot"
+      }
+    }
+  },
+  "selector": {
+    "battery_preset": {
+      "options": {
+        "manual": "Een andere batterij: zelf instellen",
+        "anker_solarbank_max_ac": "Anker SOLIX Solarbank Max AC"
       }
     }
   }

@@ -279,8 +279,8 @@ async def test_unloading_stops_the_battery(hass, freezer, calls, batt_calls):
 async def test_a_direction_select_is_turned_with_the_power_at_zero(
     hass, freezer, calls, batt_calls
 ):
-    """Power to zero, then the direction, then the power; and the operating
-    mode is switched to the one that obeys the setpoint first."""
+    """The operating mode first; a cycle later the power to zero, then the
+    direction, then the power."""
     set_sources(hass, grid=900.0, solar=0.0, house=900.0)
     set_battery(hass, signed=False)
     await setup(hass, make_entry(
@@ -288,10 +288,10 @@ async def test_a_direction_select_is_turned_with_the_power_at_zero(
         direction_discharge="discharge", control_entity=CONTROL,
         control_option="third_party",
     ))
-    await run_cycles(hass, freezer, calls, 2)
+    await run_cycles(hass, freezer, calls, 3)
 
-    assert batt_calls.all[:5] == [
-        (POWER, 0.0), (CONTROL, "third_party"),
+    assert batt_calls.all[:4] == [
+        (CONTROL, "third_party"),
         (POWER, 0.0), (DIRECTION, "discharge"), (POWER, 900.0),
     ]
 
@@ -422,6 +422,10 @@ async def test_adding_a_battery_asks_which_option_is_which(hass, calls):
         (entry.entry_id, "battery"), context={"source": "user"}
     )
     assert result["step_id"] == "user"
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"preset": "manual"}
+    )
+    assert result["step_id"] == "entities"
     result = await hass.config_entries.subentries.async_configure(result["flow_id"], {
         "name": "Battery", "priority": 10, "soc_sensor": SOC,
         "charge_power_sensor": CHARGE, "discharge_power_sensor": DISCHARGE,
@@ -431,13 +435,14 @@ async def test_adding_a_battery_asks_which_option_is_which(hass, calls):
     assert result["step_id"] == "device"
     result = await hass.config_entries.subentries.async_configure(result["flow_id"], {
         "direction_charge": "charge", "direction_discharge": "discharge",
-        "control_option": "third_party",
+        "control_option": "third_party", "release_option": "self_consumption",
     })
     assert result["type"] == "create_entry"
     await hass.async_block_till_done()
 
     battery = next(s for s in entry.subentries.values() if s.subentry_type == "battery")
     assert battery.data["control_option"] == "third_party"
+    assert battery.data["release_option"] == "self_consumption"
     assert battery.data["direction_discharge"] == "discharge"
     assert "max_charge_w" not in battery.data
 
@@ -458,6 +463,9 @@ async def test_a_battery_with_a_signed_setpoint_needs_no_second_step(hass, calls
 
     result = await hass.config_entries.subentries.async_init(
         (entry.entry_id, "battery"), context={"source": "user"}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"preset": "manual"}
     )
     result = await hass.config_entries.subentries.async_configure(result["flow_id"], {
         "name": "Battery", "priority": 10, "soc_sensor": SOC,
@@ -595,3 +603,255 @@ async def test_a_boost_is_not_offered_for_the_battery_itself(hass, freezer, call
     boost = hass.states.get(battery_entity(hass, entry, "number", "battery_boost_soc"))
     # Unset, the boost level is the reserve.
     assert float(boost.state) == 20.0
+
+
+# ---- taking a battery over and giving it back -------------------------------
+
+ANKERLIKE = dict(
+    direction_entity=DIRECTION, direction_charge="charge", direction_discharge="discharge",
+    control_entity=CONTROL, control_option="third_party", release_option="self_consumption",
+)
+
+
+def hide_setpoint_outside_third_party(hass: HomeAssistant) -> None:
+    """A device whose setpoint and direction only exist in the mode that
+    obeys them (the Anker): unavailable now, and they follow the mode."""
+    for entity_id in (POWER, DIRECTION):
+        hass.states.async_set(entity_id, "unavailable", hass.states.get(entity_id).attributes)
+
+    @callback
+    def _on_call(event) -> None:
+        data = event.data.get("service_data", {})
+        if event.data.get("service") != "select_option" or data.get("entity_id") != CONTROL:
+            return
+        there = data["option"] == "third_party"
+        hass.states.async_set(
+            POWER, "0" if there else "unavailable", hass.states.get(POWER).attributes
+        )
+        hass.states.async_set(
+            DIRECTION, "charge" if there else "unavailable",
+            hass.states.get(DIRECTION).attributes,
+        )
+
+    hass.bus.async_listen(EVENT_CALL_SERVICE, _on_call)
+
+
+async def test_a_battery_whose_setpoint_only_exists_in_its_control_mode_is_taken_over(
+    hass, freezer, calls, batt_calls
+):
+    set_sources(hass, grid=900.0, solar=0.0, house=900.0)
+    set_battery(hass, signed=False)
+    hide_setpoint_outside_third_party(hass)
+    coordinator = await setup(hass, make_entry(**ANKERLIKE))
+    await run_cycles(hass, freezer, calls, 3)
+
+    assert batt_calls.all[:4] == [
+        (CONTROL, "third_party"),
+        (POWER, 0.0), (DIRECTION, "discharge"), (POWER, 900.0),
+    ]
+    assert coordinator.battery_data["reason"] == "discharging"
+
+
+async def test_the_direction_is_chosen_before_a_setpoint_of_zero(
+    hass, freezer, calls, batt_calls
+):
+    """Nothing to do (at the reserve): 0 W is still written with a direction,
+    because a setpoint without one may be dropped."""
+    set_sources(hass, grid=900.0, solar=0.0, house=900.0)
+    set_battery(hass, soc=20.0, signed=False)
+    await setup(hass, make_entry(**ANKERLIKE))
+    await run_cycles(hass, freezer, calls, 3)
+
+    assert batt_calls.all[:4] == [
+        (CONTROL, "third_party"), (POWER, 0.0), (DIRECTION, "charge"), (POWER, 0.0),
+    ]
+
+
+async def test_a_battery_in_its_own_mode_is_left_there_while_ems_does_not_control(
+    hass, freezer, calls, batt_calls
+):
+    set_sources(hass, grid=900.0, solar=0.0, house=900.0)
+    set_battery(hass, signed=False)
+    await setup(hass, make_entry(auto_switching=False, **ANKERLIKE))
+    await run_cycles(hass, freezer, calls, 3)
+
+    assert batt_calls.all == []
+
+
+async def test_setting_the_mode_to_unmanaged_gives_the_battery_back(
+    hass, freezer, calls, batt_calls
+):
+    set_sources(hass, grid=900.0, solar=0.0, house=900.0)
+    set_battery(hass, signed=False)
+    entry = make_entry(**ANKERLIKE)
+    await setup(hass, entry)
+    await run_cycles(hass, freezer, calls, 3)
+    assert batt_calls.power[-1] == 900.0
+
+    mode = battery_entity(hass, entry, "select", "battery_mode")
+    await hass.services.async_call(
+        "select", "select_option", {"entity_id": mode, "option": "unmanaged"}, blocking=True
+    )
+    await run_cycles(hass, freezer, calls, 2)
+    assert batt_calls.all[-2:] == [(POWER, 0.0), (CONTROL, "self_consumption")]
+
+    # And it is left alone from there on.
+    before = len(batt_calls.all)
+    await run_cycles(hass, freezer, calls, 3)
+    assert len(batt_calls.all) == before
+
+
+async def test_a_new_battery_is_not_touched_while_unmanaged(hass, freezer, calls, batt_calls):
+    set_sources(hass, grid=900.0, solar=0.0, house=900.0)
+    set_battery(hass, signed=False)
+    await setup(hass, make_entry(battery_mode=None, **ANKERLIKE))
+    await run_cycles(hass, freezer, calls, 3)
+
+    assert batt_calls.all == []
+
+
+async def test_a_removed_battery_is_given_back(hass, freezer, calls, batt_calls):
+    set_sources(hass, grid=900.0, solar=0.0, house=900.0)
+    set_battery(hass, signed=False)
+    entry = make_entry(**ANKERLIKE)
+    await setup(hass, entry)
+    await run_cycles(hass, freezer, calls, 3)
+    assert batt_calls.power[-1] == 900.0
+
+    battery = next(s for s in entry.subentries.values() if s.subentry_type == "battery")
+    hass.config_entries.async_remove_subentry(entry, battery.subentry_id)
+    await hass.async_block_till_done()
+    await run_cycles(hass, freezer, calls, 3)
+
+    assert batt_calls.all[-1] == (CONTROL, "self_consumption")
+    assert (POWER, 0.0) in batt_calls.all[-4:]
+    coordinator = hass.data[DOMAIN][entry.entry_id]
+    assert coordinator.battery_data is None
+    assert coordinator._battery_taken is False        # noqa: SLF001
+
+
+async def test_a_setpoint_in_kilowatts_and_an_inverted_one(hass, freezer, calls, batt_calls):
+    """A signed setpoint in kW on which a positive value discharges."""
+    set_sources(hass, grid=900.0, solar=0.0, house=900.0)
+    set_battery(hass)
+    hass.states.async_set(
+        POWER, "0", {"min": -3.5, "max": 3.5, "step": 0.1, "unit_of_measurement": "kW"}
+    )
+    coordinator = await setup(hass, make_entry(invert_setpoint=True))
+    await run_cycles(hass, freezer, calls, 2)
+
+    assert batt_calls.power[-1] == pytest.approx(0.9)
+    assert coordinator.battery_data["max_discharge_w"] == 3500.0
+    assert coordinator.battery_data["power_w"] == -900
+
+
+async def test_a_single_sensor_that_is_negative_while_charging(hass, freezer, calls, batt_calls):
+    set_sources(hass, grid=0.0, solar=3000.0, house=1000.0)
+    set_battery(hass, charge=-2000.0)
+    coordinator = await setup(
+        hass, make_entry(battery_mode=None, discharge_power_sensor=None, invert_sensor=True)
+    )
+    await run_cycles(hass, freezer, calls, 2)
+
+    assert coordinator.battery_data["charge_w"] == 2000
+    assert coordinator.battery_data["discharge_w"] == 0
+
+
+# ---- the Anker preset -------------------------------------------------------
+
+async def test_the_anker_preset_fills_in_the_form_from_the_device(hass, calls):
+    """The entities are found by the unique ids the Anker integration gives
+    them, whatever they are called; one that is not there is named."""
+    from homeassistant.helpers import device_registry as dr
+
+    from .conftest import make_entry as plain_entry
+
+    set_sources(hass)
+    entry = plain_entry("full_solar")
+    await setup(hass, entry)
+
+    anker = MockConfigEntry(domain="anker_solix_official", title="Anker")
+    anker.add_to_hass(hass)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=anker.entry_id, identifiers={("anker_solix_official", "sn1")},
+        name="Solarbank",
+    )
+    ent_reg = er.async_get(hass)
+    found = {}
+    for domain, key, state in (
+        ("sensor", "battery_soc", "55"),
+        ("sensor", "battery_charging_power", "0"),
+        ("sensor", "battery_discharging_power", "0"),
+        ("sensor", "rated_energy", "7.0"),
+        ("select", "battery_power_direction", "charge"),
+        ("select", "operating_mode", "self_consumption"),
+        ("number", "discharge_limit_soc", "10"),
+        ("number", "charging_limit_soc", "100"),
+        # The setpoint is left out: not found.
+    ):
+        registered = ent_reg.async_get_or_create(
+            domain, "anker_solix_official", f"{anker.entry_id}_{key}",
+            config_entry=anker, device_id=device.id,
+            suggested_object_id=f"een_andere_naam_{key}",
+        )
+        found[key] = registered.entity_id
+        attributes = {}
+        if key == "operating_mode":
+            attributes = {"options": ["self_consumption", "third_party_control", "tou_mode"]}
+        if key == "battery_power_direction":
+            attributes = {"options": ["charge", "discharge"]}
+        hass.states.async_set(registered.entity_id, state, attributes)
+
+    result = await hass.config_entries.subentries.async_init(
+        (entry.entry_id, "battery"), context={"source": "user"}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"preset": "anker_solarbank_max_ac"}
+    )
+    assert result["step_id"] == "preset"
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"device": device.id}
+    )
+    assert result["step_id"] == "entities"
+    assert result["description_placeholders"]["missing"] == "power_entity"
+    defaults = {
+        str(marker): (
+            marker.default() if marker.default is not vol_undefined()
+            else (marker.description or {}).get("suggested_value")
+        )
+        for marker in result["data_schema"].schema
+    }
+    assert defaults["soc_sensor"] == found["battery_soc"]
+    assert defaults["charge_power_sensor"] == found["battery_charging_power"]
+    assert defaults["discharge_power_sensor"] == found["battery_discharging_power"]
+    assert defaults["direction_entity"] == found["battery_power_direction"]
+    assert defaults["control_entity"] == found["operating_mode"]
+    assert defaults["capacity_kwh"] == 7.0
+    assert defaults["floor_soc"] == 10.0
+    assert defaults["max_discharge_w"] == 800.0
+
+    set_battery(hass)
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {
+        "name": "Solarbank", "priority": 10, "soc_sensor": found["battery_soc"],
+        "charge_power_sensor": found["battery_charging_power"],
+        "discharge_power_sensor": found["battery_discharging_power"],
+        "power_entity": POWER, "direction_entity": found["battery_power_direction"],
+        "control_entity": found["operating_mode"], "max_discharge_w": 800.0,
+    })
+    assert result["step_id"] == "device"
+    suggested = {
+        str(marker): (
+            marker.default() if marker.default is not vol_undefined()
+            else (marker.description or {}).get("suggested_value")
+        )
+        for marker in result["data_schema"].schema
+    }
+    assert suggested == {
+        "direction_charge": "charge", "direction_discharge": "discharge",
+        "control_option": "third_party_control", "release_option": "self_consumption",
+    }
+
+
+def vol_undefined():
+    import voluptuous as vol
+    return vol.UNDEFINED

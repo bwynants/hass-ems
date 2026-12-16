@@ -8,6 +8,8 @@ import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.core import callback
 from homeassistant.helpers.selector import (
+    DeviceSelector,
+    DeviceSelectorConfig,
     EntitySelector,
     EntitySelectorConfig,
     SelectSelector,
@@ -43,6 +45,10 @@ from .const import (
     CONF_BATTERY_EFFICIENCY,
     CONF_BATTERY_CYCLE_COST,
     CONF_BATTERY_MIN_DISCHARGE_W,
+    CONF_BATTERY_RELEASE_OPTION,
+    CONF_BATTERY_SETPOINT_SCALE,
+    CONF_BATTERY_INVERT_SETPOINT,
+    CONF_BATTERY_INVERT_SENSOR,
     DEFAULT_PRIORITY,
     DEFAULT_FIXED_AMPS_HYSTERESIS_SECONDS,
     DEFAULT_HYSTERESIS,
@@ -143,6 +149,9 @@ def _prefill_marker(key, current, required=False, edit_default=None):
         return cls(key)
     if edit_default is not None:
         return cls(key, default=current.get(key, edit_default))
+    if current.get(key) is None:
+        # Nothing to prefill with (a preset that did not find the entity).
+        return cls(key)
     return cls(key, default=current.get(key))
 
 
@@ -530,8 +539,11 @@ from .ems_core.battery import (  # noqa: E402
     DEFAULT_MIN_DISCHARGE_W,
 )
 
+from . import battery_presets  # noqa: E402
+
 # Optional fields that are dropped from the stored data when cleared.
 _BATTERY_CLEARABLE = (
+    CONF_BATTERY_SETPOINT_SCALE,
     CONF_BATTERY_DISCHARGE_POWER_SENSOR,
     CONF_BATTERY_DIRECTION_ENTITY,
     CONF_BATTERY_CONTROL_ENTITY,
@@ -544,8 +556,10 @@ _BATTERY_OPTION_KEYS = {
     CONF_BATTERY_DIRECTION_ENTITY: (
         CONF_BATTERY_DIRECTION_CHARGE, CONF_BATTERY_DIRECTION_DISCHARGE,
     ),
-    CONF_BATTERY_CONTROL_ENTITY: (CONF_BATTERY_CONTROL_OPTION,),
+    CONF_BATTERY_CONTROL_ENTITY: (CONF_BATTERY_CONTROL_OPTION, CONF_BATTERY_RELEASE_OPTION),
 }
+# Option names that may be left empty.
+_BATTERY_OPTIONAL_OPTIONS = (CONF_BATTERY_RELEASE_OPTION,)
 
 
 def _battery_schema(current: dict | None) -> vol.Schema:
@@ -588,6 +602,12 @@ def _battery_schema(current: dict | None) -> vol.Schema:
         _default_marker(
             CONF_BATTERY_MIN_DISCHARGE_W, current, DEFAULT_MIN_DISCHARGE_W
         ): vol.All(vol.Coerce(float), vol.Range(min=0, max=10000)),
+        # A setpoint or sensor that is not in watts, or the other way round.
+        _suggest_marker(CONF_BATTERY_SETPOINT_SCALE, current): vol.All(
+            vol.Coerce(float), vol.Range(min=0.001, max=100000)
+        ),
+        _default_marker(CONF_BATTERY_INVERT_SETPOINT, current, False): bool,
+        _default_marker(CONF_BATTERY_INVERT_SENSOR, current, False): bool,
     })
 
 
@@ -603,6 +623,10 @@ class BatteryFlowHandler(ConfigSubentryFlow):
         super().__init__()
         self._data: dict[str, Any] = {}
         self._reconfigure = False
+        # A preset's choice, and what it filled in for the form.
+        self._preset: str | None = None
+        self._prefill: dict[str, Any] | None = None
+        self._missing: list[str] = []
 
     def _has_battery(self) -> bool:
         return any(
@@ -630,7 +654,15 @@ class BatteryFlowHandler(ConfigSubentryFlow):
             )
             for key in option_keys:
                 current = self._data.get(key)
-                if current is not None and (not options or current in options):
+                if current is None and self._prefill:
+                    current = self._prefill.get(key)
+                known = current is not None and (not options or current in options)
+                if key in _BATTERY_OPTIONAL_OPTIONS:
+                    # Clearable: a suggestion, not a default.
+                    fields[vol.Optional(
+                        key, description={"suggested_value": current if known else None}
+                    )] = selector
+                elif known:
                     fields[vol.Required(key, default=current)] = selector
                 else:
                     fields[vol.Required(key)] = selector
@@ -659,12 +691,53 @@ class BatteryFlowHandler(ConfigSubentryFlow):
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
+        """Which battery: a known one (a preset), or set up by hand."""
         if self._has_battery():
             return self.async_abort(reason="single_battery")
         if user_input is not None:
+            self._preset = user_input["preset"]
+            if self._preset == battery_presets.PRESET_MANUAL:
+                return await self.async_step_entities()
+            return await self.async_step_preset()
+        return self.async_show_form(step_id="user", data_schema=vol.Schema({
+            vol.Required("preset", default=battery_presets.PRESET_MANUAL): SelectSelector(
+                SelectSelectorConfig(
+                    options=[battery_presets.PRESET_MANUAL, *battery_presets.PRESETS],
+                    mode=SelectSelectorMode.LIST, translation_key="battery_preset",
+                )
+            ),
+        }))
+
+    async def async_step_preset(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """The battery's device: its entities fill in the next form."""
+        integration = battery_presets.PRESETS[self._preset]["integration"]
+        if user_input is not None:
+            self._prefill, self._missing = battery_presets.resolve(
+                self.hass, self._preset, user_input["device"]
+            )
+            return await self.async_step_entities()
+        return self.async_show_form(step_id="preset", data_schema=vol.Schema({
+            vol.Required("device"): DeviceSelector(DeviceSelectorConfig(integration=integration)),
+        }))
+
+    async def async_step_entities(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """The battery's entities and limits."""
+        if user_input is not None:
             self._store(user_input)
             return await self.async_step_device()
-        return self.async_show_form(step_id="user", data_schema=_battery_schema(None))
+        return self.async_show_form(
+            step_id="entities",
+            data_schema=_battery_schema(
+                {CONF_NAME: "Battery", **self._prefill} if self._prefill else None
+            ),
+            description_placeholders={
+                "missing": ", ".join(self._missing) if self._missing else "-",
+            },
+        )
 
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
@@ -685,6 +758,9 @@ class BatteryFlowHandler(ConfigSubentryFlow):
         """Which option of the battery's own selects means what."""
         if user_input is not None:
             self._data.update(user_input)
+            for key in _BATTERY_OPTIONAL_OPTIONS:
+                if key not in user_input:
+                    self._data.pop(key, None)
             return self._finish()
         schema = self._device_schema()
         if schema is None:

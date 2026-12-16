@@ -296,6 +296,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """The integration is removed: give a battery EMS drove back to itself."""
+    from .battery_control import BatteryDriver
+    from .const import CONF_RUNTIME_MODE, MODE_UNMANAGED, get_battery
+
+    raw = get_battery(entry)
+    if raw is not None and raw.get(CONF_RUNTIME_MODE, MODE_UNMANAGED) != MODE_UNMANAGED:
+        await BatteryDriver(hass).async_release(raw)
+
+
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     coordinator = hass.data.get(DOMAIN, {}).get(entry.entry_id)
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)

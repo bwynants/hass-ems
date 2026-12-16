@@ -145,6 +145,11 @@ ROOM_ON = "on"
 ROOM_CHOICES = [ROOM_OFF, ROOM_ON]
 
 
+# A setpoint with a minimum under this (W) has no minimum worth the name:
+# `partial_solar` is not offered for it.
+PARTIAL_SOLAR_MIN_W = 200.0
+
+
 def modes_for(dual_tariff: bool, min_w: float) -> list[str]:
     """The modes on offer for a battery.
 
@@ -153,7 +158,7 @@ def modes_for(dual_tariff: bool, min_w: float) -> list[str]:
     power: a battery that can charge at any power has nothing to top up.
     """
     modes = [MODE_FULL_SOLAR]
-    if min_w > 0:
+    if min_w >= PARTIAL_SOLAR_MIN_W:
         modes.insert(0, MODE_PARTIAL_SOLAR)
     if dual_tariff:
         modes.append(MODE_OFF_PEAK)
