@@ -58,6 +58,7 @@ EMS never leaves *Always on* (`forced`) by itself, so a charger switched to it f
 |---|---|
 | `off` | Nothing: the appliance runs in its mode |
 | `now` | It is driven as *Always on* at once |
+| `now_battery` | The same, and the [home battery](battery.md#a-boost-the-battery-for-the-car-once) may discharge for it while it lasts: a boost. Offered only with a home battery |
 | `next_off_peak` | It runs in its own mode until the tariff sensor goes off-peak, and is then driven as *Always on*. If it is already off-peak it starts at once. Offered only when a peak tariff sensor is configured |
 
 The mode itself is never changed. While the charge runs the status reads *On – charging once*; when it ends the select goes back to `off` and the appliance is in its own mode again.

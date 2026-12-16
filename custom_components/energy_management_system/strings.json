@@ -225,7 +225,10 @@
             "max_charge_w": "Maximum charge power (W)",
             "max_discharge_w": "Maximum discharge power (W)",
             "floor_soc": "Discharge floor of the device (%)",
-            "full_soc": "Charge limit of the device (%)"
+            "full_soc": "Charge limit of the device (%)",
+            "efficiency": "Round-trip efficiency (%)",
+            "cycle_cost": "Cost per cycle (per kWh)",
+            "min_discharge_w": "Minimum discharge power (W)"
           },
           "data_description": {
             "priority": "Above its reserve the battery takes the sun in this order with the appliances: lower numbers first. Below the reserve it always comes first.",
@@ -239,7 +242,10 @@
             "max_charge_w": "Optional. Lower than the power entity's own maximum, to charge with less.",
             "max_discharge_w": "Optional. Lower than the power entity's own maximum: for example 800 W on an ordinary socket.",
             "floor_soc": "The state of charge the device itself never discharges below. What lies between it and the reserve is what a peak can draw on.",
-            "full_soc": "The state of charge at which the device stops charging."
+            "full_soc": "The state of charge at which the device stops charging.",
+            "efficiency": "What comes back out of what goes in. With the prices from the set-up it decides whether storing and discharging pay.",
+            "cycle_cost": "The wear of the battery per kWh discharged, in the currency of your prices: purchase price ÷ (capacity × number of cycles). 0 leaves it out.",
+            "min_discharge_w": "A shortfall under this, averaged over a minute, is not discharged for; once discharging, down to half of it. 0 discharges for any shortfall."
           }
         },
         "reconfigure": {
@@ -257,7 +263,10 @@
             "max_charge_w": "Maximum charge power (W)",
             "max_discharge_w": "Maximum discharge power (W)",
             "floor_soc": "Discharge floor of the device (%)",
-            "full_soc": "Charge limit of the device (%)"
+            "full_soc": "Charge limit of the device (%)",
+            "efficiency": "Round-trip efficiency (%)",
+            "cycle_cost": "Cost per cycle (per kWh)",
+            "min_discharge_w": "Minimum discharge power (W)"
           },
           "data_description": {
             "priority": "Above its reserve the battery takes the sun in this order with the appliances: lower numbers first. Below the reserve it always comes first.",
@@ -271,7 +280,10 @@
             "max_charge_w": "Optional. Lower than the power entity's own maximum, to charge with less.",
             "max_discharge_w": "Optional. Lower than the power entity's own maximum: for example 800 W on an ordinary socket.",
             "floor_soc": "The state of charge the device itself never discharges below. What lies between it and the reserve is what a peak can draw on.",
-            "full_soc": "The state of charge at which the device stops charging."
+            "full_soc": "The state of charge at which the device stops charging.",
+            "efficiency": "What comes back out of what goes in. With the prices from the set-up it decides whether storing and discharging pay.",
+            "cycle_cost": "The wear of the battery per kWh discharged, in the currency of your prices: purchase price ÷ (capacity × number of cycles). 0 leaves it out.",
+            "min_discharge_w": "A shortfall under this, averaged over a minute, is not discharged for; once discharging, down to half of it. 0 discharges for any shortfall."
           }
         },
         "device": {
@@ -415,7 +427,11 @@
           "at_reserve": "At the reserve – kept for a peak",
           "room_for_sun": "Waiting – room left for the sun",
           "idle": "Idle",
-          "switch_delay": "Waiting – before changing direction"
+          "switch_delay": "Waiting – before changing direction",
+          "discharge_not_worth": "Waiting – discharging does not pay now",
+          "charge_not_worth": "Waiting – charging does not pay now",
+          "kept_for_peak": "Kept for the peak period",
+          "boost": "Discharging – boost for a one-off charge"
         }
       },
       "battery_expected_sun": {
@@ -478,6 +494,7 @@
         "state": {
           "off": "Off",
           "now": "Now",
+          "now_battery": "Now, with the battery",
           "next_off_peak": "At off-peak"
         },
         "state_attributes": {
@@ -511,6 +528,14 @@
           "off": "Off",
           "on": "On"
         }
+      },
+      "battery_offpeak_discharge": {
+        "name": "Discharge in the off-peak period",
+        "state": {
+          "always": "Always",
+          "smart": "Only what the sun puts back",
+          "never": "Never"
+        }
       }
     },
     "number": {
@@ -525,6 +550,9 @@
       },
       "battery_reserve_soc": {
         "name": "Peak reserve"
+      },
+      "battery_boost_soc": {
+        "name": "Boost down to"
       }
     }
   }

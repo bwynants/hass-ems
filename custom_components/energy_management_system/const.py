@@ -156,3 +156,13 @@ CONF_BATTERY_FULL_SOC = "full_soc"
 # reserve kept for peaks (%), and whether the forecast limits the grid charge.
 CONF_BATTERY_RESERVE_SOC = "reserve_soc"
 CONF_BATTERY_ROOM_FOR_SUN = "room_for_sun"
+# What a stored kWh costs: the round-trip efficiency (%) and the wear per
+# kWh discharged (currency per kWh, 0 = left out); and the deficit (W) under
+# which the battery does not discharge.
+CONF_BATTERY_EFFICIENCY = "efficiency"
+CONF_BATTERY_CYCLE_COST = "cycle_cost"
+CONF_BATTERY_MIN_DISCHARGE_W = "min_discharge_w"
+# Runtime settings: discharging in the cheap tariff period (always / smart /
+# never), and the state of charge (%) down to which a boost may take it.
+CONF_BATTERY_OFFPEAK_DISCHARGE = "offpeak_discharge"
+CONF_BATTERY_BOOST_SOC = "boost_soc"

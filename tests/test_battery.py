@@ -524,3 +524,140 @@ def test_restoring_takes_what_is_free_now_plus_a_step():
 def test_restoring_beside_an_idle_car_takes_its_whole_room():
     d, _ = run(batt(soc=10.0), ctx(-500.0, ceiling_w=3600.0, off_peak=True, dual_tariff=True))
     assert d.power_w == 3100.0
+
+
+# ---- what a stored kWh is worth ---------------------------------------------
+
+PRICES = dict(cost_now=0.40, cost_best=0.40, gain_now=0.10)
+
+
+def priced(**kw) -> BatteryInput:
+    return batt(efficiency=0.85, cycle_cost=0.05, **kw)
+
+
+def test_stored_cost_is_the_export_given_up_through_the_losses_plus_the_wear():
+    assert battery.stored_cost(priced(), ctx(0.0, **PRICES)) == pytest.approx(0.10 / 0.85 + 0.05)
+    assert battery.stored_cost(priced(), ctx(0.0)) is None
+
+
+def test_discharges_when_import_costs_more_than_what_is_stored():
+    d, _ = run(priced(), ctx(-900.0, **PRICES))
+    assert (d.power_w, d.reason) == (-900.0, battery.REASON_DISCHARGING)
+
+
+def test_does_not_discharge_when_grid_power_is_cheaper_than_what_is_stored():
+    # A dynamic tariff at 12 cents: the stored kWh cost 16.8.
+    d, _ = run(priced(), ctx(-900.0, cost_now=0.12, cost_best=0.40, gain_now=0.10))
+    assert (d.power_w, d.reason) == (0.0, battery.REASON_DISCHARGE_NOT_WORTH)
+
+
+def test_a_peak_is_answered_whatever_it_costs():
+    c = ctx(-2600.0, peak_need_w=700.0, cost_now=0.12, cost_best=0.40, gain_now=0.10)
+    d, _ = run(priced(soc=12.0), c)
+    assert (d.power_w, d.reason) == (-700.0, battery.REASON_PEAK)
+
+
+def test_does_not_store_the_sun_when_exporting_pays_more():
+    # Export pays 30 cents; stored it saves 0.40 x 0.85 - 0.05 = 29.
+    d, _ = run(priced(), ctx(2000.0, cost_now=0.40, cost_best=0.40, gain_now=0.30))
+    assert (d.power_w, d.reason) == (0.0, battery.REASON_CHARGE_NOT_WORTH)
+
+
+def test_under_the_reserve_the_sun_is_stored_whatever_it_pays():
+    c = ctx(2000.0, cost_now=0.40, cost_best=0.40, gain_now=0.30, dual_tariff=True)
+    d, _ = run(priced(soc=10.0), c)
+    assert d.power_w == 2000.0
+
+
+def test_off_peak_charges_from_the_grid_only_when_that_pays():
+    night = dict(ceiling_w=3600.0, off_peak=True, dual_tariff=True)
+    # 20 cents through 85 % plus 5 cents wear is 28.5: under the 40 of the day.
+    d, _ = run(priced(mode=MODE_OFF_PEAK),
+               ctx(-500.0, cost_now=0.20, cost_best=0.40, gain_now=0.10, **night))
+    assert d.reason == battery.REASON_CHARGING_GRID
+    # A night price of 32 cents makes it 42.6.
+    d, _ = run(priced(mode=MODE_OFF_PEAK),
+               ctx(-500.0, cost_now=0.32, cost_best=0.40, gain_now=0.10, **night))
+    assert d.power_w <= 0
+    assert d.reason != battery.REASON_CHARGING_GRID
+
+
+def test_forced_and_charge_once_are_not_weighed():
+    night = dict(ceiling_w=3600.0, cost_now=0.40, cost_best=0.40, gain_now=0.10)
+    d, _ = run(priced(mode=MODE_FORCED), ctx(-500.0, **night))
+    assert d.power_w == 3100.0
+    d, _ = run(priced(charge_once=True), ctx(-500.0, **night))
+    assert d.power_w == 3100.0
+
+
+def test_restoring_the_reserve_is_not_weighed():
+    c = ctx(-500.0, ceiling_w=3600.0, off_peak=True, dual_tariff=True,
+            cost_now=0.39, cost_best=0.40, gain_now=0.10)
+    d, _ = run(priced(soc=10.0), c)
+    assert d.reason == battery.REASON_RESTORING
+
+
+def test_a_small_deficit_is_not_discharged_for():
+    state = BatteryState()
+    for i in range(8):
+        d, _ = run(batt(min_discharge_w=100.0), ctx(-60.0), state, NOW + timedelta(seconds=10 * i))
+        assert (d.power_w, d.reason) == (0.0, battery.REASON_IDLE)
+
+
+def test_a_deficit_that_lasts_is_discharged_for_and_held_down_to_half():
+    state = BatteryState()
+    for i in range(8):
+        d, _ = run(batt(min_discharge_w=100.0), ctx(-150.0), state, NOW + timedelta(seconds=10 * i))
+    assert d.power_w == -150.0
+    for i in range(8, 20):
+        d, _ = run(batt(min_discharge_w=100.0), ctx(-70.0), state, NOW + timedelta(seconds=10 * i))
+    assert d.power_w == -70.0
+    for i in range(20, 40):
+        d, _ = run(batt(min_discharge_w=100.0), ctx(-40.0), state, NOW + timedelta(seconds=10 * i))
+    assert d.power_w == 0.0
+
+
+# ---- the cheap tariff period -------------------------------------------------
+
+def test_in_the_cheap_period_what_is_kept_for_the_dear_one_is_not_discharged():
+    night = dict(off_peak=True, dual_tariff=True)
+    d, _ = run(batt(soc=50.0, offpeak_floor_soc=60.0), ctx(-900.0, **night))
+    assert (d.power_w, d.reason) == (0.0, battery.REASON_KEPT_FOR_PEAK)
+    d, _ = run(batt(soc=70.0, offpeak_floor_soc=60.0), ctx(-900.0, **night))
+    assert d.power_w == -900.0
+
+
+def test_in_the_dear_period_it_discharges_to_the_reserve_as_before():
+    d, _ = run(batt(soc=50.0, offpeak_floor_soc=60.0), ctx(-900.0, dual_tariff=True))
+    assert d.power_w == -900.0
+
+
+def test_what_is_kept_is_still_there_for_a_peak():
+    c = ctx(-2600.0, peak_need_w=700.0, off_peak=True, dual_tariff=True)
+    d, _ = run(batt(soc=50.0, offpeak_floor_soc=100.0), c)
+    assert (d.power_w, d.reason) == (-700.0, battery.REASON_PEAK)
+
+
+# ---- a boost ---------------------------------------------------------------
+
+def test_a_boost_discharges_for_the_car():
+    # The house is 300 W short and the car draws 3 kW: both are covered.
+    d, _ = run(batt(), ctx(-300.0, boost_w=3000.0))
+    assert (d.power_w, d.reason) == (-3300.0, battery.REASON_BOOST)
+
+
+def test_a_boost_is_not_weighed_and_ignores_what_is_kept():
+    c = ctx(-300.0, boost_w=3000.0, off_peak=True, dual_tariff=True,
+            cost_now=0.12, cost_best=0.40, gain_now=0.10)
+    d, _ = run(priced(offpeak_floor_soc=100.0, min_discharge_w=100.0), c)
+    assert d.power_w == -3300.0
+
+
+def test_at_its_floor_a_boost_covers_the_house_only():
+    d, _ = run(batt(soc=40.0, boost_floor_soc=40.0), ctx(-300.0, boost_w=3000.0))
+    assert (d.power_w, d.reason) == (-300.0, battery.REASON_DISCHARGING)
+
+
+def test_a_boost_never_goes_under_the_reserve():
+    d, _ = run(batt(soc=20.0, boost_floor_soc=5.0), ctx(-300.0, boost_w=3000.0))
+    assert d.power_w == 0.0

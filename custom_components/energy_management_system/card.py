@@ -68,6 +68,8 @@ _BATTERY_ENTITIES = (
     ("reserve", "number", "battery_reserve_soc"),
     ("room_for_sun", "select", "battery_room_for_sun"),
     ("expected_sun", "sensor", "battery_expected_sun"),
+    ("offpeak_discharge", "select", "battery_offpeak_discharge"),
+    ("boost_floor", "number", "battery_boost_soc"),
 )
 # The appliance's own (configured) entities the card shows.
 _APPLIANCE_SOURCES = (

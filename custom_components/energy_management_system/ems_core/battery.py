@@ -31,7 +31,8 @@ Power is signed throughout: positive charges, negative discharges.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from collections import deque
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 
 from .const import (
@@ -77,6 +78,10 @@ DIRECTION_SECONDS = 60
 SETTLE_SECONDS = 20
 FOLLOW_TOLERANCE_W = 150.0
 FOLLOW_TOLERANCE_SHARE = 0.15
+# A small deficit is covered only once it has averaged the battery's
+# minimum discharge power over this many cycles; once discharging, down to
+# half of it. At a few tens of watts a battery mostly feeds its own losses.
+DEFICIT_CYCLES = 6
 # Charging from the grid takes what is free under the quarter-hour limit
 # now, plus at most this much (W): the appliances after the battery need a
 # minute or so to make room, and until they have, the house is over the
@@ -110,12 +115,29 @@ REASON_AT_RESERVE = "at_reserve"            # the reserve is kept for a peak
 REASON_ROOM_FOR_SUN = "room_for_sun"        # grid charge stopped: the sun is expected to fill it
 REASON_IDLE = "idle"                        # nothing to take, nothing to give
 REASON_SWITCH_DELAY = "switch_delay"        # waiting before changing direction
+REASON_DISCHARGE_NOT_WORTH = "discharge_not_worth"  # grid power is cheaper than what is stored
+REASON_CHARGE_NOT_WORTH = "charge_not_worth"        # storing costs more than it will save
+REASON_KEPT_FOR_PEAK = "kept_for_peak"      # cheap period: kept for the dear one
+REASON_BOOST = "boost"                      # discharging for a one-off charge that asked for it
 REASONS = [
     REASON_UNMANAGED, REASON_UNAVAILABLE, REASON_HELD, REASON_PEAK, REASON_RESTORING,
     REASON_RESERVE_WAIT, REASON_CHARGING_SOLAR, REASON_CHARGING_GRID, REASON_CHARGING_ONCE,
     REASON_DISCHARGING, REASON_FULL, REASON_AT_RESERVE, REASON_ROOM_FOR_SUN, REASON_IDLE,
-    REASON_SWITCH_DELAY,
+    REASON_SWITCH_DELAY, REASON_DISCHARGE_NOT_WORTH, REASON_CHARGE_NOT_WORTH,
+    REASON_KEPT_FOR_PEAK, REASON_BOOST,
 ]
+
+# Discharging for the house in the cheap tariff period.
+OFFPEAK_ALWAYS = "always"     # as in the dear period
+OFFPEAK_NEVER = "never"       # everything is kept for the dear period
+OFFPEAK_SMART = "smart"       # only what tomorrow's sun is expected to put back
+OFFPEAK_CHOICES = [OFFPEAK_ALWAYS, OFFPEAK_SMART, OFFPEAK_NEVER]
+
+# Round-trip efficiency (share) and wear per kWh discharged (currency per
+# kWh; 0 leaves it out), unless configured.
+DEFAULT_EFFICIENCY = 0.85
+DEFAULT_CYCLE_COST = 0.0
+DEFAULT_MIN_DISCHARGE_W = 100.0
 
 # "Leave room for the sun": whether the forecast limits the grid charge.
 ROOM_OFF = "off"
@@ -173,6 +195,18 @@ class BatteryInput:
     grid_soc_limit: float | None = None
     # A one-off charge is running: charged from the grid like `forced`.
     charge_once: bool = False
+    # Round-trip efficiency (0-1) and wear per kWh discharged: what a stored
+    # kWh costs, weighed against the prices in the context.
+    efficiency: float = 1.0
+    cycle_cost: float = 0.0
+    # A deficit under this (W, averaged) is not discharged for. 0: no limit.
+    min_discharge_w: float = 0.0
+    # The state of charge (%) down to which it discharges for the house in
+    # the cheap tariff period. None: as in the dear one, to the reserve.
+    offpeak_floor_soc: float | None = None
+    # The state of charge (%) down to which a boost may take it; never
+    # under the reserve.
+    boost_floor_soc: float | None = None
 
 
 @dataclass
@@ -201,6 +235,16 @@ class BatteryContext:
     # Set when EMS is not controlling (switched off, shutting down, the grid
     # measurement lost): the battery is kept at 0 W.
     hold: bool = False
+    # Prices per kWh, for weighing a stored kWh (see ``_worth``): what
+    # import costs now, the dearest import price of the contract, and what
+    # export pays now. None: nothing is weighed.
+    cost_now: float | None = None
+    cost_best: float | None = None
+    gain_now: float | None = None
+    # What the appliances draw (W) whose one-off charge asked for the
+    # battery (a boost). Kept apart from ``feedable_w``: it is only
+    # discharged for while the boost may run.
+    boost_w: float = 0.0
 
 
 @dataclass
@@ -229,6 +273,10 @@ class BatteryState:
     seen_discharge_w: float = 0.0
     # Since when it has taken less than it was offered (see TAPER_SECONDS).
     under_since: datetime | None = None
+    # In the cheap period, discharged down to what is kept for the dear one.
+    at_keep: bool = False
+    # The last deficits (W), for the minimum discharge power.
+    deficits: deque = field(default_factory=lambda: deque(maxlen=DEFICIT_CYCLES))
 
     def to_dict(self) -> dict:
         return {
@@ -378,7 +426,8 @@ def _sign(value: float | None) -> int:
 # the house, but stop or answer something that cannot wait.
 _IMMEDIATE = {
     REASON_HELD, REASON_PEAK, REASON_FULL, REASON_AT_RESERVE, REASON_ROOM_FOR_SUN,
-    REASON_RESERVE_WAIT, REASON_SWITCH_DELAY,
+    REASON_RESERVE_WAIT, REASON_SWITCH_DELAY, REASON_DISCHARGE_NOT_WORTH,
+    REASON_CHARGE_NOT_WORTH, REASON_KEPT_FOR_PEAK,
 }
 
 
@@ -395,6 +444,39 @@ def _smooth(batt: BatteryInput, state: BatteryState, target: float, reason: str)
         # Past zero: stop first.
         return 0.0
     return _sign(value) * _quantise(abs(value), batt.step_w)
+
+
+def stored_cost(batt: BatteryInput, ctx: BatteryContext) -> float | None:
+    """What a kWh out of the battery costs: the export income given up to
+    store it, through the round-trip losses, plus the wear. None without prices."""
+    if ctx.cost_now is None or ctx.gain_now is None:
+        return None
+    efficiency = batt.efficiency if 0 < batt.efficiency <= 1 else 1.0
+    return ctx.gain_now / efficiency + batt.cycle_cost
+
+
+def _worth(batt: BatteryInput, ctx: BatteryContext) -> tuple[bool, bool, bool]:
+    """Whether discharging, charging on the sun and charging from the grid
+    in the cheap period pay, on the prices of this cycle.
+
+    * Discharging: importing now costs at least what the stored kWh did.
+    * The sun: exporting it now pays less than it will save when it comes
+      back out at the dearest price, after the losses and the wear.
+    * The grid: buying it now, through the losses and with the wear, is
+      cheaper than buying at the dearest price later.
+
+    Without prices everything pays.
+    """
+    cost = stored_cost(batt, ctx)
+    if cost is None:
+        return True, True, True
+    efficiency = batt.efficiency if 0 < batt.efficiency <= 1 else 1.0
+    best = ctx.cost_best if ctx.cost_best is not None else ctx.cost_now
+    return (
+        ctx.cost_now >= cost,
+        ctx.gain_now < best * efficiency - batt.cycle_cost,
+        ctx.cost_now / efficiency + batt.cycle_cost < best,
+    )
 
 
 def _wanted(batt: BatteryInput, state: BatteryState, ctx: BatteryContext) -> tuple[float, str, bool]:
@@ -414,12 +496,30 @@ def _wanted(batt: BatteryInput, state: BatteryState, ctx: BatteryContext) -> tup
     elif soc >= batt.floor_soc + RESUME_HYSTERESIS_SOC:
         state.at_floor = False
 
+    if batt.offpeak_floor_soc is not None:
+        if soc <= batt.offpeak_floor_soc:
+            state.at_keep = True
+        elif soc >= batt.offpeak_floor_soc + RESUME_HYSTERESIS_SOC:
+            state.at_keep = False
+    else:
+        state.at_keep = False
+
     # What the house draws beyond the sun, with the appliances the battery
     # may feed: the most it ever discharges.
     deficit = max(0.0, ctx.feedable_w - ctx.surplus_w)
+    state.deficits.append(deficit)
     mode = batt.mode
-    entitled = batt.charge_once or mode == MODE_FORCED or (
-        mode == MODE_OFF_PEAK and ctx.off_peak
+    worth_discharge, worth_solar, worth_grid = _worth(batt, ctx)
+    # The cheap-period charge of `off_peak` is the one charge that is a
+    # calculation; `forced` and a one-off charge are asked for as they are.
+    unworthy_grid = (
+        mode == MODE_OFF_PEAK and ctx.off_peak and not batt.charge_once and not worth_grid
+    )
+    entitled = not unworthy_grid and (
+        batt.charge_once or mode == MODE_FORCED or (mode == MODE_OFF_PEAK and ctx.off_peak)
+    )
+    boost = ctx.boost_w > 0 and soc > max(
+        batt.reserve_soc, batt.boost_floor_soc if batt.boost_floor_soc is not None else 0.0
     )
     restore_now = state.restoring and (ctx.off_peak or not ctx.dual_tariff)
     can_charge = soc < batt.full_soc
@@ -449,6 +549,9 @@ def _wanted(batt: BatteryInput, state: BatteryState, ctx: BatteryContext) -> tup
                 # a plan that takes a minute or so (see GRID_RAMP_W).
                 free_now = ctx.surplus_w + ctx.ceiling_w - ctx.ahead_w - ctx.after_w
                 charge = min(solar_room + ctx.ceiling_w, max(free_now, 0.0) + GRID_RAMP_W)
+        elif not worth_solar and not below:
+            # Exporting it pays more than storing it will save.
+            charge = 0.0
         else:
             charge = solar_room
             if mode == MODE_PARTIAL_SOLAR and batt.min_w > 0 and (
@@ -470,12 +573,28 @@ def _wanted(batt: BatteryInput, state: BatteryState, ctx: BatteryContext) -> tup
     # ---- discharging --------------------------------------------------------
     # Not while the mode is charging it from the grid: what it gave the house
     # now it would buy back a moment later.
-    house = 0.0
-    if not state.at_reserve and not entitled and not restore_now:
-        house = min(deficit, batt.max_discharge_w)
+    house, held_back = 0.0, None
+    if boost:
+        # Asked for by hand: no weighing, and the car's draw is covered too.
+        house = min(deficit + ctx.boost_w, batt.max_discharge_w)
+    elif not state.at_reserve and not entitled and not restore_now and deficit >= MIN_POWER_W:
+        if not worth_discharge:
+            held_back = REASON_DISCHARGE_NOT_WORTH
+        elif ctx.off_peak and state.at_keep:
+            held_back = REASON_KEPT_FOR_PEAK
+        elif batt.min_discharge_w > 0 and (
+            sum(state.deficits) / len(state.deficits)
+            < batt.min_discharge_w * (0.5 if (state.power_w or 0.0) < 0 else 1.0)
+        ):
+            # Too small to be worth running for.
+            held_back = REASON_IDLE
+        else:
+            house = min(deficit, batt.max_discharge_w)
     discharge = _quantise(max(peak, house), batt.step_w)
     if discharge >= MIN_POWER_W:
-        return -discharge, (REASON_PEAK if peak >= house else REASON_DISCHARGING), False
+        if peak >= house:
+            return -discharge, REASON_PEAK, False
+        return -discharge, (REASON_BOOST if boost else REASON_DISCHARGING), False
 
     # ---- nothing to do: say why ---------------------------------------------
     if not can_charge:
@@ -484,8 +603,14 @@ def _wanted(batt: BatteryInput, state: BatteryState, ctx: BatteryContext) -> tup
         return 0.0, REASON_ROOM_FOR_SUN, False
     if state.restoring and not restore_now:
         return 0.0, REASON_RESERVE_WAIT, True
+    if held_back is not None:
+        return 0.0, held_back, below
     if state.at_reserve and deficit >= MIN_POWER_W:
         return 0.0, REASON_AT_RESERVE, below
+    if (unworthy_grid or (not worth_solar and not below)) and solar_room >= MIN_POWER_W:
+        return 0.0, REASON_CHARGE_NOT_WORTH, below
+    if unworthy_grid:
+        return 0.0, REASON_CHARGE_NOT_WORTH, below
     return 0.0, REASON_IDLE, below
 
 
@@ -545,7 +670,9 @@ def decide(batt: BatteryInput, state: BatteryState, ctx: BatteryContext,
         )
         if batt.soc is not None:
             shadow = decide(
-                replace(batt, mode=MODE_FULL_SOLAR), replace(state), ctx, now
+                replace(batt, mode=MODE_FULL_SOLAR),
+                replace(state, deficits=deque(state.deficits, maxlen=DEFICIT_CYCLES)),
+                ctx, now,
             )
             decision.would_w, decision.would_reason = shadow.power_w, shadow.reason
         return decision

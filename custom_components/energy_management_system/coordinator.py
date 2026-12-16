@@ -27,6 +27,7 @@ from .const import (
     get_battery, CONF_IS_BATTERY, CONF_BATTERY_SOC_SENSOR,
     CONF_BATTERY_CHARGE_POWER_SENSOR, CONF_BATTERY_DISCHARGE_POWER_SENSOR,
     CONF_BATTERY_POWER_ENTITY, CONF_BATTERY_CAPACITY_KWH, CONF_BATTERY_ROOM_FOR_SUN,
+    CONF_BATTERY_OFFPEAK_DISCHARGE,
 )
 from .issues import (
     IssueReporter, ISSUE_GRID_STALE, ISSUE_SOURCE_UNAVAILABLE, ISSUE_WRITE_FAILED,
@@ -177,6 +178,11 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         # The grid reading as the meter gave it, before the battery was
         # taken out of it.
         self._battery_grid_w: float | None = None
+        # A boost is running: the battery discharges for a one-off charge
+        # that asked for it, and the appliances see what it gives. And what
+        # it was counted to discharge this cycle (W).
+        self._battery_boost = False
+        self._battery_discharge_w = 0.0
 
     # ---- Runtime-state persistence -------------------------------------------
 
@@ -456,9 +462,21 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         """The appliance's one-off charge; an idle one when none was asked."""
         return self.charge_once.get(appliance_id) or charge_once.ChargeOnce()
 
+    def charge_once_choices(self, appliance_id: str | None) -> list[str]:
+        """The one-off charges on offer for an appliance.
+
+        ``now_battery`` (a boost) needs a home battery, and is not for the
+        battery itself.
+        """
+        batt = get_battery(self.entry)
+        return charge_once.choices_for(
+            self.dual_tariff,
+            battery=batt is not None and batt["subentry_id"] != appliance_id,
+        )
+
     async def async_set_charge_once(self, appliance_id: str, choice: str) -> None:
         """The user asked for a one-off charge, or called it off."""
-        if choice not in charge_once.choices_for(self.dual_tariff):
+        if choice not in self.charge_once_choices(appliance_id):
             return
         name = self._appliance_name(appliance_id)
         if choice == charge_once.OFF:
@@ -895,10 +913,15 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         self._battery_grid_w = energy.grid_w
         if energy.grid_w is not None:
             energy.grid_w += discharge_w - charge_w
-        quarter = int((now.timestamp() - self._quarter_offset()) // DEMAND_QUARTER_SECONDS)
-        battery.note_discharge(
-            self.battery_state, quarter, discharge_w, CONTROLLER_UPDATE_INTERVAL
-        )
+        self._battery_discharge_w = discharge_w
+        # During a boost the discharge is meant for an appliance: it is not
+        # kept from them (the flag is the previous cycle's; a boost is
+        # settled further on in this one).
+        if not self._battery_boost:
+            quarter = int((now.timestamp() - self._quarter_offset()) // DEMAND_QUARTER_SECONDS)
+            battery.note_discharge(
+                self.battery_state, quarter, discharge_w, CONTROLLER_UPDATE_INTERVAL
+            )
         return batt, raw
 
     def _battery_peak_need_w(self, managed_amps: float, discharge_w: float) -> float:
@@ -1003,8 +1026,33 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             plan["active"] = bool(room and limit is not None)
             if plan["active"]:
                 batt.grid_soc_limit = limit
+        # Discharging in the cheap period: everything is kept, or what the
+        # sun is not expected to put back (the same figure as the grid
+        # charge limit; everything while there is no estimate).
+        offpeak = raw.get(CONF_BATTERY_OFFPEAK_DISCHARGE, battery.OFFPEAK_ALWAYS)
+        if offpeak == battery.OFFPEAK_NEVER:
+            batt.offpeak_floor_soc = batt.full_soc
+        elif offpeak == battery.OFFPEAK_SMART:
+            keep = (plan or {}).get("grid_charge_until")
+            batt.offpeak_floor_soc = batt.full_soc if keep is None else keep
 
-        ahead_w = after_w = feedable_w = 0.0
+        # A boost: a one-off charge that asked for the battery. It ends
+        # (the charge goes on from the grid) once the battery is down to its
+        # boost level, or is not EMS's to drive.
+        for uid, once in self.charge_once.items():
+            if once.choice != charge_once.NOW_BATTERY or uid == batt.uid:
+                continue
+            if batt.mode == MODE_UNMANAGED or (
+                batt.soc is not None and batt.soc <= batt.boost_floor_soc
+            ):
+                once.choice = charge_once.NOW
+                _LOGGER.info(
+                    "%s: battery boost ended (battery at %s%%), charging on from the grid",
+                    self._appliance_name(uid), batt.soc,
+                )
+
+        ahead_w = after_w = feedable_w = boost_w = 0.0
+        boosting = False
         for app in inputs:
             if app.mode == MODE_UNMANAGED or not app.entity_on:
                 continue
@@ -1014,8 +1062,14 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             else:
                 after_w += draw_w
             conf = raw_by_uid.get(app.uid) or {}
+            once = self.charge_once.get(app.uid)
+            boosted = once is not None and once.boost
+            boosting = boosting or boosted
             if not (conf.get(CONF_EV_SOC_SENSOR) or conf.get(CONF_IS_BATTERY)):
                 feedable_w += draw_w
+            elif boosted:
+                boost_w += draw_w
+        self._battery_boost = boosting and not hold
         ceiling = None
         if ceil["peak"] is not None:
             steer = ceil["aim"] if ceil["aim"] is not None else ceil["proj"]
@@ -1031,7 +1085,21 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             dual_tariff=self.dual_tariff,
             peak_need_w=need_w,
             hold=hold,
+            cost_now=(
+                energy.cost_offpeak if energy.off_peak and self.dual_tariff
+                else energy.cost_peak
+            ),
+            cost_best=(
+                max(energy.cost_peak, energy.cost_offpeak) if self.dual_tariff
+                else energy.cost_peak
+            ),
+            gain_now=energy.gain_now,
+            # What the boosted appliance draws now. It starts on grid power;
+            # the battery follows its draw, and what the battery gives is
+            # room for it to draw more.
+            boost_w=boost_w if self._battery_boost else 0.0,
         )
+        cost = battery.stored_cost(batt, ctx)
         before = state.power_w
         decision = battery.decide(batt, state, ctx, now)
         if decision.reason == battery.REASON_UNMANAGED:
@@ -1080,6 +1148,11 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             "max_discharge_w": batt.max_discharge_w,
             "charge_once": batt.charge_once,
             "not_followed": self._battery_not_followed is not None,
+            "boost": self._battery_boost,
+            "boost_floor_soc": batt.boost_floor_soc,
+            "offpeak_floor_soc": batt.offpeak_floor_soc,
+            "stored_cost": None if cost is None else round(cost, 4),
+            "price_now": ctx.cost_now,
             "plan": plan,
         }
         return decision
@@ -1324,6 +1397,9 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
                 hold=not self.enabled or measurement_lost or grid_stale,
             )
             claim_amps = decision.claim_w / voltage if voltage > 0 else 0.0
+            if self._battery_boost and voltage > 0:
+                # A boost: what the battery gives is there for the appliances.
+                excess_amps += self._battery_discharge_w / voltage
             if claim_amps > 0:
                 managed = [a for a in inputs if a.mode != MODE_UNMANAGED]
                 behind = {

@@ -11,7 +11,7 @@ from .const import (
     DOMAIN, CONF_NAME, CONF_EV_SOC_SENSOR, CONF_FORCE_CHARGE_BELOW_SOC,
     DEFAULT_FORCE_CHARGE_BELOW_SOC,
     CONF_CHARGE_ONCE_SOC, CONF_CHARGE_ONCE_HOURS,
-    CONF_BATTERY_RESERVE_SOC,
+    CONF_BATTERY_RESERVE_SOC, CONF_BATTERY_BOOST_SOC,
     get_appliances, get_battery,
 )
 from .ems_core import battery, charge_once
@@ -38,6 +38,7 @@ async def async_setup_entry(hass, entry: ConfigEntry, async_add_entities):
         async_add_entities(
             [
                 BatteryReserveSocNumber(coordinator, batt),
+                BatteryBoostSocNumber(coordinator, batt),
                 ChargeOnceHoursNumber(coordinator, batt),
                 ChargeOnceSocNumber(coordinator, batt),
             ],
@@ -170,3 +171,39 @@ class BatteryReserveSocNumber(_ChargeOnceNumber):
     def __init__(self, coordinator: SolarApplianceCoordinator, batt):
         super().__init__(coordinator, batt)
         self._attr_unique_id = f"{DOMAIN}_{self._appliance_id}_battery_reserve_soc"
+
+
+class BatteryBoostSocNumber(_ChargeOnceNumber):
+    """The state of charge (%) down to which a boost may take the battery.
+
+    A boost is a one-off charge that asked for the battery. It never goes
+    under the peak reserve, whatever is set here; unset, it is the reserve.
+    """
+
+    _conf_key = CONF_BATTERY_BOOST_SOC
+    _default = battery.DEFAULT_RESERVE_SOC
+    _attr_translation_key = "battery_boost_soc"
+    _attr_native_min_value = 0
+    _attr_native_max_value = 100
+    _attr_native_step = 5
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_mode = NumberMode.SLIDER
+    _attr_icon = "mdi:battery-arrow-down"
+
+    def __init__(self, coordinator: SolarApplianceCoordinator, batt):
+        super().__init__(coordinator, batt)
+        self._attr_unique_id = f"{DOMAIN}_{self._appliance_id}_battery_boost_soc"
+
+    @property
+    def native_value(self) -> float:
+        """What is in force: the setting, but never under the reserve."""
+        reserve = self.coordinator.get_appliance_persistent_setting(
+            self._appliance_id, CONF_BATTERY_RESERVE_SOC, None, battery.DEFAULT_RESERVE_SOC
+        )
+        value = self.coordinator.get_appliance_persistent_setting(
+            self._appliance_id, CONF_BATTERY_BOOST_SOC, None, reserve
+        )
+        try:
+            return max(float(value), float(reserve))
+        except (TypeError, ValueError):
+            return float(battery.DEFAULT_RESERVE_SOC)

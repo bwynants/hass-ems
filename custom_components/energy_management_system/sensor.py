@@ -331,6 +331,14 @@ class BatteryStatusSensor(_BatterySensor):
             "max_discharge_power": data["max_discharge_w"],
             "charge_once": data["charge_once"],
             "not_followed": data["not_followed"],
+            # A one-off charge that asked for the battery is running.
+            "boost": data["boost"],
+            "boost_floor": data["boost_floor_soc"],
+            # In the cheap period: discharged for the house down to here.
+            "offpeak_floor": data["offpeak_floor_soc"],
+            # What a kWh out of the battery costs, and what import costs now.
+            "stored_cost": data["stored_cost"],
+            "price_now": data["price_now"],
         }
 
 

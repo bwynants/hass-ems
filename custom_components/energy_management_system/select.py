@@ -5,7 +5,7 @@ from homeassistant.components.select import SelectEntity
 from homeassistant.config_entries import ConfigEntry
 from .const import (
     DOMAIN, CONF_RUNTIME_MODE, CONF_RUNTIME_MODES, CONF_NAME,
-    CONF_BATTERY_ROOM_FOR_SUN, MODE_UNMANAGED,
+    CONF_BATTERY_ROOM_FOR_SUN, CONF_BATTERY_OFFPEAK_DISCHARGE, MODE_UNMANAGED,
     get_appliances, get_battery,
 )
 from . import ems_core
@@ -30,6 +30,7 @@ async def async_setup_entry(hass, entry: ConfigEntry, async_add_entities):
                 BatteryModeSelect(coordinator, batt),
                 ChargeOnceSelect(coordinator, batt),
                 BatteryRoomForSunSelect(coordinator, batt),
+                BatteryOffpeakDischargeSelect(coordinator, batt),
             ],
             config_subentry_id=batt["subentry_id"],
         )
@@ -115,7 +116,7 @@ class ChargeOnceSelect(EMSApplianceEntity, SelectEntity):
     @property
     def options(self) -> list[str]:
         """The choices on offer; ``next_off_peak`` only with a cheap tariff period."""
-        return charge_once.choices_for(self.coordinator.dual_tariff)
+        return self.coordinator.charge_once_choices(self._appliance_id)
 
     @property
     def current_option(self) -> str:
@@ -207,5 +208,40 @@ class BatteryRoomForSunSelect(EMSApplianceEntity, SelectEntity):
             return
         await self.coordinator.async_set_appliance_persistent_setting(
             self._appliance_id, CONF_BATTERY_ROOM_FOR_SUN, option, title=self._appliance_name,
+        )
+        self.async_write_ha_state()
+
+
+class BatteryOffpeakDischargeSelect(EMSApplianceEntity, SelectEntity):
+    """Whether the battery discharges for the house in the cheap tariff period.
+
+    ``always`` as in the dear period, ``never`` keeps everything for it, and
+    ``smart`` discharges only what tomorrow's sun is expected to put back.
+    Without a peak tariff sensor there is no cheap period and it does nothing.
+    """
+
+    _attr_translation_key = "battery_offpeak_discharge"
+    _attr_icon = "mdi:battery-clock"
+    _attr_options = list(battery.OFFPEAK_CHOICES)
+
+    def __init__(self, coordinator: SolarApplianceCoordinator, batt):
+        super().__init__(coordinator)
+        self._appliance_id = batt["subentry_id"]
+        self._appliance_name = batt[CONF_NAME]
+        self._attr_unique_id = f"{DOMAIN}_{self._appliance_id}_battery_offpeak_discharge"
+
+    @property
+    def current_option(self) -> str:
+        value = self.coordinator.get_appliance_persistent_setting(
+            self._appliance_id, CONF_BATTERY_OFFPEAK_DISCHARGE, None, battery.OFFPEAK_ALWAYS
+        )
+        return value if value in battery.OFFPEAK_CHOICES else battery.OFFPEAK_ALWAYS
+
+    async def async_select_option(self, option: str) -> None:
+        if option not in battery.OFFPEAK_CHOICES:
+            return
+        await self.coordinator.async_set_appliance_persistent_setting(
+            self._appliance_id, CONF_BATTERY_OFFPEAK_DISCHARGE, option,
+            title=self._appliance_name,
         )
         self.async_write_ha_state()

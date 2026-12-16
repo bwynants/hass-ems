@@ -40,6 +40,9 @@ from .const import (
     CONF_BATTERY_MAX_DISCHARGE_W,
     CONF_BATTERY_FLOOR_SOC,
     CONF_BATTERY_FULL_SOC,
+    CONF_BATTERY_EFFICIENCY,
+    CONF_BATTERY_CYCLE_COST,
+    CONF_BATTERY_MIN_DISCHARGE_W,
     DEFAULT_PRIORITY,
     DEFAULT_FIXED_AMPS_HYSTERESIS_SECONDS,
     DEFAULT_HYSTERESIS,
@@ -522,7 +525,10 @@ class OptionsFlowHandler(ConfigSubentryFlow):
 # ---------------------------------------------------------------------------
 # Home battery
 # ---------------------------------------------------------------------------
-from .ems_core.battery import DEFAULT_FLOOR_SOC, DEFAULT_FULL_SOC  # noqa: E402
+from .ems_core.battery import (  # noqa: E402
+    DEFAULT_FLOOR_SOC, DEFAULT_FULL_SOC, DEFAULT_EFFICIENCY, DEFAULT_CYCLE_COST,
+    DEFAULT_MIN_DISCHARGE_W,
+)
 
 # Optional fields that are dropped from the stored data when cleared.
 _BATTERY_CLEARABLE = (
@@ -572,6 +578,16 @@ def _battery_schema(current: dict | None) -> vol.Schema:
         _default_marker(CONF_BATTERY_FULL_SOC, current, DEFAULT_FULL_SOC): vol.All(
             vol.Coerce(float), vol.Range(min=10, max=100)
         ),
+        # What a stored kWh costs (see ems_core.battery._worth).
+        _default_marker(
+            CONF_BATTERY_EFFICIENCY, current, DEFAULT_EFFICIENCY * 100
+        ): vol.All(vol.Coerce(float), vol.Range(min=50, max=100)),
+        _default_marker(CONF_BATTERY_CYCLE_COST, current, DEFAULT_CYCLE_COST): vol.All(
+            vol.Coerce(float), vol.Range(min=0, max=10)
+        ),
+        _default_marker(
+            CONF_BATTERY_MIN_DISCHARGE_W, current, DEFAULT_MIN_DISCHARGE_W
+        ): vol.All(vol.Coerce(float), vol.Range(min=0, max=10000)),
     })
 
 

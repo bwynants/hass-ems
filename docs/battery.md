@@ -6,7 +6,8 @@
 - **What you need.** A state-of-charge sensor, a power sensor, and a number entity that sets the battery's power in watts. Any battery with those works.
 - **Below its reserve the battery comes first.** It takes the sun before any appliance, and is charged back up from the grid in the cheap tariff period.
 - **Above its reserve it follows its priority and its mode**, like an appliance.
-- **It never charges a car.** It discharges for the house and for appliances that are not themselves a battery.
+- **It never charges a car**, unless you ask for it once: a [boost](#a-boost-the-battery-for-the-car-once). It discharges for the house and for appliances that are not themselves a battery.
+- **It weighs what a stored kWh costs** against your prices: storing and discharging happen when they pay.
 - **A new battery starts `unmanaged`.** EMS counts with it but does not drive it, and its status says what EMS would do. Choose another mode when that looks right.
 - **One battery** per EMS entry.
 
@@ -43,6 +44,9 @@ Open the integration, **Add home battery**:
 | Maximum charge power (W) | ❌ | Lower than the setpoint entity's maximum |
 | Maximum discharge power (W) | ❌ | Lower than the setpoint entity's maximum: 800 W on an ordinary socket, for example |
 | Discharge floor of the device (%) | ❌ | The state of charge the device itself never goes below (default 5) |
+| Round-trip efficiency (%) | ❌ | What comes back out of what goes in (default 85). See [What a stored kWh is worth](#what-a-stored-kwh-is-worth) |
+| Cost per cycle (per kWh) | ❌ | The wear per kWh discharged, in the currency of your prices (default 0: left out) |
+| Minimum discharge power (W) | ❌ | A shortfall under this is not discharged for (default 100; 0 discharges for any shortfall) |
 | Charge limit of the device (%) | ❌ | The state of charge at which it stops charging (default 100). Set it to the charge limit in the battery's own app: with a higher value here, a battery that stops at its own limit is reported as not doing what EMS asked |
 
 With a direction or an operating-mode select, a second step asks which of its options means what. The options are read from the entity.
@@ -98,9 +102,60 @@ In `full_solar` in winter there is little surplus, and the battery is then only 
 Above the reserve the battery covers what the house draws beyond the sun, in the peak and the off-peak period alike.
 
 - **Never more than the house draws.** Counted are the house itself and the managed appliances that are not a battery. An appliance with a car battery sensor is a battery; so is one with *This appliance is a battery* switched on.
-- **So it never charges a car.** A car on grid power draws from the grid, whatever the battery does.
+- **So it never charges a car.** A car on grid power draws from the grid, whatever the battery does. The one exception is a [boost](#a-boost-the-battery-for-the-car-once).
+- **Not for a small shortfall.** Under the *minimum discharge power* (100 W), averaged over a minute, the battery stays off; once discharging it goes on down to half of that. At a few tens of watts a battery mostly feeds its own losses.
+- **Only when it pays**: see [What a stored kWh is worth](#what-a-stored-kwh-is-worth).
+- **In the off-peak period as you set it**: see [The off-peak period](#the-off-peak-period).
 - **Not while its mode is charging it from the grid** (`off_peak` in the cheap period, `forced`, a one-off charge): what it gave the house it would buy back a moment later.
 - **Down to the reserve.** Having reached it, the battery discharges again once it is 2 % above.
+
+### What a stored kWh is worth
+
+EMS weighs every kWh against the four prices of the set-up (import and export, peak and off-peak; see [Configuration](configuration.md)), the battery's *round-trip efficiency* and its *cost per cycle*.
+
+```
+a stored kWh costs = export price ÷ efficiency + cost per cycle
+```
+
+| Decision | Happens when |
+|---|---|
+| Discharging for the house | the import price now is at least what a stored kWh costs |
+| Charging on the sun | the export price now is less than (dearest import price × efficiency) − cost per cycle |
+| Charging from the grid in `off_peak` | the import price now ÷ efficiency + cost per cycle is less than the dearest import price |
+
+With the default prices (0.40 / 0.20 import, 0.10 export), 85 % and no cost per cycle, all three always pay, and nothing changes. It starts to matter with a cost per cycle, with a high export price, and with dynamic prices: at an import price of 0.10 the battery leaves the house on the grid.
+
+- **The cost per cycle** is the purchase price ÷ (capacity × number of cycles). 2,000 for 7 kWh and 6,000 cycles is about 0.05 per kWh.
+- **Never weighed:** restoring the reserve, a discharge for the quarter-hour peak, `forced`, a one-off charge and a boost. Those are safety or your own choice.
+- **Under the reserve the sun is always stored**, whatever exporting pays.
+- The status reads *Waiting – discharging does not pay now* or *Waiting – charging does not pay now*, and the `stored_cost` and `price_now` attributes say why.
+
+### The off-peak period
+
+The *Discharge in the off-peak period* select says what the battery does for the house while the tariff is cheap. It has no effect without a peak tariff sensor.
+
+| Choice | In the off-peak period |
+|---|---|
+| **Always** (default) | Discharges for the house down to the reserve, as in the peak period |
+| **Only what the sun puts back** | Discharges only what tomorrow's sun is expected to refill; the rest is kept for the peak period |
+| **Never** | Keeps everything for the peak period |
+
+- **"Only what the sun puts back"** uses the [solar forecast](#the-solar-forecast): the battery discharges down to `charge limit − expected sun ÷ capacity × 100`, the same figure as [Leave room for the sun](#leave-room-for-the-sun). That sun would otherwise be exported. With no forecast, or no capacity configured, it keeps everything.
+- **In the peak period nothing changes**, and a quarter-hour peak is always answered.
+- The status reads *Kept for the peak period*; the `offpeak_floor` attribute is the level it keeps.
+- It does not know when the next peak period starts or what the house will need in it: it only looks at whether the sun will refill what is discharged.
+
+### A boost: the battery for the car, once
+
+*Charge once* on a charger has a third choice with a battery: **Now, with the battery** (`now_battery`). It is a one-off charge like *Now*, and for as long as it runs the battery may discharge for that charger.
+
+- **The battery covers the charger's draw with the house's**, up to its maximum discharge power.
+- **The charger sees what the battery gives**, so it charges faster than the quarter-hour limit alone allows: with 3.5 kW from the battery under a limit of 3.6 kW, up to about 7 kW. The limit on the meter itself still holds.
+- **It is not weighed** against what a stored kWh costs, and ignores what is kept for the peak period: you asked for it.
+- **It stops at *Boost down to*** (a number on the battery; default the peak reserve). It never goes under the reserve, whatever is set. The charge then goes on from the grid: the select reads *Now*.
+- **It ends with the charge:** the car is full or unplugged, another car is plugged in, the time limit passes (*Charge once for at most*), or you choose another mode. See [Charge once](modes.md#charge-once).
+- While a boost runs, every appliance sees what the battery gives, not only the one that asked.
+- The status reads *Discharging – boost for a one-off charge*.
 
 ### The quarter-hour peak
 
@@ -160,13 +215,15 @@ On the battery's own device:
 
 | Entity | Type | |
 |---|---|---|
-| **Status** | Sensor (enum) | What the battery is doing and why. Attributes: `mode`, `power` (the setpoint in force; positive charging), `would_power` and `would_reason` (what EMS would do, while `unmanaged`), `state_of_charge`, `charge_power`, `discharge_power`, `claimed_power` (what the appliances after it must leave), `before_appliances`, `peak_need`, `reserve`, `floor`, `usable_reserve_kwh`, `max_charge_power`, `max_discharge_power`, `charge_once`, `not_followed` |
+| **Status** | Sensor (enum) | What the battery is doing and why. Attributes: `mode`, `power` (the setpoint in force; positive charging), `would_power` and `would_reason` (what EMS would do, while `unmanaged`), `state_of_charge`, `charge_power`, `discharge_power`, `claimed_power` (what the appliances after it must leave), `before_appliances`, `peak_need`, `reserve`, `floor`, `usable_reserve_kwh`, `max_charge_power`, `max_discharge_power`, `charge_once`, `not_followed`, `boost`, `boost_floor`, `offpeak_floor`, `stored_cost` (what a kWh out of the battery costs) and `price_now` |
 | **Mode** | Select | See [Charging](#charging) |
 | **Peak reserve** | Number (%) | See [The reserve](#the-reserve) |
 | **Charge once** | Select | `off`, `now`, `next_off_peak` |
 | **Charge once up to** | Number (%) | Default 100 |
 | **Charge once for at most** | Number (h) | Default 8; 0 = no limit |
 | **Leave room for the sun** | Select | `off` or `on` |
+| **Discharge in the off-peak period** | Select | `always`, `smart` or `never`. See [The off-peak period](#the-off-peak-period) |
+| **Boost down to** | Number (%) | How far a [boost](#a-boost-the-battery-for-the-car-once) may take the battery; never under the reserve |
 | **Expected sun for the battery** | Sensor (kWh) | Attributes: `status` (`ok`, `no_forecast`, `learning`), `full_at` (the hour in which the battery is expected to be full), `room_kwh`, `grid_charge_until`, `active`, `share`, `share_learned`, `hours` |
 
 The states of *Status*:
@@ -183,6 +240,9 @@ The states of *Status*:
 | `room_for_sun` | Grid charging stopped to leave room for the sun |
 | `full`, `idle` | |
 | `switch_delay` | At 0 W before changing direction |
+| `discharge_not_worth`, `charge_not_worth` | Discharging, or charging, does not pay on the prices of this moment |
+| `kept_for_peak` | Off-peak period: what is left is kept for the peak period |
+| `boost` | Discharging for a one-off charge that asked for the battery |
 | `held` | At 0 W because EMS is not controlling |
 | `unmanaged`, `unavailable` | |
 

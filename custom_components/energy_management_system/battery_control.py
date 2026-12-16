@@ -27,6 +27,8 @@ from .const import (
     CONF_BATTERY_CONTROL_OPTION, CONF_BATTERY_MAX_CHARGE_W,
     CONF_BATTERY_MAX_DISCHARGE_W, CONF_BATTERY_FLOOR_SOC, CONF_BATTERY_FULL_SOC,
     CONF_BATTERY_RESERVE_SOC, MODE_UNMANAGED,
+    CONF_BATTERY_EFFICIENCY, CONF_BATTERY_CYCLE_COST, CONF_BATTERY_MIN_DISCHARGE_W,
+    CONF_BATTERY_BOOST_SOC,
 )
 from .helpers import (
     read_number_bounds, read_number_step, read_sensor_optional, read_text,
@@ -148,6 +150,15 @@ def build_battery_input(hass, raw: dict, coordinator) -> BatteryInput:
         reserve_soc=reserve,
         floor_soc=floor,
         full_soc=_number(raw, CONF_BATTERY_FULL_SOC, battery.DEFAULT_FULL_SOC),
+        efficiency=min(1.0, max(0.5, _number(
+            raw, CONF_BATTERY_EFFICIENCY, battery.DEFAULT_EFFICIENCY * 100.0
+        ) / 100.0)),
+        cycle_cost=max(0.0, _number(raw, CONF_BATTERY_CYCLE_COST, battery.DEFAULT_CYCLE_COST)),
+        min_discharge_w=max(0.0, _number(
+            raw, CONF_BATTERY_MIN_DISCHARGE_W, battery.DEFAULT_MIN_DISCHARGE_W
+        )),
+        # A boost never takes the battery under its reserve.
+        boost_floor_soc=max(reserve, _number(raw, CONF_BATTERY_BOOST_SOC, reserve)),
     )
 
 

@@ -796,7 +796,7 @@
       const select = this._state(e.charge_once);
       if (!select) return "";
       const choice = select.state;
-      const asked = choice === "now" || choice === "next_off_peak";
+      const asked = choice === "now" || choice === "now_battery" || choice === "next_off_peak";
       const mode = this._state(e.mode);
       // Not offered for an appliance EMS leaves alone.
       if (mode && mode.state === "unmanaged") return "";

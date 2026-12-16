@@ -225,7 +225,10 @@
             "max_charge_w": "Maximaal laadvermogen (W)",
             "max_discharge_w": "Maximaal ontlaadvermogen (W)",
             "floor_soc": "Ontlaadondergrens van het toestel (%)",
-            "full_soc": "Laadlimiet van het toestel (%)"
+            "full_soc": "Laadlimiet van het toestel (%)",
+            "efficiency": "Rendement heen en terug (%)",
+            "cycle_cost": "Kost per cyclus (per kWh)",
+            "min_discharge_w": "Minimaal ontlaadvermogen (W)"
           },
           "data_description": {
             "priority": "Boven de reserve neemt de batterij de zon in deze volgorde met de toestellen: lagere nummers eerst. Onder de reserve gaat ze altijd voor.",
@@ -239,7 +242,10 @@
             "max_charge_w": "Optioneel. Lager dan het maximum van de vermogen-entiteit, om met minder te laden.",
             "max_discharge_w": "Optioneel. Lager dan het maximum van de vermogen-entiteit: bijvoorbeeld 800 W op een gewoon stopcontact.",
             "floor_soc": "De laadtoestand waaronder het toestel zelf nooit ontlaadt. Wat tussen die grens en de reserve ligt, is waar een piek uit kan putten.",
-            "full_soc": "De laadtoestand waarop het toestel stopt met laden."
+            "full_soc": "De laadtoestand waarop het toestel stopt met laden.",
+            "efficiency": "Wat er weer uitkomt van wat erin gaat. Met de prijzen uit de instellingen bepaalt het of opslaan en ontladen loont.",
+            "cycle_cost": "De slijtage van de batterij per ontladen kWh, in de munt van je prijzen: aankoopprijs ÷ (capaciteit × aantal cycli). Bij 0 telt het niet mee.",
+            "min_discharge_w": "Voor een tekort hieronder, gemiddeld over een minuut, wordt niet ontladen; eenmaal bezig tot de helft ervan. Bij 0 wordt voor elk tekort ontladen."
           }
         },
         "reconfigure": {
@@ -257,7 +263,10 @@
             "max_charge_w": "Maximaal laadvermogen (W)",
             "max_discharge_w": "Maximaal ontlaadvermogen (W)",
             "floor_soc": "Ontlaadondergrens van het toestel (%)",
-            "full_soc": "Laadlimiet van het toestel (%)"
+            "full_soc": "Laadlimiet van het toestel (%)",
+            "efficiency": "Rendement heen en terug (%)",
+            "cycle_cost": "Kost per cyclus (per kWh)",
+            "min_discharge_w": "Minimaal ontlaadvermogen (W)"
           },
           "data_description": {
             "priority": "Boven de reserve neemt de batterij de zon in deze volgorde met de toestellen: lagere nummers eerst. Onder de reserve gaat ze altijd voor.",
@@ -271,7 +280,10 @@
             "max_charge_w": "Optioneel. Lager dan het maximum van de vermogen-entiteit, om met minder te laden.",
             "max_discharge_w": "Optioneel. Lager dan het maximum van de vermogen-entiteit: bijvoorbeeld 800 W op een gewoon stopcontact.",
             "floor_soc": "De laadtoestand waaronder het toestel zelf nooit ontlaadt. Wat tussen die grens en de reserve ligt, is waar een piek uit kan putten.",
-            "full_soc": "De laadtoestand waarop het toestel stopt met laden."
+            "full_soc": "De laadtoestand waarop het toestel stopt met laden.",
+            "efficiency": "Wat er weer uitkomt van wat erin gaat. Met de prijzen uit de instellingen bepaalt het of opslaan en ontladen loont.",
+            "cycle_cost": "De slijtage van de batterij per ontladen kWh, in de munt van je prijzen: aankoopprijs ÷ (capaciteit × aantal cycli). Bij 0 telt het niet mee.",
+            "min_discharge_w": "Voor een tekort hieronder, gemiddeld over een minuut, wordt niet ontladen; eenmaal bezig tot de helft ervan. Bij 0 wordt voor elk tekort ontladen."
           }
         },
         "device": {
@@ -415,7 +427,11 @@
           "at_reserve": "Op de reserve – bewaard voor een piek",
           "room_for_sun": "Wacht – ruimte gelaten voor de zon",
           "idle": "In rust",
-          "switch_delay": "Wacht – voor het wisselen van richting"
+          "switch_delay": "Wacht – voor het wisselen van richting",
+          "discharge_not_worth": "Wacht – ontladen loont nu niet",
+          "charge_not_worth": "Wacht – laden loont nu niet",
+          "kept_for_peak": "Bewaard voor het piektarief",
+          "boost": "Ontlaadt – boost voor eenmalig laden"
         }
       },
       "battery_expected_sun": {
@@ -478,6 +494,7 @@
         "state": {
           "off": "Volgens modus",
           "now": "Nu",
+          "now_battery": "Nu, met batterij",
           "next_off_peak": "Bij daltarief"
         },
         "state_attributes": {
@@ -511,6 +528,14 @@
           "off": "Uit",
           "on": "Aan"
         }
+      },
+      "battery_offpeak_discharge": {
+        "name": "Ontladen in daltarief",
+        "state": {
+          "always": "Altijd",
+          "smart": "Alleen wat de zon aanvult",
+          "never": "Nooit"
+        }
       }
     },
     "number": {
@@ -525,6 +550,9 @@
       },
       "battery_reserve_soc": {
         "name": "Piekreserve"
+      },
+      "battery_boost_soc": {
+        "name": "Boost tot"
       }
     }
   }

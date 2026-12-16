@@ -495,3 +495,103 @@ async def test_reconfiguring_a_battery_drops_what_was_cleared(hass, freezer, cal
     # Runtime settings are not part of the form and are kept.
     assert battery.data["runtime_mode"] == "full_solar"
     assert battery.data["reserve_soc"] == 20
+
+
+# ---- what a stored kWh is worth, the cheap period, a boost -------------------
+
+async def test_no_discharge_when_the_stored_kwh_costs_more_than_grid_power(
+    hass, freezer, calls, batt_calls
+):
+    """With 50 cents of wear per kWh a stored kWh costs more than the 40 cents
+    of the peak price: the battery leaves the house on the grid."""
+    set_sources(hass, grid=900.0, solar=0.0, house=900.0)
+    set_battery(hass)
+    coordinator = await setup(hass, make_entry(cycle_cost=0.5))
+    await run_cycles(hass, freezer, calls, 2)
+
+    assert set(batt_calls.power) == {0.0}
+    assert coordinator.battery_data["reason"] == "discharge_not_worth"
+    assert coordinator.battery_data["stored_cost"] == pytest.approx(0.10 / 0.85 + 0.5, abs=0.001)
+
+
+async def test_nothing_is_discharged_in_the_cheap_period_when_set_to_never(
+    hass, freezer, calls, batt_calls
+):
+    set_sources(hass, grid=900.0, solar=0.0, house=900.0, peak=False)
+    set_battery(hass)
+    coordinator = await setup(hass, make_entry(offpeak_discharge="never"))
+    await run_cycles(hass, freezer, calls, 2)
+    assert set(batt_calls.power) == {0.0}
+    assert coordinator.battery_data["reason"] == "kept_for_peak"
+
+    # The dear period: it discharges as before.
+    set_sources(hass, grid=900.0, solar=0.0, house=900.0, peak=True)
+    await run_cycles(hass, freezer, calls, 6)
+    assert batt_calls.power[-1] < 0
+    assert coordinator.battery_data["reason"] == "discharging"
+
+
+async def test_smart_keeps_everything_while_there_is_no_forecast(
+    hass, freezer, calls, batt_calls
+):
+    set_sources(hass, grid=900.0, solar=0.0, house=900.0, peak=False)
+    set_battery(hass)
+    coordinator = await setup(hass, make_entry(offpeak_discharge="smart"))
+    await run_cycles(hass, freezer, calls, 2)
+
+    assert set(batt_calls.power) == {0.0}
+    assert coordinator.battery_data["offpeak_floor_soc"] == 100
+
+
+async def test_a_boost_lets_the_battery_discharge_for_the_car_until_its_level(
+    hass, freezer, calls, batt_calls
+):
+    """Charge once, with the battery: the car's 1380 W is covered with the
+    house's 300 W, and the car sees what the battery gives. At the boost
+    level the charge goes on from the grid and the battery is back to the
+    house alone."""
+    set_sources(hass, grid=1680.0, solar=0.0, house=300.0, plug="on", plug_power=1380.0)
+    set_battery(hass)
+    hass.states.async_set("sensor.car_soc", "40", {"unit_of_measurement": "%"})
+    entry = make_entry(plug_mode="forced", plug={"ev_soc_sensor": "sensor.car_soc"}, boost_soc=40)
+    coordinator = await setup(hass, entry)
+    await run_cycles(hass, freezer, calls, 2)
+    assert batt_calls.power[-1] == -300.0
+
+    once = "select.plug_charge_once"
+    assert "now_battery" in hass.states.get(once).attributes["options"]
+    await hass.services.async_call(
+        "select", "select_option", {"entity_id": once, "option": "now_battery"}, blocking=True
+    )
+    await run_cycles(hass, freezer, calls, 8)
+    assert batt_calls.power[-1] == -1680.0
+    assert coordinator.battery_data["reason"] == "boost"
+    assert coordinator.battery_data["boost"] is True
+
+    # The battery follows: the meter reads zero, and what it gives is room
+    # for the car, not hidden from it.
+    set_sources(hass, grid=0.0, solar=0.0, house=300.0, plug="on", plug_power=1380.0)
+    set_battery(hass, discharge=1680.0)
+    await run_cycles(hass, freezer, calls, 2)
+    assert coordinator.data["excess_amps"] == pytest.approx(1380.0 / 230.0, abs=0.05)
+
+    # Down to the boost level: the charge goes on, without the battery.
+    set_battery(hass, soc=40.0, discharge=1680.0)
+    await run_cycles(hass, freezer, calls, 8)
+    assert hass.states.get(once).state == "now"
+    assert coordinator.battery_data["boost"] is False
+    assert batt_calls.power[-1] == -300.0
+
+
+async def test_a_boost_is_not_offered_for_the_battery_itself(hass, freezer, calls, batt_calls):
+    set_sources(hass)
+    set_battery(hass)
+    entry = make_entry()
+    await setup(hass, entry)
+    await run_cycles(hass, freezer, calls, 1)
+
+    own = hass.states.get(battery_entity(hass, entry, "select", "charge_once"))
+    assert "now_battery" not in own.attributes["options"]
+    boost = hass.states.get(battery_entity(hass, entry, "number", "battery_boost_soc"))
+    # Unset, the boost level is the reserve.
+    assert float(boost.state) == 20.0

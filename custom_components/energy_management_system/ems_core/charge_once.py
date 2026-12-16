@@ -26,7 +26,11 @@ from .const import MODE_UNMANAGED, NOT_CONSUMING_AMPS
 OFF = "off"
 NOW = "now"
 NEXT_OFF_PEAK = "next_off_peak"
-CHOICES = (OFF, NOW, NEXT_OFF_PEAK)
+# Like ``now``, and the home battery may discharge for this appliance while
+# it lasts (a boost): the one exception to "the battery never charges a
+# car", asked for by hand each time.
+NOW_BATTERY = "now_battery"
+CHOICES = (OFF, NOW, NOW_BATTERY, NEXT_OFF_PEAK)
 
 # Where a requested charge stands.
 PHASE_IDLE = "idle"        # nothing asked
@@ -62,9 +66,13 @@ DEFAULT_MAX_HOURS = 8
 IDLE_END_SECONDS = 300
 
 
-def choices_for(dual_tariff: bool) -> list[str]:
-    """The choices on offer; ``next_off_peak`` only with a cheap tariff period."""
-    return [c for c in CHOICES if dual_tariff or c != NEXT_OFF_PEAK]
+def choices_for(dual_tariff: bool, battery: bool = False) -> list[str]:
+    """The choices on offer: ``next_off_peak`` only with a cheap tariff
+    period, ``now_battery`` only with a home battery to draw on."""
+    return [
+        c for c in CHOICES
+        if (dual_tariff or c != NEXT_OFF_PEAK) and (battery or c != NOW_BATTERY)
+    ]
 
 
 @dataclass
@@ -86,10 +94,15 @@ class ChargeOnce:
         """True while the appliance is to be driven as ``forced``."""
         return self.phase == PHASE_ACTIVE
 
+    @property
+    def boost(self) -> bool:
+        """True while the home battery may discharge for this appliance."""
+        return self.choice == NOW_BATTERY and self.phase == PHASE_ACTIVE
+
     def request(self, choice: str) -> None:
         """The user picked ``choice``: start over from it."""
         self.clear()
-        if choice in (NOW, NEXT_OFF_PEAK):
+        if choice in (NOW, NOW_BATTERY, NEXT_OFF_PEAK):
             self.choice = choice
             self.phase = PHASE_WAITING
 
