@@ -304,6 +304,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         # loads the store immediately, and a pending delayed save would lose
         # the last few minutes of hysteresis/setpoint state.
         if coordinator is not None:
+            # Nobody drives the battery from here on: stop it.
+            await coordinator.async_battery_failsafe()
             await coordinator.async_save_state_now()
             # The new coordinator re-detects whatever still stands.
             coordinator.issues.clear()

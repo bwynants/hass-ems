@@ -246,6 +246,49 @@ class SunPlanner:
         self.share = self.accuracy.summary(local_now.date())
         self.save_soon()
 
+    def battery_plan(self, now, max_charge_kw: float, capacity_kwh: float | None,
+                     soc: float | None, full_soc: float) -> dict:
+        """What the sun is expected to offer the home battery, as of the last cycle.
+
+        Per hour up to the end of the solar day: the forecast less the
+        house's learned load, up to what the battery can take, and only the
+        share of the forecast that is counted on. ``full_at`` is the hour in
+        which that adds up to the room the battery has now; it needs a
+        capacity and a state of charge.
+        """
+        local_now = dt_util.as_local(now)
+        share = (self.share or {}).get("share", forecast.DEFAULT_CAUTION)
+        plan = {
+            "status": "ok", "expected_kwh": None, "full_at": None, "hours": [],
+            "share": share, "share_learned": bool((self.share or {}).get("learned")),
+            "room_kwh": None,
+        }
+        if self.forecast_now is None:
+            plan["status"] = "no_forecast"
+            return plan
+        estimate = forecast.expected_sun(
+            local_now, forecast.horizon_end(local_now, self.forecast_now),
+            self.forecast_now, self.house, 0.0, max(0.0, max_charge_kw),
+            caution=share, workdays=dict(self.workdays),
+        )
+        if not estimate.complete and estimate.kwh == 0:
+            plan["status"] = "learning"
+        room = None
+        if capacity_kwh and soc is not None:
+            room = max(0.0, (full_soc - soc) / 100.0 * capacity_kwh)
+            plan["room_kwh"] = round(room, 2)
+        total = 0.0
+        for start, solar_kwh, house_kw, counted in estimate.hours:
+            total += counted
+            if room is not None and plan["full_at"] is None and room > 0 and total >= room:
+                plan["full_at"] = start.isoformat()
+            plan["hours"].append({
+                "hour": start.isoformat(), "solar_kwh": solar_kwh,
+                "house_kw": house_kw, "counted_kwh": counted,
+            })
+        plan["expected_kwh"] = round(estimate.kwh, 2)
+        return plan
+
     def diagnostics(self) -> dict:
         return {
             "forecast_at": self._forecast_at,

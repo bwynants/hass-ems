@@ -1,0 +1,313 @@
+"""The home battery inside Home Assistant: read, decided, written.
+
+The decisions themselves are tested in ``tests/test_battery.py``; this is the
+wiring: the grid reading with the battery taken out, the budget the
+appliances are left, and the commands that reach the battery's entities.
+"""
+from __future__ import annotations
+
+import pytest
+from homeassistant.config_entries import ConfigSubentryData
+from homeassistant.const import EVENT_CALL_SERVICE
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.energy_management_system.const import DOMAIN
+
+from .conftest import (
+    GRID, HOUSE, PLUG, PLUG_POWER, SOLAR, TARIFF, run_cycles, set_power, set_sources, setup,
+)
+
+SOC = "sensor.batt_soc"
+CHARGE = "sensor.batt_charge"
+DISCHARGE = "sensor.batt_discharge"
+POWER = "number.batt_power"
+DIRECTION = "select.batt_direction"
+CONTROL = "select.batt_mode"
+
+
+class BatteryCalls:
+    """What EMS wrote to the battery's entities, in order, read off the bus.
+
+    A write also moves the entity's state, as the device would.
+    """
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        self.all: list[tuple[str, object]] = []
+
+        @callback
+        def _on_call(event) -> None:
+            data = event.data.get("service_data", {})
+            entity_id = data.get("entity_id")
+            if event.data.get("service") == "set_value" and entity_id == POWER:
+                self.all.append((entity_id, float(data["value"])))
+                state = hass.states.get(POWER)
+                hass.states.async_set(POWER, str(data["value"]), state.attributes)
+            elif event.data.get("service") == "select_option" and entity_id in (DIRECTION, CONTROL):
+                self.all.append((entity_id, data["option"]))
+                state = hass.states.get(entity_id)
+                hass.states.async_set(entity_id, data["option"], state.attributes)
+
+        hass.bus.async_listen(EVENT_CALL_SERVICE, _on_call)
+
+    @property
+    def power(self) -> list[float]:
+        return [value for entity_id, value in self.all if entity_id == POWER]
+
+
+@pytest.fixture
+def batt_calls(hass: HomeAssistant) -> BatteryCalls:
+    return BatteryCalls(hass)
+
+
+def set_battery(hass: HomeAssistant, *, soc=50.0, charge=0.0, discharge=0.0, signed=True) -> None:
+    hass.states.async_set(SOC, str(soc), {"unit_of_measurement": "%"})
+    set_power(hass, CHARGE, charge)
+    set_power(hass, DISCHARGE, discharge)
+    if hass.states.get(POWER) is None:
+        hass.states.async_set(
+            POWER, "0", {"min": -3500 if signed else 0, "max": 3500, "step": 1}
+        )
+    if hass.states.get(DIRECTION) is None:
+        hass.states.async_set(DIRECTION, "charge", {"options": ["charge", "discharge"]})
+    if hass.states.get(CONTROL) is None:
+        hass.states.async_set(
+            CONTROL, "self_consumption", {"options": ["self_consumption", "third_party"]}
+        )
+
+
+def make_entry(
+    battery_mode: str | None = "full_solar", *, plug_mode: str = "full_solar",
+    auto_switching: bool = True, battery_priority: int = 50, plug: dict | None = None,
+    **battery,
+) -> MockConfigEntry:
+    """One on/off plug of 6 A (priority 100) and a battery."""
+    batt = {
+        "name": "Battery",
+        "priority": battery_priority,
+        "soc_sensor": SOC,
+        "charge_power_sensor": CHARGE,
+        "discharge_power_sensor": DISCHARGE,
+        "power_entity": POWER,
+        "capacity_kwh": 7.0,
+        "floor_soc": 5,
+        "full_soc": 100,
+        "reserve_soc": 20,
+    }
+    if battery_mode is not None:
+        batt["runtime_mode"] = battery_mode
+    batt.update(battery)
+    return MockConfigEntry(
+        domain=DOMAIN,
+        title="EMS",
+        data={
+            "grid_export_sensor": GRID,
+            "solar_production_sensor": SOLAR,
+            "house_load_sensor": HOUSE,
+            "peak_tariff_sensor": TARIFF,
+        },
+        options={"auto_switching": auto_switching},
+        subentries_data=[
+            ConfigSubentryData(
+                data={
+                    "name": "Plug", "entity_id": PLUG, "power_sensor": PLUG_POWER,
+                    "fixed_current": 6.0, "priority": 100, "runtime_mode": plug_mode,
+                    "hysteresis_on_off_seconds": 0,
+                    **(plug or {}),
+                },
+                subentry_type="appliance", title="Plug", unique_id=None,
+            ),
+            ConfigSubentryData(
+                data=batt, subentry_type="battery", title="Battery", unique_id=None,
+            ),
+        ],
+    )
+
+
+def battery_entity(hass: HomeAssistant, entry: MockConfigEntry, domain: str, suffix: str) -> str:
+    uid = next(
+        s.subentry_id for s in entry.subentries.values() if s.subentry_type == "battery"
+    )
+    entity_id = er.async_get(hass).async_get_entity_id(domain, DOMAIN, f"{DOMAIN}_{uid}_{suffix}")
+    assert entity_id, f"no {domain} entity for {suffix}"
+    return entity_id
+
+
+async def test_battery_takes_the_sun_before_an_appliance_after_it(
+    hass, freezer, calls, batt_calls
+):
+    """2 kW of surplus: the battery (priority 50) takes it, the plug (100) stays off."""
+    set_sources(hass, grid=-2000.0, solar=3000.0, house=1000.0)
+    set_battery(hass)
+    coordinator = await setup(hass, make_entry())
+    await run_cycles(hass, freezer, calls, 2)
+
+    assert batt_calls.power[-1] == 2000.0
+    assert calls.all == []
+    assert coordinator.data["excess_amps"] == pytest.approx(0.0, abs=0.01)
+
+    # The battery now charges and the meter reads zero: the surplus is the same.
+    set_sources(hass, grid=0.0, solar=3000.0, house=1000.0)
+    set_battery(hass, charge=2000.0)
+    await run_cycles(hass, freezer, calls, 2)
+    assert batt_calls.power[-1] == 2000.0
+    assert calls.all == []
+    assert coordinator.battery_data["reason"] == "charging_solar"
+
+
+async def test_an_appliance_ahead_of_the_battery_gets_the_sun_first(
+    hass, freezer, calls, batt_calls
+):
+    set_sources(hass, grid=-2000.0, solar=3000.0, house=1000.0)
+    set_battery(hass)
+    await setup(hass, make_entry(battery_priority=150))
+    await run_cycles(hass, freezer, calls, 2)
+
+    assert ("turn_on", PLUG) in calls.all
+
+
+async def test_below_the_reserve_the_battery_comes_before_everything(
+    hass, freezer, calls, batt_calls
+):
+    set_sources(hass, grid=-2000.0, solar=3000.0, house=1000.0)
+    set_battery(hass, soc=10.0)
+    coordinator = await setup(hass, make_entry(battery_priority=150))
+    await run_cycles(hass, freezer, calls, 2)
+
+    assert batt_calls.power[-1] == 2000.0
+    assert calls.all == []
+    assert coordinator.battery_data["first"] is True
+
+
+async def test_discharge_for_the_house_is_not_surplus(hass, freezer, calls, batt_calls):
+    """The battery covers 900 W of house load; the appliances still see a deficit."""
+    set_sources(hass, grid=900.0, solar=0.0, house=900.0)
+    set_battery(hass)
+    coordinator = await setup(hass, make_entry())
+    await run_cycles(hass, freezer, calls, 2)
+    assert batt_calls.power[-1] == -900.0
+
+    set_sources(hass, grid=0.0, solar=0.0, house=900.0)
+    set_battery(hass, discharge=900.0)
+    await run_cycles(hass, freezer, calls, 2)
+    assert batt_calls.power[-1] == -900.0
+    assert coordinator.data["excess_amps"] == pytest.approx(-900.0 / 230.0, abs=0.01)
+    assert calls.all == []
+
+
+async def test_the_battery_never_feeds_a_car(hass, freezer, calls, batt_calls):
+    """A running charger on grid power: only the house's own 300 W is covered."""
+    set_sources(hass, grid=1680.0, solar=0.0, house=300.0, plug="on", plug_power=1380.0)
+    set_battery(hass)
+    hass.states.async_set("sensor.car_soc", "40", {"unit_of_measurement": "%"})
+    await setup(hass, make_entry(plug_mode="forced", plug={"ev_soc_sensor": "sensor.car_soc"}))
+    await run_cycles(hass, freezer, calls, 2)
+
+    assert batt_calls.power[-1] == -300.0
+
+
+async def test_the_battery_feeds_an_appliance_that_is_not_a_battery(
+    hass, freezer, calls, batt_calls
+):
+    set_sources(hass, grid=1680.0, solar=0.0, house=300.0, plug="on", plug_power=1380.0)
+    set_battery(hass)
+    await setup(hass, make_entry(plug_mode="forced"))
+    await run_cycles(hass, freezer, calls, 2)
+
+    assert batt_calls.power[-1] == -1680.0
+
+
+async def test_the_reserve_is_kept(hass, freezer, calls, batt_calls):
+    set_sources(hass, grid=900.0, solar=0.0, house=900.0)
+    set_battery(hass, soc=20.0)
+    coordinator = await setup(hass, make_entry())
+    await run_cycles(hass, freezer, calls, 2)
+
+    assert set(batt_calls.power) == {0.0}
+    assert coordinator.battery_data["reason"] == "at_reserve"
+
+
+async def test_a_new_battery_is_unmanaged_and_only_counted_with(
+    hass, freezer, calls, batt_calls
+):
+    """No mode chosen yet: nothing is written, its charging is house load, and
+    the status says what EMS would do."""
+    set_sources(hass, grid=0.0, solar=3000.0, house=1000.0)
+    set_battery(hass, charge=2000.0)
+    entry = make_entry(battery_mode=None)
+    coordinator = await setup(hass, entry)
+    await run_cycles(hass, freezer, calls, 2)
+
+    assert batt_calls.all == []
+    assert coordinator.data["excess_amps"] == pytest.approx(0.0, abs=0.01)
+    status = hass.states.get(battery_entity(hass, entry, "sensor", "battery_status"))
+    assert status.state == "unmanaged"
+    assert status.attributes["would_power"] == 2000
+    assert status.attributes["would_reason"] == "charging_solar"
+    mode = hass.states.get(battery_entity(hass, entry, "select", "battery_mode"))
+    assert mode.state == "unmanaged"
+    assert "partial_solar" not in mode.attributes["options"]
+
+
+async def test_auto_switching_off_stops_the_battery(hass, freezer, calls, batt_calls):
+    set_sources(hass, grid=-2000.0, solar=3000.0, house=1000.0)
+    set_battery(hass)
+    coordinator = await setup(hass, make_entry(auto_switching=False))
+    await run_cycles(hass, freezer, calls, 2)
+
+    assert set(batt_calls.power) == {0.0}
+    assert coordinator.battery_data["reason"] == "held"
+
+
+async def test_unloading_stops_the_battery(hass, freezer, calls, batt_calls):
+    set_sources(hass, grid=-2000.0, solar=3000.0, house=1000.0)
+    set_battery(hass)
+    entry = make_entry()
+    await setup(hass, entry)
+    await run_cycles(hass, freezer, calls, 2)
+    assert batt_calls.power[-1] == 2000.0
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert batt_calls.power[-1] == 0.0
+
+
+async def test_a_direction_select_is_turned_with_the_power_at_zero(
+    hass, freezer, calls, batt_calls
+):
+    """Power to zero, then the direction, then the power; and the operating
+    mode is switched to the one that obeys the setpoint first."""
+    set_sources(hass, grid=900.0, solar=0.0, house=900.0)
+    set_battery(hass, signed=False)
+    await setup(hass, make_entry(
+        direction_entity=DIRECTION, direction_charge="charge",
+        direction_discharge="discharge", control_entity=CONTROL,
+        control_option="third_party",
+    ))
+    await run_cycles(hass, freezer, calls, 2)
+
+    assert batt_calls.all[:5] == [
+        (POWER, 0.0), (CONTROL, "third_party"),
+        (POWER, 0.0), (DIRECTION, "discharge"), (POWER, 900.0),
+    ]
+
+
+async def test_setting_the_reserve_is_applied_without_a_reload(
+    hass, freezer, calls, batt_calls
+):
+    set_sources(hass, grid=900.0, solar=0.0, house=900.0)
+    set_battery(hass, soc=30.0)
+    entry = make_entry()
+    coordinator = await setup(hass, entry)
+    await run_cycles(hass, freezer, calls, 2)
+    assert batt_calls.power[-1] == -900.0
+
+    reserve = battery_entity(hass, entry, "number", "battery_reserve_soc")
+    await hass.services.async_call(
+        "number", "set_value", {"entity_id": reserve, "value": 40}, blocking=True
+    )
+    await run_cycles(hass, freezer, calls, 2)
+    assert batt_calls.power[-1] == 0.0
+    assert coordinator.battery_data["reserve_soc"] == 40
+    assert hass.data[DOMAIN][entry.entry_id] is coordinator

@@ -6,8 +6,9 @@ from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorStateClass,
 )
-from homeassistant.const import UnitOfPower, UnitOfElectricCurrent
-from .const import DOMAIN, CONF_NAME, DECISION_REASONS, get_appliances
+from homeassistant.const import UnitOfEnergy, UnitOfPower, UnitOfElectricCurrent
+from .const import DOMAIN, CONF_NAME, DECISION_REASONS, get_appliances, get_battery
+from .ems_core import battery
 from .entity import EMSEntity, EMSApplianceEntity
 from .coordinator import SolarApplianceCoordinator
 from .demand_coordinator import QuarterlyDemandCoordinator
@@ -64,6 +65,12 @@ async def async_setup_entry(hass, entry, async_add_entities):
     for app in get_appliances(entry):
         async_add_entities(
             [ApplianceStatusSensor(coordinator, app)], config_subentry_id=app["subentry_id"]
+        )
+    batt = get_battery(entry)
+    if batt is not None:
+        async_add_entities(
+            [BatteryStatusSensor(coordinator, batt), BatteryExpectedSunSensor(coordinator, batt)],
+            config_subentry_id=batt["subentry_id"],
         )
 
 
@@ -251,4 +258,121 @@ class QuarterlyDemandSensor(EMSEntity, SensorEntity):
         return {
             attr: self.coordinator.data.get(data_key)
             for attr, data_key in self._extra_attrs.items()
+        }
+
+
+class _BatterySensor(EMSApplianceEntity, SensorEntity):
+    """Base of the home battery's sensors: reads ``coordinator.battery_data``."""
+
+    def __init__(self, coordinator: SolarApplianceCoordinator, batt, suffix: str) -> None:
+        super().__init__(coordinator)
+        self._appliance_id = batt["subentry_id"]
+        self._appliance_name = batt[CONF_NAME]
+        self._attr_unique_id = f"{DOMAIN}_{self._appliance_id}_{suffix}"
+
+    @property
+    def _battery(self) -> dict | None:
+        data = self.coordinator.battery_data
+        return data if data and data.get("uid") == self._appliance_id else None
+
+    @property
+    def available(self) -> bool:
+        return bool(super().available and self._battery)
+
+
+class BatteryStatusSensor(_BatterySensor):
+    """What the home battery is doing right now, and why.
+
+    The state is the reason code of the core's decision
+    (``ems_core.battery.REASONS``). ``power`` is the setpoint in force,
+    positive charging and negative discharging. While the battery is
+    ``unmanaged``, ``would_power`` and ``would_reason`` say what EMS would
+    do with it.
+    """
+
+    _attr_translation_key = "battery_status"
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = list(battery.REASONS)
+    _attr_icon = "mdi:home-battery-outline"
+    _unrecorded_attributes = frozenset({
+        "power", "would_power", "charge_power", "discharge_power", "claimed_power",
+        "peak_need", "state_of_charge",
+    })
+
+    def __init__(self, coordinator: SolarApplianceCoordinator, batt) -> None:
+        super().__init__(coordinator, batt, "battery_status")
+
+    @property
+    def native_value(self):
+        data = self._battery
+        return data["reason"] if data else None
+
+    @property
+    def extra_state_attributes(self):
+        data = self._battery
+        if not data:
+            return None
+        return {
+            "mode": data["mode"],
+            "power": data["power_w"],
+            "would_power": data["would_w"],
+            "would_reason": data["would_reason"],
+            "state_of_charge": data["soc"],
+            "charge_power": data["charge_w"],
+            "discharge_power": data["discharge_w"],
+            # Charging power the appliances after it must leave alone.
+            "claimed_power": data["claim_w"],
+            "before_appliances": data["first"],
+            "peak_need": data["peak_need_w"],
+            "reserve": data["reserve_soc"],
+            "floor": data["floor_soc"],
+            "usable_reserve_kwh": data["usable_reserve_kwh"],
+            "max_charge_power": data["max_charge_w"],
+            "max_discharge_power": data["max_discharge_w"],
+            "charge_once": data["charge_once"],
+            "not_followed": data["not_followed"],
+        }
+
+
+class BatteryExpectedSunSensor(_BatterySensor):
+    """The solar energy the home battery is expected to be offered, up to the
+    end of the solar day (see ``SunPlanner.battery_plan``)."""
+
+    _attr_translation_key = "battery_expected_sun"
+    _attr_device_class = SensorDeviceClass.ENERGY
+    _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
+    _attr_icon = "mdi:solar-power-variant"
+    _unrecorded_attributes = frozenset({"hours"})
+
+    def __init__(self, coordinator: SolarApplianceCoordinator, batt) -> None:
+        super().__init__(coordinator, batt, "battery_expected_sun")
+
+    @property
+    def _plan(self) -> dict | None:
+        data = self._battery
+        return data.get("plan") if data else None
+
+    @property
+    def available(self) -> bool:
+        return bool(super().available and self._plan)
+
+    @property
+    def native_value(self):
+        plan = self._plan
+        return plan.get("expected_kwh") if plan else None
+
+    @property
+    def extra_state_attributes(self):
+        plan = self._plan
+        if not plan:
+            return None
+        return {
+            "status": plan["status"],
+            "full_at": plan["full_at"],
+            "room_kwh": plan["room_kwh"],
+            "grid_charge_until": plan.get("grid_charge_until"),
+            "active": plan.get("active", False),
+            "share": plan["share"],
+            "share_learned": plan["share_learned"],
+            "hours": plan["hours"],
         }

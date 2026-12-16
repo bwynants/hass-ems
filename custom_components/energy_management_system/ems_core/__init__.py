@@ -49,9 +49,11 @@ from .verify import CommandVerifier
 from .profile import HourProfile
 from . import forecast
 from . import charge_once
+from . import battery
 from .solar_accuracy import ForecastAccuracy
 
 __all__ = [
+    "battery",
     "modes_for",
     "mode_for",
     "ApplianceInput",

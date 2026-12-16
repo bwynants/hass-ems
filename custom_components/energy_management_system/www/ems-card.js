@@ -50,6 +50,12 @@
       not_consuming: "Switched on but not drawing power",
       force_below: "force charge below",
       car: "Car",
+      battery_reserve: "reserve",
+      battery_would: "EMS would",
+      battery_sun: "expected sun",
+      battery_full_at: "full around",
+      battery_grid_until: "from the grid up to",
+      battery_not_followed: "The battery does not do what EMS asked",
       once_title: "Charge once",
       once_waiting_off_peak: "planned for the off-peak tariff",
       once_waiting_car: "waiting for the car",
@@ -93,6 +99,12 @@
       not_consuming: "Ingeschakeld maar verbruikt niets",
       force_below: "geforceerd laden onder",
       car: "Auto",
+      battery_reserve: "reserve",
+      battery_would: "EMS zou",
+      battery_sun: "verwachte zon",
+      battery_full_at: "vol rond",
+      battery_grid_until: "uit het net tot",
+      battery_not_followed: "De batterij doet niet wat EMS vroeg",
       once_title: "Eenmalig laden",
       once_waiting_off_peak: "gepland bij daltarief",
       once_waiting_car: "wacht op de auto",
@@ -158,6 +170,7 @@
     .mark { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--primary-text-color); opacity: 0.55; }
     .mark.high { background: var(--warning-color, #ffa600); opacity: 1; }
     .mark.critical { background: var(--error-color, #db4437); opacity: 1; }
+    .battery { padding-bottom: 12px; border-bottom: 1px solid var(--divider-color); }
     .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; font-size: 0.85rem; color: var(--secondary-text-color); }
     .legend b { color: var(--primary-text-color); font-weight: 500; }
     .over { margin-top: 8px; padding: 8px 10px; border-radius: 8px; font-size: 0.9rem; line-height: 1.35;
@@ -416,6 +429,11 @@
       return (this._hass.localize && this._hass.localize(key)) || mode;
     }
 
+    _batteryModeText(mode) {
+      const key = `component.${DOMAIN}.entity.select.battery_mode.state.${mode}`;
+      return (this._hass.localize && this._hass.localize(key)) || this._modeText(mode);
+    }
+
     _onceText(choice) {
       const key = `component.${DOMAIN}.entity.select.charge_once.state.${choice}`;
       return (this._hass.localize && this._hass.localize(key)) || choice;
@@ -487,6 +505,7 @@
       return [
         ["head", this._header(entry)],
         ["quarter", this._quarter(entry)],
+        ["battery", this._battery(entry)],
         ["appliances", this._appliances(entry)],
         ["log", this._config.show_log ? this._log() : ""],
         ["issues", this._issues()],
@@ -579,6 +598,101 @@
       }
       const label = critical ? t.over_critical : t.over_high;
       return `<div class="over ${critical ? "critical" : "high"}"><b>${esc(label)}:</b> ${text}</div>`;
+    }
+
+    // The home battery: what it does and why, its charge against the reserve,
+    // its mode, and what the sun is expected to add.
+    _battery(entry) {
+      const batt = entry.battery;
+      if (!batt) return "";
+      const t = this._t;
+      const e = batt.entities;
+      const status = this._state(e.status);
+      const attrs = (status && status.attributes) || {};
+      const known = status && status.state !== "unavailable" && status.state !== "unknown";
+      const reason = known ? status.state : null;
+      const power = Number(attrs.power);
+      let kind = "idle";
+      if (reason === "peak") kind = "peak";
+      else if (reason === "switch_delay" || reason === "reserve_wait") kind = "wait";
+      else if (known && Number.isFinite(power) && power !== 0) kind = "on";
+
+      const watts = (value) => `${value > 0 ? "+" : ""}${this._number(value / 1000, 2)} kW`;
+      let powerText = "";
+      if (known && Number.isFinite(power) && attrs.mode !== "unmanaged") powerText = watts(power);
+      else if (known && attrs.charge_power !== null && attrs.charge_power !== undefined) {
+        powerText = watts(Number(attrs.charge_power) - Number(attrs.discharge_power || 0));
+      }
+      let statusText = known ? esc(this._display(status)) : esc(t.unavailable);
+      if (known && attrs.mode === "unmanaged" && attrs.would_reason) {
+        const key = `component.${DOMAIN}.entity.sensor.battery_status.state.${attrs.would_reason}`;
+        const would = (this._hass.localize && this._hass.localize(key)) || attrs.would_reason;
+        statusText += ` <span class="muted">· ${esc(t.battery_would)}: ${esc(would)}` +
+          (Number(attrs.would_power) ? ` (${watts(Number(attrs.would_power))})` : "") + `</span>`;
+      }
+
+      // State of charge, with the floor and the reserve marked.
+      const soc = num(this._state(e.soc)) ?? (Number.isFinite(Number(attrs.state_of_charge)) && attrs.state_of_charge !== null ? Number(attrs.state_of_charge) : null);
+      const reserve = Number(attrs.reserve);
+      const floor = Number(attrs.floor);
+      let bar = "";
+      if (soc !== null) {
+        const pct = (value) => (clamp01(value / 100) * 100).toFixed(1) + "%";
+        const low = Number.isFinite(reserve) && soc < reserve;
+        const parts = [`${this._number(soc, 0)} %`];
+        if (Number.isFinite(reserve)) {
+          let text = `${esc(t.battery_reserve)} ${this._number(reserve, 0)} %`;
+          if (attrs.usable_reserve_kwh) text += ` (${this._number(attrs.usable_reserve_kwh, 1)} kWh)`;
+          parts.push(text);
+        }
+        bar = `<div class="track">
+            <div class="fill ${low ? "peak" : ""}" style="width:${pct(soc)}"></div>
+            ${Number.isFinite(floor) && floor > 0 ? `<div class="mark" style="left:${pct(floor)}"></div>` : ""}
+            ${Number.isFinite(reserve) ? `<div class="mark high" style="left:${pct(reserve)}"></div>` : ""}
+          </div>
+          <div class="amps">${parts.join(" · ")}</div>`;
+      }
+
+      let modes = "";
+      const mode = this._state(e.mode);
+      if (this._config.show_modes && mode) {
+        const options = (mode.attributes && mode.attributes.options) || [];
+        modes = `<div class="modes">${options
+          .map((option) => `<button class="mode ${option === mode.state ? "active" : ""}"
+              data-action="mode" data-entity="${esc(e.mode)}" data-mode="${esc(option)}">${esc(this._batteryModeText(option))}</button>`)
+          .join("")}</div>`;
+      }
+
+      const extras = [];
+      const sun = this._state(e.expected_sun);
+      if (sun && num(sun) !== null) {
+        let text = `${esc(t.battery_sun)} ${esc(this._display(sun))}`;
+        const sunAttrs = sun.attributes || {};
+        if (sunAttrs.full_at) {
+          const at = new Date(sunAttrs.full_at);
+          if (!Number.isNaN(at.getTime())) {
+            text += ` · ${esc(t.battery_full_at)} ${esc(at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))}`;
+          }
+        }
+        if (sunAttrs.active && sunAttrs.grid_charge_until !== null && sunAttrs.grid_charge_until !== undefined) {
+          text += ` · ${esc(t.battery_grid_until)} ${this._number(sunAttrs.grid_charge_until, 0)} %`;
+        }
+        extras.push(text);
+      }
+      const extra = extras.length ? `<div class="extra">${extras.join(" · ")}</div>` : "";
+      const warning = attrs.not_followed
+        ? `<div class="warn-line">${esc(t.battery_not_followed)}</div>`
+        : "";
+
+      return `<div class="section battery"><div class="app">
+        <div class="row">
+          <span class="dot ${kind}"></span>
+          <span class="name" data-action="more" data-entity="${esc(e.status || "")}">${esc(batt.name)}</span>
+          <span class="power">${powerText}</span>
+        </div>
+        <div class="status">${statusText}</div>
+        ${bar}${warning}${modes}${extra}${this._chargeOnce(batt)}
+      </div></div>`;
     }
 
     _appliances(entry) {

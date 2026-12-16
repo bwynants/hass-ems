@@ -18,6 +18,7 @@ from .ems_core.const import *  # noqa: F401,F403
 DOMAIN = "energy_management_system"
 MANUFACTURER = "Energy Management System"
 SUBENTRY_TYPE_APPLIANCE = "appliance"
+SUBENTRY_TYPE_BATTERY = "battery"
 
 PLATFORMS = [
     Platform.SWITCH, Platform.SENSOR, Platform.SELECT, Platform.BINARY_SENSOR, Platform.NUMBER,
@@ -36,6 +37,19 @@ def get_appliances(entry: ConfigEntry) -> list[dict[str, Any]]:
         for subentry in entry.subentries.values()
         if subentry.subentry_type == SUBENTRY_TYPE_APPLIANCE
     ]
+
+
+
+def get_battery(entry: ConfigEntry) -> dict[str, Any] | None:
+    """Return the home battery's config (with its subentry id), or None.
+
+    One battery is supported: the first battery subentry.
+    """
+    for subentry in entry.subentries.values():
+        if subentry.subentry_type == SUBENTRY_TYPE_BATTERY:
+            return {**subentry.data, "subentry_id": subentry.subentry_id}
+    return None
+
 
 # Global configuration
 CONF_SOLAR_PRODUCTION = "solar_production_sensor"
@@ -116,3 +130,29 @@ CONF_CHARGE_ONCE_HOURS = "charge_once_hours"
 # Hysteresis
 CONF_HYSTERESIS_ON_OFF_SECONDS = "hysteresis_on_off_seconds"
 CONF_AVERAGING_WINDOW = "averaging_window_seconds"
+
+# Appliance: this is itself a battery (a charger without a car SoC sensor, a
+# second home battery). The home battery never discharges for it. An
+# appliance with a car SoC sensor counts as one without this.
+CONF_IS_BATTERY = "is_battery"
+
+# Home battery (see battery_control.py / ems_core.battery). Config: its
+# sensors, the entities it is driven through and its limits.
+CONF_BATTERY_SOC_SENSOR = "soc_sensor"
+CONF_BATTERY_CHARGE_POWER_SENSOR = "charge_power_sensor"
+CONF_BATTERY_DISCHARGE_POWER_SENSOR = "discharge_power_sensor"
+CONF_BATTERY_POWER_ENTITY = "power_entity"
+CONF_BATTERY_DIRECTION_ENTITY = "direction_entity"
+CONF_BATTERY_DIRECTION_CHARGE = "direction_charge"
+CONF_BATTERY_DIRECTION_DISCHARGE = "direction_discharge"
+CONF_BATTERY_CONTROL_ENTITY = "control_entity"
+CONF_BATTERY_CONTROL_OPTION = "control_option"
+CONF_BATTERY_CAPACITY_KWH = "capacity_kwh"
+CONF_BATTERY_MAX_CHARGE_W = "max_charge_w"
+CONF_BATTERY_MAX_DISCHARGE_W = "max_discharge_w"
+CONF_BATTERY_FLOOR_SOC = "floor_soc"
+CONF_BATTERY_FULL_SOC = "full_soc"
+# Runtime settings (entities, persisted in the subentry like the mode): the
+# reserve kept for peaks (%), and whether the forecast limits the grid charge.
+CONF_BATTERY_RESERVE_SOC = "reserve_soc"
+CONF_BATTERY_ROOM_FOR_SUN = "room_for_sun"

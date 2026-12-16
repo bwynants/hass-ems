@@ -494,6 +494,8 @@ def optimize(
     aim_amps: float | None = None,
     high_proj_amps: float | None = None,
     quarter_offset: float = 0.0,
+    claim_priority: int | None = None,
+    claim_amps: float = 0.0,
 ) -> OptimizeResult:
     """Allocate the surplus across appliances in priority order.
 
@@ -544,6 +546,13 @@ def optimize(
     dropped for that cycle and no setpoint is raised: acted on, they raise
     the setpoint at the boundary only to cut it back seconds later.
 
+    ``claim_priority`` and ``claim_amps`` stand for a consumer that is not
+    an appliance but sits in the priority order all the same: the home
+    battery (see ``ems_core.battery``). The appliances from that priority
+    on find the budget that much lower, as if the house drew it; those
+    ahead of it do not. A claim that comes before every appliance is simply
+    taken off ``excess_amps`` by the caller.
+
     ``measurement_lost`` (the grid sensor has been unavailable for a while)
     replaces all of that: the budget is not to be trusted, so nothing is
     decided on it. See ``_hold_at_min``.
@@ -553,6 +562,7 @@ def optimize(
     return _Cycle(
         appliances, states, excess_amps, peak_amps, energy, now, hold_ramp,
         proj_amps, aim_amps, high_proj_amps, quarter_offset,
+        claim_priority, claim_amps,
     ).run()
 
 
@@ -602,7 +612,14 @@ class _Cycle:
     def __init__(
         self, appliances, states, excess_amps, peak_amps, energy, now, hold_ramp,
         proj_amps, aim_amps, high_proj_amps, quarter_offset,
+        claim_priority=None, claim_amps=0.0,
     ) -> None:
+        # A consumer in the priority order that is not an appliance (the
+        # home battery): taken off the budget when its place is reached.
+        self.claim = (
+            (claim_priority, claim_amps)
+            if claim_priority is not None and claim_amps > 0 else None
+        )
         self.appliances = appliances
         self.states = states
         self.excess_amps = excess_amps
@@ -660,6 +677,13 @@ class _Cycle:
             "off" if c.peak is None else f"{c.peak:.2f} A",
         )
         for app in self.sorted_apps:
+            if self.claim is not None and app.priority >= self.claim[0]:
+                _LOGGER.debug(
+                    "  - claim ahead of %s: %.2f A off the budget", app.name, self.claim[1]
+                )
+                self.remaining -= self.claim[1]
+                self.excess_amps -= self.claim[1]
+                self.claim = None
             self._decide(app)
 
         # One pass over ALL appliances (unmanaged and peak-gated ones included) so an

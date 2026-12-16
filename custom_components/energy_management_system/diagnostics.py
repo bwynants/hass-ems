@@ -16,7 +16,7 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
-from .const import DOMAIN, get_appliances
+from .const import DOMAIN, get_appliances, get_battery
 
 
 def _plain(value: Any) -> Any:
@@ -94,6 +94,11 @@ async def async_get_config_entry_diagnostics(
         "appliance_states": states,
         "decision_log": list(coordinator.decision_log.entries),
         "solar_forecast": coordinator.sun.diagnostics() if coordinator.sun else None,
+        "battery": {
+            "config": get_battery(entry),
+            "state": asdict(coordinator.battery_state),
+            "result": coordinator.battery_data,
+        },
         "charge_once": {
             uid: state.to_dict() for uid, state in coordinator.charge_once.items()
         },

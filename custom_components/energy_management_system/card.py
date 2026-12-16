@@ -22,7 +22,8 @@ from homeassistant.loader import async_get_integration
 from .const import (
     DOMAIN, CONF_NAME, CONF_PRIORITY, CONF_ENTITY_ID, CONF_FIXED_AMPS, CONF_FIXED_CURRENT,
     CONF_POWER_SENSOR, CONF_EV_SOC_SENSOR, CONF_CONNECTED_SENSOR,
-    CONF_PEAK_TARIFF_SENSOR, DEFAULT_PRIORITY, get_appliances,
+    CONF_PEAK_TARIFF_SENSOR, DEFAULT_PRIORITY, get_appliances, get_battery,
+    CONF_BATTERY_SOC_SENSOR,
 )
 from . import ems_core
 
@@ -58,6 +59,15 @@ _APPLIANCE_ENTITIES = (
     ("force_charging", "binary_sensor", "force_charging"),
     ("force_charge_below", "number", "force_charge_below_soc"),
     ("charge_once", "select", "charge_once"),
+)
+# The home battery's entities (suffix on its subentry id).
+_BATTERY_ENTITIES = (
+    ("status", "sensor", "battery_status"),
+    ("mode", "select", "battery_mode"),
+    ("charge_once", "select", "charge_once"),
+    ("reserve", "number", "battery_reserve_soc"),
+    ("room_for_sun", "select", "battery_room_for_sun"),
+    ("expected_sun", "sensor", "battery_expected_sun"),
 )
 # The appliance's own (configured) entities the card shows.
 _APPLIANCE_SOURCES = (
@@ -121,6 +131,18 @@ def build_layout(hass: HomeAssistant) -> list[dict[str, Any]]:
                 "entities": entities,
             })
         appliances.sort(key=lambda a: (a["priority"], a["name"] or ""))
+        battery = None
+        batt = get_battery(entry)
+        if batt is not None:
+            entities = _registered(ent_reg, _BATTERY_ENTITIES, batt["subentry_id"])
+            if batt.get(CONF_BATTERY_SOC_SENSOR):
+                entities["soc"] = batt[CONF_BATTERY_SOC_SENSOR]
+            battery = {
+                "id": batt["subentry_id"],
+                "name": batt.get(CONF_NAME),
+                "priority": batt.get(CONF_PRIORITY, DEFAULT_PRIORITY),
+                "entities": entities,
+            }
         entries.append({
             "entry_id": entry.entry_id,
             "title": entry.title,
@@ -129,6 +151,7 @@ def build_layout(hass: HomeAssistant) -> list[dict[str, Any]]:
             )),
             "entities": _registered(ent_reg, _ENTRY_ENTITIES, entry.entry_id),
             "appliances": appliances,
+            "battery": battery,
         })
     return entries
 

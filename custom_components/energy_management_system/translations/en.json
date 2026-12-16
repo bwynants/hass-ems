@@ -129,7 +129,8 @@
             "ev_soc_sensor": "Car battery (SoC) sensor",
             "ev_car_sensor": "Connected car sensor",
             "hysteresis_on_off_seconds": "On/off hysteresis (seconds)",
-            "averaging_window_seconds": "Averaging window (seconds)"
+            "averaging_window_seconds": "Averaging window (seconds)",
+            "is_battery": "This appliance is a battery"
           },
           "data_description": {
             "priority": "Lower numbers run first when surplus is limited.",
@@ -144,7 +145,8 @@
             "ev_soc_sensor": "Optional. State-of-charge sensor (%) of the car this charger serves. Setting it makes the appliance an EV charger: while the car is plugged in (connected sensor on) and its SoC is below the 'Force charge below' threshold, it charges from the grid as in the Always on mode (peak protection still applies). An unknown/unavailable SoC never forces.",
             "ev_car_sensor": "Optional, for a charger that serves several cars. An entity whose state is the name of the car that is plugged in (a template sensor or an input_select). EMS shows the name with the appliance's status and treats a change of name as another car: what it learnt about the previous car (the held state of charge, how far it charges under its setpoint) is dropped, also when the charger never reported \"not connected\" in between.",
             "hysteresis_on_off_seconds": "Minimum time an on/off state is held before it may change, to prevent rapid cycling.",
-            "averaging_window_seconds": "Window over which excess power is averaged."
+            "averaging_window_seconds": "Window over which excess power is averaged.",
+            "is_battery": "Switch on for a charger without a car battery sensor, or a second home battery. The home battery never discharges for it. An appliance with a car battery sensor counts as one already."
           }
         },
         "reconfigure_basic": {
@@ -164,7 +166,8 @@
             "ev_soc_sensor": "Car battery (SoC) sensor",
             "ev_car_sensor": "Connected car sensor",
             "hysteresis_on_off_seconds": "On/off hysteresis (seconds)",
-            "averaging_window_seconds": "Averaging window (seconds)"
+            "averaging_window_seconds": "Averaging window (seconds)",
+            "is_battery": "This appliance is a battery"
           },
           "data_description": {
             "priority": "Lower numbers run first when surplus is limited.",
@@ -179,7 +182,8 @@
             "ev_soc_sensor": "Optional. State-of-charge sensor (%) of the car this charger serves. Setting it makes the appliance an EV charger: while the car is plugged in (connected sensor on) and its SoC is below the 'Force charge below' threshold, it charges from the grid as in the Always on mode (peak protection still applies). An unknown/unavailable SoC never forces.",
             "ev_car_sensor": "Optional, for a charger that serves several cars. An entity whose state is the name of the car that is plugged in (a template sensor or an input_select). EMS shows the name with the appliance's status and treats a change of name as another car: what it learnt about the previous car (the held state of charge, how far it charges under its setpoint) is dropped, also when the charger never reported \"not connected\" in between.",
             "hysteresis_on_off_seconds": "Minimum time an on/off state is held before it may change, to prevent rapid cycling.",
-            "averaging_window_seconds": "Window over which excess power is averaged."
+            "averaging_window_seconds": "Window over which excess power is averaged.",
+            "is_battery": "Switch on for a charger without a car battery sensor, or a second home battery. The home battery never discharges for it. An appliance with a car battery sensor counts as one already."
           }
         },
         "remove": {
@@ -196,6 +200,98 @@
         "reconfigure_not_supported": "Reconfiguration is not supported.",
         "subentry_removed": "Appliance removed.",
         "remove_failed": "Could not remove the appliance."
+      }
+    },
+    "battery": {
+      "initiate_flow": {
+        "user": "Add home battery",
+        "reconfigure": "Reconfigure home battery"
+      },
+      "entry_type": "Home battery",
+      "step": {
+        "user": {
+          "title": "Add home battery",
+          "description": "A new battery starts in the mode Unmanaged: EMS counts with it but does not drive it, and its status shows what EMS would do. Choose another mode when that looks right.",
+          "data": {
+            "name": "Name",
+            "priority": "Priority",
+            "soc_sensor": "State of charge sensor",
+            "charge_power_sensor": "Charge power sensor",
+            "discharge_power_sensor": "Discharge power sensor",
+            "power_entity": "Power setpoint",
+            "direction_entity": "Direction select",
+            "control_entity": "Operating mode select",
+            "capacity_kwh": "Capacity (kWh)",
+            "max_charge_w": "Maximum charge power (W)",
+            "max_discharge_w": "Maximum discharge power (W)",
+            "floor_soc": "Discharge floor of the device (%)",
+            "full_soc": "Charge limit of the device (%)"
+          },
+          "data_description": {
+            "priority": "Above its reserve the battery takes the sun in this order with the appliances: lower numbers first. Below the reserve it always comes first.",
+            "soc_sensor": "The battery's state of charge in percent.",
+            "charge_power_sensor": "What the battery is charging with (W). Without a discharge sensor below it is taken to be signed: positive charging, negative discharging.",
+            "discharge_power_sensor": "Optional. What the battery is discharging with (W), for a device that reports the two directions apart.",
+            "power_entity": "The number entity that sets the battery's power in watts. Its own minimum, maximum and step are used. Without a direction select it is taken to be signed: negative discharges.",
+            "direction_entity": "Optional. The select that says whether the power setpoint charges or discharges. The next step asks which option is which.",
+            "control_entity": "Optional. The battery's operating-mode select. EMS switches it to the option that obeys the power setpoint (asked in the next step) before it writes.",
+            "capacity_kwh": "Optional. Used for the reserve in kWh and for leaving room for the sun.",
+            "max_charge_w": "Optional. Lower than the power entity's own maximum, to charge with less.",
+            "max_discharge_w": "Optional. Lower than the power entity's own maximum: for example 800 W on an ordinary socket.",
+            "floor_soc": "The state of charge the device itself never discharges below. What lies between it and the reserve is what a peak can draw on.",
+            "full_soc": "The state of charge at which the device stops charging."
+          }
+        },
+        "reconfigure": {
+          "title": "Reconfigure home battery",
+          "data": {
+            "name": "Name",
+            "priority": "Priority",
+            "soc_sensor": "State of charge sensor",
+            "charge_power_sensor": "Charge power sensor",
+            "discharge_power_sensor": "Discharge power sensor",
+            "power_entity": "Power setpoint",
+            "direction_entity": "Direction select",
+            "control_entity": "Operating mode select",
+            "capacity_kwh": "Capacity (kWh)",
+            "max_charge_w": "Maximum charge power (W)",
+            "max_discharge_w": "Maximum discharge power (W)",
+            "floor_soc": "Discharge floor of the device (%)",
+            "full_soc": "Charge limit of the device (%)"
+          },
+          "data_description": {
+            "priority": "Above its reserve the battery takes the sun in this order with the appliances: lower numbers first. Below the reserve it always comes first.",
+            "soc_sensor": "The battery's state of charge in percent.",
+            "charge_power_sensor": "What the battery is charging with (W). Without a discharge sensor below it is taken to be signed: positive charging, negative discharging.",
+            "discharge_power_sensor": "Optional. What the battery is discharging with (W), for a device that reports the two directions apart.",
+            "power_entity": "The number entity that sets the battery's power in watts. Its own minimum, maximum and step are used. Without a direction select it is taken to be signed: negative discharges.",
+            "direction_entity": "Optional. The select that says whether the power setpoint charges or discharges. The next step asks which option is which.",
+            "control_entity": "Optional. The battery's operating-mode select. EMS switches it to the option that obeys the power setpoint (asked in the next step) before it writes.",
+            "capacity_kwh": "Optional. Used for the reserve in kWh and for leaving room for the sun.",
+            "max_charge_w": "Optional. Lower than the power entity's own maximum, to charge with less.",
+            "max_discharge_w": "Optional. Lower than the power entity's own maximum: for example 800 W on an ordinary socket.",
+            "floor_soc": "The state of charge the device itself never discharges below. What lies between it and the reserve is what a peak can draw on.",
+            "full_soc": "The state of charge at which the device stops charging."
+          }
+        },
+        "device": {
+          "title": "Options of the battery",
+          "description": "Which option of the battery's own selects means what.",
+          "data": {
+            "direction_charge": "Direction: charging",
+            "direction_discharge": "Direction: discharging",
+            "control_option": "Operating mode that obeys the setpoint"
+          },
+          "data_description": {
+            "direction_charge": "The option of the direction select that makes the battery charge.",
+            "direction_discharge": "The option of the direction select that makes the battery discharge.",
+            "control_option": "The option of the operating-mode select in which the battery follows the power setpoint (third-party or external control)."
+          }
+        }
+      },
+      "abort": {
+        "single_battery": "A home battery is already configured. One battery is supported.",
+        "reconfigure_successful": "Home battery updated."
       }
     }
   },
@@ -223,6 +319,10 @@
     "write_failed": {
       "title": "Commands to {appliance} are failing",
       "description": "The last {count} commands EMS sent to {appliance} (its switch or its ampere setpoint) failed, so the appliance may not be doing what EMS decided.\n\nCheck that the appliance is reachable and see the Home Assistant log for the error. This issue clears by itself once a command succeeds."
+    },
+    "battery_not_followed": {
+      "title": "{battery} does not do what EMS asked",
+      "description": "EMS set {battery} to {expected} W (positive charges, negative discharges), but it does {actual} W. EMS's surplus and peak figures may be off as long as this lasts.\n\nCheck whether the battery is still in the operating mode that obeys the setpoint, and whether a feature of its own app (backup reserve, fast charging, a schedule) has taken over. This issue clears by itself once the battery follows again."
     }
   },
   "entity": {
@@ -297,6 +397,29 @@
       },
       "peak_ceiling": {
         "name": "Room Under Month Peak"
+      },
+      "battery_status": {
+        "name": "Status",
+        "state": {
+          "unmanaged": "Unmanaged",
+          "unavailable": "Unavailable",
+          "held": "Stopped – EMS is not controlling",
+          "peak": "Discharging – quarter-hour peak",
+          "restoring": "Charging – restoring the reserve",
+          "reserve_wait": "Under the reserve – waiting for off-peak",
+          "charging_solar": "Charging – solar surplus",
+          "charging_grid": "Charging – from the grid",
+          "charging_once": "Charging – charging once",
+          "discharging": "Discharging – for the house",
+          "full": "Full",
+          "at_reserve": "At the reserve – kept for a peak",
+          "room_for_sun": "Waiting – room left for the sun",
+          "idle": "Idle",
+          "switch_delay": "Waiting – before changing direction"
+        }
+      },
+      "battery_expected_sun": {
+        "name": "Expected sun for the battery"
       }
     },
     "binary_sensor": {
@@ -371,6 +494,23 @@
             "name": "Started at"
           }
         }
+      },
+      "battery_mode": {
+        "name": "Mode",
+        "state": {
+          "partial_solar": "Partial solar",
+          "full_solar": "Solar only",
+          "off_peak": "Off-peak from the grid",
+          "forced": "Always from the grid",
+          "unmanaged": "Unmanaged"
+        }
+      },
+      "battery_room_for_sun": {
+        "name": "Leave room for the sun",
+        "state": {
+          "off": "Off",
+          "on": "On"
+        }
       }
     },
     "number": {
@@ -382,6 +522,9 @@
       },
       "charge_once_hours": {
         "name": "Charge once for at most"
+      },
+      "battery_reserve_soc": {
+        "name": "Peak reserve"
       }
     }
   }

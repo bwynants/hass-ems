@@ -11,9 +11,10 @@ from .const import (
     DOMAIN, CONF_NAME, CONF_EV_SOC_SENSOR, CONF_FORCE_CHARGE_BELOW_SOC,
     DEFAULT_FORCE_CHARGE_BELOW_SOC,
     CONF_CHARGE_ONCE_SOC, CONF_CHARGE_ONCE_HOURS,
-    get_appliances,
+    CONF_BATTERY_RESERVE_SOC,
+    get_appliances, get_battery,
 )
-from .ems_core import charge_once
+from .ems_core import battery, charge_once
 from .entity import EMSApplianceEntity
 from .coordinator import SolarApplianceCoordinator
 
@@ -32,6 +33,16 @@ async def async_setup_entry(hass, entry: ConfigEntry, async_add_entities):
                 ChargeOnceSocNumber(coordinator, app),
             ]
         async_add_entities(entities, config_subentry_id=app["subentry_id"])
+    batt = get_battery(entry)
+    if batt is not None:
+        async_add_entities(
+            [
+                BatteryReserveSocNumber(coordinator, batt),
+                ChargeOnceHoursNumber(coordinator, batt),
+                ChargeOnceSocNumber(coordinator, batt),
+            ],
+            config_subentry_id=batt["subentry_id"],
+        )
 
 
 class EVForceChargeBelowSocNumber(EMSApplianceEntity, NumberEntity):
@@ -137,3 +148,25 @@ class ChargeOnceHoursNumber(_ChargeOnceNumber):
     _attr_native_unit_of_measurement = UnitOfTime.HOURS
     _attr_mode = NumberMode.BOX
     _attr_icon = "mdi:timer-outline"
+
+
+class BatteryReserveSocNumber(_ChargeOnceNumber):
+    """The state of charge (%) the home battery keeps for a quarter-hour peak.
+
+    Below it the battery only discharges for a peak, and is charged back up
+    to it before anything else.
+    """
+
+    _conf_key = CONF_BATTERY_RESERVE_SOC
+    _default = battery.DEFAULT_RESERVE_SOC
+    _attr_translation_key = "battery_reserve_soc"
+    _attr_native_min_value = 0
+    _attr_native_max_value = 100
+    _attr_native_step = 1
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_mode = NumberMode.SLIDER
+    _attr_icon = "mdi:battery-lock"
+
+    def __init__(self, coordinator: SolarApplianceCoordinator, batt):
+        super().__init__(coordinator, batt)
+        self._attr_unique_id = f"{DOMAIN}_{self._appliance_id}_battery_reserve_soc"
