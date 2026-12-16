@@ -50,14 +50,38 @@ RESTORE_HYSTERESIS_SOC = 3.0
 # Having discharged down to the reserve (or the floor), the battery
 # discharges again only this far (%) above it.
 RESUME_HYSTERESIS_SOC = 2.0
-# A setpoint is written only when it differs this much (W) from the one in
-# force. Going to zero and a peak discharge are always written.
+# A setpoint is written only when it differs this much from the one in
+# force: WRITE_DEADBAND_W, or WRITE_DEADBAND_SHARE of it when that is more.
+# Going to zero and a peak discharge are always written.
 WRITE_DEADBAND_W = 50.0
+WRITE_DEADBAND_SHARE = 0.03
+# A setpoint that follows the sun or the house goes up at most once per this
+# many seconds; it comes down every cycle. Fewer writes, and a battery that
+# does more than it should is corrected at once.
+WRITE_UP_SECONDS = 20
+# A setpoint that follows the sun or the house moves this share of the way
+# to what is wanted per write, so a reading that lags the battery (its own
+# meter is polled more slowly than the grid's) cannot make it swing. A step
+# smaller than SMOOTH_FULL_STEP_W is taken whole.
+SMOOTHING = 0.5
+SMOOTH_FULL_STEP_W = 300.0
 # Below this (W) a charge or discharge is not worth starting.
 MIN_POWER_W = 30.0
-# Seconds between a change from charging to discharging or back. A peak
-# discharge does not wait for it.
+# Seconds the battery stays at 0 W after it last charged before it may
+# discharge, and the other way round. A peak discharge does not wait.
 DIRECTION_SECONDS = 60
+# For this long (s) after a write, and whenever the measured power is
+# within FOLLOW_TOLERANCE of the setpoint, the setpoint is counted as what
+# the battery does: its own meter lags, and may read the DC side, where the
+# conversion losses make it read a few percent off the grid side.
+SETTLE_SECONDS = 20
+FOLLOW_TOLERANCE_W = 150.0
+FOLLOW_TOLERANCE_SHARE = 0.15
+# Charging from the grid takes what is free under the quarter-hour limit
+# now, plus at most this much (W): the appliances after the battery need a
+# minute or so to make room, and until they have, the house is over the
+# limit by no more than this.
+GRID_RAMP_W = 800.0
 # The setpoint in force is written again this often, changed or not: the
 # device keeps no watchdog, and one that restarted has forgotten it.
 REWRITE_SECONDS = 300
@@ -160,6 +184,8 @@ class BatteryContext:
     surplus_w: float
     # What the managed appliances ahead of the battery in priority draw (W).
     ahead_w: float = 0.0
+    # What the managed appliances after it draw (W).
+    after_w: float = 0.0
     # What the managed appliances the battery may feed draw (W): those that
     # are not themselves a battery.
     feedable_w: float = 0.0
@@ -183,8 +209,10 @@ class BatteryState:
     # The setpoint in force (W, signed); None when none was written yet.
     power_w: float | None = None
     written_at: datetime | None = None
-    # When the direction (charging / discharging) last changed.
-    direction_at: datetime | None = None
+    # The direction it last charged (+1) or discharged (-1) in, and the last
+    # cycle it did (see DIRECTION_SECONDS).
+    last_sign: int = 0
+    active_at: datetime | None = None
     # The reserve is being restored from the grid (see RESTORE_HYSTERESIS_SOC).
     restoring: bool = False
     # Discharged down to the reserve: no discharge until it is well above.
@@ -248,18 +276,40 @@ class BatteryDecision:
     would_reason: str | None = None
 
 
+def _follows(state: BatteryState, net_w: float, now: datetime) -> bool:
+    """Whether the battery is taken to do what it was last told."""
+    power = state.power_w
+    if power is None:
+        return False
+    if state.written_at is not None and now - state.written_at < timedelta(seconds=SETTLE_SECONDS):
+        return True
+    return abs(net_w - power) <= max(FOLLOW_TOLERANCE_W, FOLLOW_TOLERANCE_SHARE * abs(power))
+
+
 def readings(batt: BatteryInput, state: BatteryState, now: datetime) -> tuple[float, float]:
     """The battery's charge and discharge power (W) to count with.
 
-    The real readings where there are any; held for a short dropout. Past
-    that the worst case for the appliances is assumed: no charging (so what
-    it takes counts as house load), and a discharge as large as the last one
+    Where the battery does what it was told, the setpoint: right after a
+    write its own meter still shows the old power (it is read less often
+    than the grid's), and a meter on the DC side reads a few percent off
+    what the battery takes from the grid. Taken at its word the error would
+    feed back into the next setpoint and make it swing or drift. Where it
+    clearly does something else (tapering off near full, another mode), the
+    measured power.
+
+    Over a short dropout of the readings the last ones are held. Past that
+    the worst case for the appliances is assumed: no charging (so what it
+    takes counts as house load), and a discharge as large as the last one
     seen or commanded (so none of it is taken for surplus).
     """
     if batt.charge_w is not None and batt.discharge_w is not None:
         state.seen_at = now
         state.seen_charge_w = max(0.0, batt.charge_w)
         state.seen_discharge_w = max(0.0, batt.discharge_w)
+        if batt.mode != MODE_UNMANAGED and _follows(
+            state, state.seen_charge_w - state.seen_discharge_w, now
+        ):
+            return max(0.0, state.power_w), max(0.0, -state.power_w)
         return state.seen_charge_w, state.seen_discharge_w
     if state.seen_at is not None and (
         now - state.seen_at <= timedelta(seconds=READING_HOLD_SECONDS)
@@ -320,6 +370,33 @@ def _quantise(value: float, step: float) -> float:
     return int(value / step + 1e-9) * step
 
 
+def _sign(value: float | None) -> int:
+    return 0 if not value else (1 if value > 0 else -1)
+
+
+# Reasons whose setpoint is not smoothed: they are not following the sun or
+# the house, but stop or answer something that cannot wait.
+_IMMEDIATE = {
+    REASON_HELD, REASON_PEAK, REASON_FULL, REASON_AT_RESERVE, REASON_ROOM_FOR_SUN,
+    REASON_RESERVE_WAIT, REASON_SWITCH_DELAY,
+}
+
+
+def _smooth(batt: BatteryInput, state: BatteryState, target: float, reason: str) -> float:
+    """Move a following setpoint part of the way (see SMOOTHING)."""
+    previous = state.power_w
+    if reason in _IMMEDIATE or previous is None:
+        return target
+    delta = target - previous
+    if abs(delta) <= SMOOTH_FULL_STEP_W:
+        return target
+    value = previous + SMOOTHING * delta
+    if (previous and _sign(value) != _sign(previous)) or abs(value) < MIN_POWER_W:
+        # Past zero: stop first.
+        return 0.0
+    return _sign(value) * _quantise(abs(value), batt.step_w)
+
+
 def _wanted(batt: BatteryInput, state: BatteryState, ctx: BatteryContext) -> tuple[float, str, bool]:
     """The power the rules ask for (signed W), why, and whether it comes first."""
     soc = batt.soc
@@ -364,10 +441,14 @@ def _wanted(batt: BatteryInput, state: BatteryState, ctx: BatteryContext) -> tup
     # Not while the house is over the limit: charging would add to the peak.
     if can_charge and ctx.peak_need_w <= 0:
         if grid_charge:
-            charge = (
-                batt.max_charge_w if ctx.ceiling_w is None
-                else solar_room + ctx.ceiling_w
-            )
+            if ctx.ceiling_w is None:
+                charge = batt.max_charge_w
+            else:
+                # Its room under the limit, but no more than is free right
+                # now plus a step: the appliances it comes before are cut on
+                # a plan that takes a minute or so (see GRID_RAMP_W).
+                free_now = ctx.surplus_w + ctx.ceiling_w - ctx.ahead_w - ctx.after_w
+                charge = min(solar_room + ctx.ceiling_w, max(free_now, 0.0) + GRID_RAMP_W)
         else:
             charge = solar_room
             if mode == MODE_PARTIAL_SOLAR and batt.min_w > 0 and (
@@ -411,23 +492,38 @@ def _wanted(batt: BatteryInput, state: BatteryState, ctx: BatteryContext) -> tup
 def _gate(batt: BatteryInput, state: BatteryState, target: float, reason: str,
           now: datetime) -> tuple[float, bool, str]:
     """The setpoint in force after the write rules, and whether to write it."""
+    # Too soon to turn round: it stays at 0 W until it has not charged (or
+    # discharged) for DIRECTION_SECONDS. Counted from the last cycle it did,
+    # not from the last write, so a passing cloud cannot flip it back and
+    # forth.
+    sign = _sign(target)
+    if sign and state.last_sign and sign != state.last_sign and reason != REASON_PEAK and (
+        state.active_at is not None
+        and now - state.active_at < timedelta(seconds=DIRECTION_SECONDS)
+    ):
+        target, reason = 0.0, REASON_SWITCH_DELAY
+    else:
+        target = _smooth(batt, state, target, reason)
     previous = state.power_w
     if previous is None:
         return target, True, reason
-    flips = (target > 0 > previous) or (target < 0 < previous)
-    if flips and reason != REASON_PEAK and state.direction_at is not None and (
-        now - state.direction_at < timedelta(seconds=DIRECTION_SECONDS)
-    ):
-        # Too soon to turn round: stop first, turn later.
-        target, reason = 0.0, REASON_SWITCH_DELAY
     if target == previous:
         due = state.written_at is None or (
             now - state.written_at >= timedelta(seconds=REWRITE_SECONDS)
         )
         return target, due, reason
-    always = target == 0.0 or previous == 0.0 or flips or reason == REASON_PEAK
-    if not always and abs(target - previous) < WRITE_DEADBAND_W:
-        return previous, False, reason
+    urgent = (
+        target == 0.0 or previous == 0.0 or _sign(target) != _sign(previous)
+        or reason in (REASON_PEAK, REASON_HELD)
+    )
+    if not urgent:
+        if abs(target - previous) < max(WRITE_DEADBAND_W, WRITE_DEADBAND_SHARE * abs(previous)):
+            return previous, False, reason
+        # Up at most once per WRITE_UP_SECONDS; down at once.
+        if abs(target) > abs(previous) and state.written_at is not None and (
+            now - state.written_at < timedelta(seconds=WRITE_UP_SECONDS)
+        ):
+            return previous, False, reason
     return target, True, reason
 
 
@@ -462,6 +558,13 @@ def decide(batt: BatteryInput, state: BatteryState, ctx: BatteryContext,
             batt.uid, REASON_UNAVAILABLE, batt.mode, power_w=state.power_w,
             claim_w=max(0.0, state.power_w or 0.0), first=True,
         )
+    elif batt.charge_w is None or batt.discharge_w is None:
+        # What it does cannot be read: a new setpoint would rest on a guess,
+        # and the next one on the error of that. What it was told stands.
+        return BatteryDecision(
+            batt.uid, REASON_UNAVAILABLE, batt.mode, power_w=state.power_w,
+            claim_w=max(0.0, state.power_w or 0.0), first=True,
+        )
     else:
         target, reason, first = _wanted(batt, state, ctx)
 
@@ -473,11 +576,11 @@ def decide(batt: BatteryInput, state: BatteryState, ctx: BatteryContext,
         )
     power, write, reason = _gate(batt, state, target, reason, now)
     if write:
-        previous = state.power_w
-        if previous is None or (power > 0) != (previous > 0) or (power < 0) != (previous < 0):
-            state.direction_at = now
         state.power_w = power
         state.written_at = now
+    if power:
+        state.last_sign = _sign(power)
+        state.active_at = now
 
     claim = max(0.0, power)
     if claim > 0 and state.seen_at is not None and state.seen_charge_w < claim - TAPER_MARGIN_W:

@@ -230,7 +230,7 @@
           "data_description": {
             "priority": "Above its reserve the battery takes the sun in this order with the appliances: lower numbers first. Below the reserve it always comes first.",
             "soc_sensor": "The battery's state of charge in percent.",
-            "charge_power_sensor": "What the battery is charging with (W). Without a discharge sensor below it is taken to be signed: positive charging, negative discharging.",
+            "charge_power_sensor": "What the battery is charging with (W), preferably at its grid connection (AC side). Without a discharge sensor below it is taken to be signed: positive charging, negative discharging.",
             "discharge_power_sensor": "Optional. What the battery is discharging with (W), for a device that reports the two directions apart.",
             "power_entity": "The number entity that sets the battery's power in watts. Its own minimum, maximum and step are used. Without a direction select it is taken to be signed: negative discharges.",
             "direction_entity": "Optional. The select that says whether the power setpoint charges or discharges. The next step asks which option is which.",
@@ -262,7 +262,7 @@
           "data_description": {
             "priority": "Above its reserve the battery takes the sun in this order with the appliances: lower numbers first. Below the reserve it always comes first.",
             "soc_sensor": "The battery's state of charge in percent.",
-            "charge_power_sensor": "What the battery is charging with (W). Without a discharge sensor below it is taken to be signed: positive charging, negative discharging.",
+            "charge_power_sensor": "What the battery is charging with (W), preferably at its grid connection (AC side). Without a discharge sensor below it is taken to be signed: positive charging, negative discharging.",
             "discharge_power_sensor": "Optional. What the battery is discharging with (W), for a device that reports the two directions apart.",
             "power_entity": "The number entity that sets the battery's power in watts. Its own minimum, maximum and step are used. Without a direction select it is taken to be signed: negative discharges.",
             "direction_entity": "Optional. The select that says whether the power setpoint charges or discharges. The next step asks which option is which.",

@@ -17,7 +17,7 @@ EMS drives the battery itself: every control cycle (10 seconds) it works out the
 | | |
 |---|---|
 | A state of charge sensor (%) | Required |
-| A power sensor (W) | Required. One signed sensor (positive charging), or one for charging and one for discharging |
+| A power sensor (W) | Required. One signed sensor (positive charging), or one for charging and one for discharging. Preferably what the battery takes from and gives to the grid (the AC side): see [Which power sensor](#which-power-sensor) |
 | A number entity for the power (W) | Required. Signed (negative discharges), or with a separate select for the direction |
 | A select for the operating mode | Optional. For a battery that only obeys the setpoint in one of its modes |
 
@@ -43,13 +43,13 @@ Open the integration, **Add home battery**:
 | Maximum charge power (W) | ❌ | Lower than the setpoint entity's maximum |
 | Maximum discharge power (W) | ❌ | Lower than the setpoint entity's maximum: 800 W on an ordinary socket, for example |
 | Discharge floor of the device (%) | ❌ | The state of charge the device itself never goes below (default 5) |
-| Charge limit of the device (%) | ❌ | The state of charge at which it stops charging (default 100) |
+| Charge limit of the device (%) | ❌ | The state of charge at which it stops charging (default 100). Set it to the charge limit in the battery's own app: with a higher value here, a battery that stops at its own limit is reported as not doing what EMS asked |
 
 With a direction or an operating-mode select, a second step asks which of its options means what. The options are read from the entity.
 
 Then:
 
-1. Leave the mode on **Unmanaged** for a day. The status sensor's `would_power` and `would_reason` attributes, and the [card](dashboard-card.md), show what EMS would do.
+1. Leave the mode on **Unmanaged** for a day. The status sensor's `would_power` and `would_reason` attributes, and the [card](dashboard-card.md), show what EMS would do. Meanwhile the battery runs in its own mode: in a self-consumption mode with its own meter it also discharges into a car that is charging, which EMS cannot stop. Keep this phase short, or put the battery in a mode that does not discharge.
 2. Set the **Peak reserve**.
 3. Choose a mode.
 
@@ -72,6 +72,7 @@ The **Peak reserve** (default 20 %) is what the battery keeps for a quarter-hour
 - **Below it the battery comes first**, whatever its priority: it takes the sun before any appliance.
 - **It is restored from the grid** in the cheap tariff period, up to the reserve and no further. On a single tariff it is restored at any time. Restoring starts 3 % under the reserve, so charging and discharging do not alternate at the boundary.
 - **Restoring comes before the appliances.** What the battery charges counts as house load, so a car on grid power is throttled to make room. Only when the house alone fills the quarter-hour limit does the battery charge less.
+- **It grows into that room.** A car's setpoint follows a load that stays after about a minute and a half. So the battery takes what is free under the limit right now plus 800 W (`GRID_RAMP_W`), and more as the car comes down. Until it has, the house is over the limit by no more than those 800 W; a car already at its minimum is then shed as usual. The same holds for charging from the grid in `off_peak` and `forced`.
 - **What a peak can draw on** is the reserve less the device's discharge floor. With a 7 kWh battery, a reserve of 30 % and a floor of 10 %, that is 1.4 kWh: 24 minutes at 3.5 kW.
 
 ### Charging
@@ -114,10 +115,22 @@ See [Peak protection](peak-protection.md) for the limits.
 
 ### The setpoint
 
-- It is written when it differs 50 W or more from the one in force. Going to 0 W and a peak discharge are written at once.
-- Between charging and discharging the battery is at 0 W for 60 seconds. A peak discharge does not wait.
+- **It moves half way.** A setpoint that follows the sun or the house moves half the way to what is wanted at each write; a step under 300 W is taken whole. The battery's own meter is read less often than the grid meter, and without this a reading that lags would make the battery swing between nothing and full power.
+- **Down at once, up at most every 20 seconds.** Less power is written in the next cycle; more power waits until 20 seconds after the last write.
+- **Small changes are not written:** under 50 W, or 3 % of the setpoint when that is more. Going to 0 W, a peak discharge and a stop because EMS is not controlling are written at once.
+- **Between charging and discharging it is at 0 W for 60 seconds**, counted from the last moment it charged (or discharged). A passing cloud therefore makes it change direction at most once a minute. A peak discharge does not wait.
+- **While its power cannot be read**, nothing new is written: what it was last told stands.
 - It is written again every 5 minutes, changed or not.
 - A battery that takes less than it was offered for 30 seconds (nearly full) hands the rest on to the appliances after it.
+
+### Which power sensor
+
+What EMS needs to know is how much the battery adds to or takes off the grid reading. A sensor on the battery's DC side reads a few percent off that, because of the conversion losses.
+
+- **While the battery does what it was told** (its measured power within 15 %, or 150 W, of the setpoint, and always in the 20 seconds after a write), EMS counts the setpoint rather than the measurement. A lagging meter and a DC-side meter therefore do not throw the setpoint off.
+- **When it clearly does something else** (tapering off near full, another mode), the measurement is counted.
+
+Where the integration offers both, still pick the sensor for the AC side (what the battery takes from or gives to the house): it is what the check on [whether the battery follows](#repairs) compares with.
 
 ## The solar forecast
 

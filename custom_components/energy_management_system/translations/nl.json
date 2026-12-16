@@ -230,7 +230,7 @@
           "data_description": {
             "priority": "Boven de reserve neemt de batterij de zon in deze volgorde met de toestellen: lagere nummers eerst. Onder de reserve gaat ze altijd voor.",
             "soc_sensor": "De laadtoestand van de batterij in procent.",
-            "charge_power_sensor": "Waarmee de batterij laadt (W). Zonder sensor voor het ontlaadvermogen hieronder geldt hij als getekend: positief laden, negatief ontladen.",
+            "charge_power_sensor": "Waarmee de batterij laadt (W), bij voorkeur aan haar netaansluiting (AC-zijde). Zonder sensor voor het ontlaadvermogen hieronder geldt hij als getekend: positief laden, negatief ontladen.",
             "discharge_power_sensor": "Optioneel. Waarmee de batterij ontlaadt (W), voor een toestel dat de twee richtingen apart meldt.",
             "power_entity": "De number-entiteit die het vermogen van de batterij in watt instelt. Haar eigen minimum, maximum en stap worden gebruikt. Zonder keuze voor de richting geldt ze als getekend: negatief ontlaadt.",
             "direction_entity": "Optioneel. De keuze-entiteit die zegt of het vermogen laadt of ontlaadt. De volgende stap vraagt welke optie wat is.",
@@ -262,7 +262,7 @@
           "data_description": {
             "priority": "Boven de reserve neemt de batterij de zon in deze volgorde met de toestellen: lagere nummers eerst. Onder de reserve gaat ze altijd voor.",
             "soc_sensor": "De laadtoestand van de batterij in procent.",
-            "charge_power_sensor": "Waarmee de batterij laadt (W). Zonder sensor voor het ontlaadvermogen hieronder geldt hij als getekend: positief laden, negatief ontladen.",
+            "charge_power_sensor": "Waarmee de batterij laadt (W), bij voorkeur aan haar netaansluiting (AC-zijde). Zonder sensor voor het ontlaadvermogen hieronder geldt hij als getekend: positief laden, negatief ontladen.",
             "discharge_power_sensor": "Optioneel. Waarmee de batterij ontlaadt (W), voor een toestel dat de twee richtingen apart meldt.",
             "power_entity": "De number-entiteit die het vermogen van de batterij in watt instelt. Haar eigen minimum, maximum en stap worden gebruikt. Zonder keuze voor de richting geldt ze als getekend: negatief ontlaadt.",
             "direction_entity": "Optioneel. De keuze-entiteit die zegt of het vermogen laadt of ontlaadt. De volgende stap vraagt welke optie wat is.",

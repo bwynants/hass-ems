@@ -1004,13 +1004,15 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             if plan["active"]:
                 batt.grid_soc_limit = limit
 
-        ahead_w = feedable_w = 0.0
+        ahead_w = after_w = feedable_w = 0.0
         for app in inputs:
             if app.mode == MODE_UNMANAGED or not app.entity_on:
                 continue
             draw_w = ems_core.actual_amps(app) * voltage
             if app.priority < batt.priority:
                 ahead_w += draw_w
+            else:
+                after_w += draw_w
             conf = raw_by_uid.get(app.uid) or {}
             if not (conf.get(CONF_EV_SOC_SENSOR) or conf.get(CONF_IS_BATTERY)):
                 feedable_w += draw_w
@@ -1022,6 +1024,7 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         ctx = battery.BatteryContext(
             surplus_w=gross_amps * voltage,
             ahead_w=ahead_w,
+            after_w=after_w,
             feedable_w=feedable_w,
             ceiling_w=ceiling,
             off_peak=bool(energy.off_peak and self.dual_tariff),

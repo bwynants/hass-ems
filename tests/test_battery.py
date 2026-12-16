@@ -107,7 +107,7 @@ def test_discharges_again_only_well_above_the_reserve():
     d, _ = run(batt(soc=21.0), ctx(-900.0), state)
     assert d.power_w == 0.0
     d, _ = run(batt(soc=22.0), ctx(-900.0), state)
-    assert d.power_w == -900.0
+    assert d.power_w < 0
 
 
 def test_discharge_is_capped_at_its_maximum():
@@ -274,9 +274,35 @@ def test_changing_direction_stops_first():
     state = BatteryState()
     run(batt(), ctx(1800.0), state)
     d, _ = run(batt(), ctx(-900.0), state, NOW + timedelta(seconds=10))
+    assert (d.power_w, d.write) == (0.0, True)
+    d, _ = run(batt(), ctx(-900.0), state, NOW + timedelta(seconds=20))
     assert (d.power_w, d.reason) == (0.0, battery.REASON_SWITCH_DELAY)
     d, _ = run(batt(), ctx(-900.0), state, NOW + timedelta(seconds=80))
-    assert d.power_w == -900.0
+    assert d.power_w < 0
+
+
+def test_a_passing_cloud_does_not_flip_it_back_and_forth():
+    """The surplus swings between +1500 and -800 W every 20 s: the battery
+    may change direction at most once a minute."""
+    state = BatteryState()
+    powers = []
+    for i in range(30):
+        surplus = 1500.0 if (i // 2) % 2 == 0 else -800.0
+        d, _ = run(batt(), ctx(surplus), state, NOW + timedelta(seconds=10 * i))
+        powers.append(d.power_w)
+    signs = [p > 0 for p in powers if p] 
+    flips = sum(1 for a, b in zip(signs, signs[1:]) if a != b)
+    assert flips <= 300 // battery.DIRECTION_SECONDS
+
+
+def test_the_direction_delay_counts_from_when_it_last_ran():
+    state = BatteryState()
+    run(batt(), ctx(200.0), state)
+    for second in (10, 20, 30, 40, 50):
+        d, _ = run(batt(), ctx(-200.0), state, NOW + timedelta(seconds=second))
+    assert d.power_w == 0.0
+    d, _ = run(batt(), ctx(-200.0), state, NOW + timedelta(seconds=60))
+    assert d.power_w == -200.0
 
 
 def test_the_setpoint_is_written_again_after_a_while():
@@ -387,3 +413,114 @@ def test_state_survives_a_restart():
     assert (again.restoring, again.at_reserve, again.quarter, again.discharged_ws) == (
         True, True, 9, 1200.0)
     assert BatteryState.from_dict(None).power_w is None
+
+
+# ---- following the sun and the house: steady, without swinging -------------
+
+def _loop(real_w, cycles, *, lag=0, efficiency=1.0, start=0.0):
+    """Close the loop: the battery does what it is told (at its grid side),
+    its own meter lags ``lag`` cycles and reads ``efficiency`` of that power
+    when charging (1 / efficiency when discharging). The grid meter is exact.
+    Returns the setpoints, one per cycle."""
+    state = BatteryState()
+    actual = [start] * (lag + 1)
+    powers = []
+    for i in range(cycles):
+        now = NOW + timedelta(seconds=10 * i)
+        seen = actual[-1 - lag]
+        charge = max(0.0, seen) * efficiency
+        discharge = max(0.0, -seen) / efficiency
+        grid = -real_w + actual[-1]
+        # What the shell hands the core: the grid with the battery taken out.
+        b = batt(charge_w=charge, discharge_w=discharge)
+        counted_charge, counted_discharge = readings(b, state, now)
+        surplus = -(grid + counted_discharge - counted_charge)
+        d = decide(b, state, ctx(surplus), now)
+        actual.append(d.power_w)
+        powers.append(d.power_w)
+    return powers
+
+
+@pytest.mark.parametrize("lag", [0, 1, 2])
+def test_a_lagging_battery_meter_does_not_make_it_swing(lag):
+    powers = _loop(2000.0, 40, lag=lag)
+    assert powers[-6:] == [2000.0] * 6
+    # No swing to zero on the way.
+    assert all(p > 0 for p in powers)
+
+
+@pytest.mark.parametrize("real", [2000.0, -1000.0])
+def test_a_meter_on_the_dc_side_does_not_leave_an_offset(real):
+    powers = _loop(real, 40, efficiency=0.93)
+    assert powers[-1] == pytest.approx(real, abs=battery.WRITE_DEADBAND_W)
+
+
+def test_a_battery_that_tapers_off_is_counted_as_it_measures():
+    """Commanded 3000 W, it takes 900 W: that is not following, so the 900 W
+    measured is what is counted."""
+    state = BatteryState(power_w=3000.0, written_at=NOW - timedelta(seconds=60))
+    assert readings(batt(charge_w=900.0), state, NOW) == (900.0, 0.0)
+
+
+def test_right_after_a_write_the_setpoint_is_counted():
+    state = BatteryState(power_w=2000.0, written_at=NOW - timedelta(seconds=10))
+    assert readings(batt(charge_w=0.0), state, NOW) == (2000.0, 0.0)
+
+
+def test_nothing_new_is_written_while_its_power_cannot_be_read():
+    state = BatteryState(power_w=1500.0, written_at=NOW - timedelta(seconds=60))
+    b = batt(charge_w=None, discharge_w=None)
+    readings(b, state, NOW)
+    d = decide(b, state, ctx(0.0), NOW)
+    assert (d.reason, d.write, d.power_w) == (battery.REASON_UNAVAILABLE, False, 1500.0)
+
+
+def test_following_writes_are_few():
+    """A surplus that wanders by 100-400 W every cycle: going up is written
+    at most once per WRITE_UP_SECONDS."""
+    state = BatteryState()
+    ups = []
+    previous = None
+    for i in range(60):
+        surplus = 2000.0 + (400.0 if i % 3 == 0 else 100.0 * (i % 2))
+        d, _ = run(batt(), ctx(surplus), state, NOW + timedelta(seconds=10 * i))
+        if d.write and previous is not None and d.power_w > previous:
+            ups.append(i)
+        previous = d.power_w
+    gaps = [b - a for a, b in zip(ups, ups[1:])]
+    assert all(gap * 10 >= battery.WRITE_UP_SECONDS for gap in gaps)
+
+
+def test_going_down_is_written_at_once():
+    state = BatteryState()
+    run(batt(), ctx(2000.0), state)
+    d, _ = run(batt(), ctx(1500.0), state, NOW + timedelta(seconds=10))
+    assert d.write and d.power_w < 2000.0
+
+
+# ---- charging from the grid beside an appliance that needs time ------------
+
+def test_restoring_takes_what_is_free_now_plus_a_step():
+    """A car draws 2.8 kW on grid power, the house 500 W, the limit is 3.6 kW:
+    300 W is free. The battery takes that plus GRID_RAMP_W, not its whole
+    3.1 kW, and grows as the car makes room."""
+    c = ctx(-500.0, after_w=2800.0, ceiling_w=3600.0, off_peak=True, dual_tariff=True)
+    d, state = run(batt(soc=10.0), c)
+    assert d.power_w == 300.0 + battery.GRID_RAMP_W
+    # The car has come down to its minimum (1.4 kW): the battery takes what
+    # that freed, plus the step, and is then over the limit by no more than
+    # the step, which sheds the car.
+    c = ctx(-500.0, after_w=1380.0, ceiling_w=3600.0, off_peak=True, dual_tariff=True)
+    for second in range(10, 200, 10):
+        d, _ = run(batt(soc=10.0), c, state, NOW + timedelta(seconds=second))
+    assert d.power_w == 3600.0 - 500.0 - 1380.0 + battery.GRID_RAMP_W
+    # Shed: the battery takes its whole room.
+    c = ctx(-500.0, after_w=0.0, ceiling_w=3600.0, off_peak=True, dual_tariff=True)
+    for second in range(200, 300, 10):
+        d, _ = run(batt(soc=10.0), c, state, NOW + timedelta(seconds=second))
+    assert d.power_w == 3100.0
+
+
+def test_restoring_beside_an_idle_car_takes_its_whole_room():
+    d, _ = run(batt(soc=10.0), ctx(-500.0, ceiling_w=3600.0, off_peak=True, dual_tariff=True))
+    assert d.power_w == 3100.0
