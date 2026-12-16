@@ -6,6 +6,8 @@ appliances are left, and the commands that reach the battery's entities.
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 import pytest
 from homeassistant.config_entries import ConfigSubentryData
 from homeassistant.const import EVENT_CALL_SERVICE
@@ -80,7 +82,7 @@ def set_battery(hass: HomeAssistant, *, soc=50.0, charge=0.0, discharge=0.0, sig
 def make_entry(
     battery_mode: str | None = "full_solar", *, plug_mode: str = "full_solar",
     auto_switching: bool = True, battery_priority: int = 50, plug: dict | None = None,
-    **battery,
+    entry_data: dict | None = None, **battery,
 ) -> MockConfigEntry:
     """One on/off plug of 6 A (priority 100) and a battery."""
     batt = {
@@ -106,6 +108,7 @@ def make_entry(
             "solar_production_sensor": SOLAR,
             "house_load_sensor": HOUSE,
             "peak_tariff_sensor": TARIFF,
+            **(entry_data or {}),
         },
         options={"auto_switching": auto_switching},
         subentries_data=[
@@ -311,3 +314,184 @@ async def test_setting_the_reserve_is_applied_without_a_reload(
     assert batt_calls.power[-1] == 0.0
     assert coordinator.battery_data["reserve_soc"] == 40
     assert hass.data[DOMAIN][entry.entry_id] is coordinator
+
+
+# ---- the quarter-hour peak --------------------------------------------------
+
+AVERAGE = "sensor.quarter_average"
+POWER_NOW = "sensor.power_now"
+MONTH_MAX = "sensor.month_max"
+DEMAND = {
+    "demand_power_current_peak_sensor": AVERAGE,
+    "demand_power_consumed_sensor": POWER_NOW,
+    "demand_month_max_sensor": MONTH_MAX,
+}
+
+
+def set_demand(hass: HomeAssistant, average: float, power: float, month_max: float) -> None:
+    for entity_id, value in ((AVERAGE, average), (POWER_NOW, power), (MONTH_MAX, month_max)):
+        hass.states.async_set(
+            entity_id, str(value), {"device_class": "power", "unit_of_measurement": "kW"}
+        )
+
+
+async def test_below_the_reserve_the_battery_answers_a_house_peak(
+    hass, freezer, calls, batt_calls
+):
+    """Ten minutes in, 3.0 kW of the quarter used, month peak 5.0 kW: the
+    High limit is 4.6 kW, which leaves 4.8 kW on average for the last five
+    minutes. The house draws 5.8 kW and nothing managed runs: the battery
+    gives the 1 kW too much, although it is under its reserve."""
+    freezer.move_to(datetime(2026, 12, 14, 10, 9, 30, tzinfo=timezone.utc))
+    set_sources(hass, grid=5800.0, solar=0.0, house=5800.0)
+    set_demand(hass, 3.0, 5.8, 5.0)
+    set_battery(hass, soc=12.0)
+    coordinator = await setup(hass, make_entry(entry_data=DEMAND))
+    await run_cycles(hass, freezer, calls, 3)          # now 10:10:00, 600 s in
+
+    # About 1 kW: the demand side's figures are up to a cycle old.
+    assert -1200.0 <= batt_calls.power[-1] <= -950.0
+    assert coordinator.battery_data["reason"] == "peak"
+
+    # It answers and the meter drops by what it gives: the need is still
+    # judged on what the house draws, so it keeps giving.
+    set_sources(hass, grid=4800.0, solar=0.0, house=5800.0)
+    set_demand(hass, 3.0, 4.8, 5.0)
+    set_battery(hass, soc=12.0, discharge=1000.0)
+    await run_cycles(hass, freezer, calls, 1)
+    assert -1100.0 <= batt_calls.power[-1] <= -700.0
+    assert coordinator.battery_data["reason"] == "peak"
+
+
+async def test_no_peak_discharge_while_an_appliance_can_still_be_cut(
+    hass, freezer, calls, batt_calls
+):
+    """The same quarter with the plug running on grid power: the appliance is
+    cut first, and only then does the battery step in."""
+    freezer.move_to(datetime(2026, 12, 14, 10, 9, 30, tzinfo=timezone.utc))
+    set_sources(hass, grid=5800.0, solar=0.0, house=4420.0, plug="on", plug_power=1380.0)
+    set_demand(hass, 3.0, 5.8, 5.0)
+    set_battery(hass, soc=12.0)
+    coordinator = await setup(hass, make_entry(plug_mode="forced", entry_data=DEMAND))
+
+    # The first cycle (run by the set-up): the plug still draws, so there is
+    # no peak for the battery to answer.
+    assert coordinator.battery_data["peak_need_w"] == 0
+    assert coordinator.battery_data["reason"] == "reserve_wait"
+
+    await run_cycles(hass, freezer, calls, 3)
+    assert ("turn_off", PLUG) in calls.all
+    assert coordinator.battery_data["reason"] == "peak"
+    assert batt_calls.power[-1] < 0
+
+
+async def test_what_the_battery_discharged_is_not_room_for_the_appliances(
+    hass, freezer, calls, batt_calls
+):
+    """Above the reserve the battery covers the house; the ceilings the
+    appliances are judged on are lowered by what it gave this quarter."""
+    freezer.move_to(datetime(2026, 12, 14, 10, 4, 30, tzinfo=timezone.utc))
+    set_sources(hass, grid=0.0, solar=0.0, house=2300.0)
+    set_demand(hass, 1.0, 0.0, 5.0)
+    set_battery(hass, discharge=2300.0)
+    coordinator = await setup(hass, make_entry(entry_data=DEMAND))
+    await run_cycles(hass, freezer, calls, 3)
+
+    now = datetime(2026, 12, 14, 10, 5, 0, tzinfo=timezone.utc)
+    ceil = coordinator._ceilings(now, 230.0)              # noqa: SLF001
+    real = coordinator._demand_amps("projected_ceiling", 230.0)   # noqa: SLF001
+    state = coordinator.battery_state
+    assert state.discharged_ws > 0
+    hidden = state.discharged_ws / ceil["seconds_left"] / 230.0
+    assert ceil["proj"] == pytest.approx(real - hidden)
+    assert ceil["peak"] == coordinator._demand_amps("high_limit", 230.0)   # noqa: SLF001
+
+
+# ---- setting it up ----------------------------------------------------------
+
+async def test_adding_a_battery_asks_which_option_is_which(hass, calls):
+    """The second step offers the options of the battery's own selects."""
+    from .conftest import make_entry as plain_entry
+
+    set_sources(hass)
+    set_battery(hass, signed=False)
+    entry = plain_entry("full_solar")
+    await setup(hass, entry)
+
+    result = await hass.config_entries.subentries.async_init(
+        (entry.entry_id, "battery"), context={"source": "user"}
+    )
+    assert result["step_id"] == "user"
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {
+        "name": "Battery", "priority": 10, "soc_sensor": SOC,
+        "charge_power_sensor": CHARGE, "discharge_power_sensor": DISCHARGE,
+        "power_entity": POWER, "direction_entity": DIRECTION, "control_entity": CONTROL,
+        "capacity_kwh": 7.0, "floor_soc": 10, "full_soc": 100,
+    })
+    assert result["step_id"] == "device"
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {
+        "direction_charge": "charge", "direction_discharge": "discharge",
+        "control_option": "third_party",
+    })
+    assert result["type"] == "create_entry"
+    await hass.async_block_till_done()
+
+    battery = next(s for s in entry.subentries.values() if s.subentry_type == "battery")
+    assert battery.data["control_option"] == "third_party"
+    assert battery.data["direction_discharge"] == "discharge"
+    assert "max_charge_w" not in battery.data
+
+    # One battery only.
+    result = await hass.config_entries.subentries.async_init(
+        (entry.entry_id, "battery"), context={"source": "user"}
+    )
+    assert (result["type"], result["reason"]) == ("abort", "single_battery")
+
+
+async def test_a_battery_with_a_signed_setpoint_needs_no_second_step(hass, calls):
+    from .conftest import make_entry as plain_entry
+
+    set_sources(hass)
+    set_battery(hass)
+    entry = plain_entry("full_solar")
+    await setup(hass, entry)
+
+    result = await hass.config_entries.subentries.async_init(
+        (entry.entry_id, "battery"), context={"source": "user"}
+    )
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {
+        "name": "Battery", "priority": 10, "soc_sensor": SOC,
+        "charge_power_sensor": CHARGE, "power_entity": POWER,
+    })
+    assert result["type"] == "create_entry"
+
+
+async def test_reconfiguring_a_battery_drops_what_was_cleared(hass, freezer, calls, batt_calls):
+    set_sources(hass)
+    set_battery(hass, signed=False)
+    entry = make_entry(
+        direction_entity=DIRECTION, direction_charge="charge",
+        direction_discharge="discharge",
+    )
+    await setup(hass, entry)
+    battery = next(s for s in entry.subentries.values() if s.subentry_type == "battery")
+
+    result = await hass.config_entries.subentries.async_init(
+        (entry.entry_id, "battery"),
+        context={"source": "reconfigure", "subentry_id": battery.subentry_id},
+    )
+    assert result["step_id"] == "reconfigure"
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {
+        "name": "Battery", "priority": 10, "soc_sensor": SOC,
+        "charge_power_sensor": CHARGE, "power_entity": POWER,
+    })
+    assert result["type"] == "abort"
+    await hass.async_block_till_done()
+
+    battery = next(s for s in entry.subentries.values() if s.subentry_type == "battery")
+    assert "direction_entity" not in battery.data
+    assert "direction_discharge" not in battery.data
+    assert "discharge_power_sensor" not in battery.data
+    # Runtime settings are not part of the form and are kept.
+    assert battery.data["runtime_mode"] == "full_solar"
+    assert battery.data["reserve_soc"] == 20

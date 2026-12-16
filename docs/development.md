@@ -33,10 +33,11 @@ What they cover, each with one on/off appliance on a switch and sensors set by t
 | `test_startup.py` | The warm-up commands nothing until the sources report and gives up after the grace; a running appliance is taken over without a command; `unmanaged` is never commanded |
 | `test_shutdown.py` | Nothing is decided or commanded after `homeassistant_stop`, also in the last stage where `hass.is_stopping` is False again; a tariff change during shutdown is ignored |
 | `test_tariff_and_grid.py` | A tariff blip or an unavailable tariff sensor does not stop a night charge, a real change does; a lost grid reading starts nothing |
-| `test_reload.py` | A reload keeps the runtime state and sends no command; auto switching off commands nothing |
+| `test_reload.py` | A reload keeps the runtime state and sends no command; auto switching off commands nothing; a mode change is applied without a reload |
 | `test_car.py` | The connected-car sensor: the name is published, a dropout keeps the car, another name drops the held state of charge |
 | `test_demand_room.py` | The room under the month peak, with what is drawn now and how much is too much |
 | `test_demand_alert.py` | The High / Critical announcement carries the power figures, and is not held once the shed has nothing left to do |
+| `test_battery.py` | The home battery: the budget the appliances are left, a car is never fed, the reserve, a peak answered only once nothing is left to cut, the write order with a direction select, the stop on unload, the set-up flow |
 | `test_grid_stale.py` | A meter that is quiet on a flat load is not stale while the quarter average moves; with everything silent it is |
 
 `tests/ha/conftest.py` has the helpers: `make_entry`, `set_sources`, `run_cycles` (moves the clock one cycle at a time) and `calls` (the switch commands EMS sent). The frontend is not installed in the test run; the card registration is patched out.
@@ -46,7 +47,8 @@ What they cover, each with one on/off appliance on a switch and sensors set by t
 | Part | Where | Tested by |
 |---|---|---|
 | Decisions: surplus, modes, peak gate, setpoints | `ems_core/` | `tests/test_*.py` and the replay scenarios |
-| Reading entities, sending commands, start-up and shutdown | `control.py`, `coordinator.py` | `tests/ha/` |
+| The home battery's decisions | `ems_core/battery.py` | `tests/test_battery.py` |
+| Reading entities, sending commands, start-up and shutdown | `control.py`, `battery_control.py`, `coordinator.py` | `tests/ha/` |
 | Repairs, the card's data, the config flow | `issues.py`, `card.py`, `config_flow.py` | Not tested inside Home Assistant; checked on a running instance |
 | The dashboard card | `www/ems-card.js` | Not unit-tested |
 

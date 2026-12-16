@@ -6,6 +6,7 @@
 - **Per appliance:** a `Status` sensor (why it is on or off), a `Mode` select, and, where the sensors for them are configured, a force-charge level and two flags.
 - **EMS-wide:** a status sensor, the surplus and managed draw in amps and kW, and the *Auto switching* master switch.
 - **With the demand sensors configured:** the quarter-hour estimate and limits, the High and Critical flags, and an event entity for announcements.
+- **A home battery** gets its own device too: see [Home battery](battery.md#entities).
 - **Deleting an appliance** removes its device and entities with it.
 
 ## Per appliance

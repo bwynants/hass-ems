@@ -112,6 +112,10 @@ template:
 - **A dropout is not a swap.** While something stays plugged in and the sensor reads `unknown`, the last known car is kept.
 - **Nothing is decided on the name.** Use the same conditions in both template sensors, so they change together.
 
+## A home battery
+
+A [home battery](battery.md) has the same modes, with its own meaning for each: it is not switched on and off but charged and discharged. Above its reserve it stands in the priority order with the appliances; below it comes first.
+
 ## Why is it on or off?
 
 Each appliance has a `Status` sensor that says, in plain words, why it is on or off right now: see [Entities](entities.md#per-appliance) and [Diagnostics and repairs](diagnostics-and-repairs.md).

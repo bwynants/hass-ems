@@ -19,6 +19,8 @@
 - `control.result`: the last cycle's result, including each appliance's current decision.
 - `appliance_states`: the controller's runtime state per appliance (hysteresis timers, setpoint tracking, peak lockout).
 - `demand`: the quarter-hour demand figures.
+- `battery`: the home battery's configuration, runtime state and last decision.
+- `solar_forecast`: the forecast, the learned house load and how well the forecast has matched your panels.
 - `source_entities`: every configured entity with its state and when it last reported.
 - `config`, `appliances` and the open repairs `issues`.
 

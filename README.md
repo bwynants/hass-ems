@@ -7,6 +7,7 @@ A Home Assistant custom integration (**EMS**) that switches and throttles househ
 - **Runs appliances on your own solar power**, in priority order, and sets the current of appliances that can be throttled, such as a car charger.
 - **Protects the monthly peak** of the Belgian *capaciteitstarief*: it lowers an appliance's current as a quarter hour fills up and switches it off only as a last resort.
 - **Five modes per appliance**: `partial_solar`, `full_solar`, `forced`, `off_peak` and `unmanaged`.
+- **Drives a home battery**: it stores the sun for the house, keeps a reserve for the peak, and never charges a car.
 - **Tells you why**: every appliance has a status that says why it is on or off, there is a dashboard card, and problems show up under Settings → Repairs.
 - **Works on any entities**: a switch, a number for the current, and your meter's sensors. No device-specific support is needed.
 
@@ -18,6 +19,7 @@ A Home Assistant custom integration (**EMS**) that switches and throttles househ
 - **Peak protection.** Setpoints are scaled against the quarter-hour limit and its projection for the rest of the quarter; a Critical backstop sheds everything if needed.
 - **Off-peak awareness.** `off_peak` appliances run freely in the cheap tariff period and on a worthwhile surplus otherwise.
 - **Electric cars.** Force-charge a plugged-in car below a chosen state of charge, and get a warning when a car should be charging but is not.
+- **Home battery.** Charged on the surplus in priority order with the appliances, discharged for the house, with a reserve that is kept for the quarter-hour peak and restored in the cheap tariff period. An optional solar forecast leaves room for tomorrow's sun.
 - **Charge once.** One charge on grid power, now or at the next off-peak period, after which the appliance returns to its mode by itself.
 - **Safe on bad data.** EMS waits for its sensors after a restart, holds appliances at their minimum when the meter disappears, and checks that its commands were carried out.
 
@@ -62,6 +64,7 @@ After installing, go to **Settings → Devices & Services → Add Integration** 
 3. Pick the appliance's **mode** with its `Mode` select entity.
 4. Add the **EMS** card to a dashboard to watch it work.
 5. For the capacity tariff, add your meter's three **demand sensors** in the options.
+6. With a home battery, **add home battery**: see [Home battery](docs/battery.md).
 
 ## Documentation
 
@@ -70,6 +73,7 @@ After installing, go to **Settings → Devices & Services → Add Integration** 
 | [Configuration](docs/configuration.md) | Every set-up field, adding appliances, how the surplus is calculated |
 | [Runtime modes](docs/modes.md) | What each mode does, the rules they share, force-charging a car |
 | [Peak protection](docs/peak-protection.md) | The capacity tariff: limits, throttling, shedding, warnings |
+| [Home battery](docs/battery.md) | Setting one up, the reserve, charging and discharging, the solar forecast |
 | [Entities](docs/entities.md) | Every entity EMS creates, per appliance and EMS-wide |
 | [Dashboard card](docs/dashboard-card.md) | The built-in card and its options |
 | [Blueprints](docs/blueprints.md) | Ready-made automations: peak announcement, problem warning |

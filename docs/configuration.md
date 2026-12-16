@@ -69,6 +69,13 @@ After setup, open the EMS **Options** to add appliances one at a time.
 | `hysteresis_seconds` | ❌ | Seconds to hold state before allowing next change (default: `120`) |
 | `averaging_window_seconds` | ❌ | Rolling window in seconds for excess power averaging (default: `180`) |
 | `ev_soc_sensor` | ❌ | State-of-charge sensor (%) of the car this charger serves. Setting it makes the appliance an **EV charger**: while `connected_sensor` is on and the SoC is below the appliance's *Force charge below* number entity, it is driven as `forced` (grid + solar, still under the peak limit) and reverts to its selected mode at the threshold. No hysteresis — SoC only rises while plugged in. An `unknown`/`unavailable` SoC never forces; `unmanaged` is never overridden. With two cars on one charger, point this at a template sensor that yields the plugged-in car's SoC (and `unknown` when none is) |
+| `is_battery` ("This appliance is a battery") | ❌ | For a charger without a car battery sensor, or a second home battery: the [home battery](battery.md#discharging) never discharges for it. An appliance with an `ev_soc_sensor` counts as a battery already |
 | `ev_car_sensor` | ❌ | For a charger that serves several cars: an entity whose state is the **name of the car that is plugged in** (a template sensor, an `input_select`). EMS shows the name with the appliance's status and on the card, and treats another name as another car, also when the charger never reported "not connected" in between. See [Several cars at one charger](modes.md#electric-cars-several-cars-at-one-charger) |
 
 What an appliance does with the surplus is set by its mode: see [Runtime modes](modes.md). The entities each appliance gets are listed in [Entities](entities.md).
+
+## Adding a home battery
+
+A home battery is added separately, with **Add home battery**. Its fields, and how it is driven, are in [Home battery](battery.md).
+
+With a battery, the surplus is worked out on the grid as it would read with the battery idle: what the battery charges is taken off the reading and what it discharges is put back. The battery's share is then handed out in the priority order, with the appliances.
