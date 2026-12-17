@@ -212,6 +212,35 @@ async def test_the_battery_never_feeds_a_car(hass, freezer, calls, batt_calls):
     assert batt_calls.power[-1] == -300.0
 
 
+async def test_an_unreachable_charger_is_not_surplus_for_the_battery(
+    hass, freezer, calls, batt_calls
+):
+    """A charger drops off the network: its last draw is not sun to charge on.
+
+    EMS keeps counting what an unreachable appliance last drew, so it does
+    not vanish from the appliances' budget. The battery must not take that
+    held draw for surplus: with no sun it would charge from the grid.
+    """
+    hass.states.async_set("sensor.car_soc", "40", {"unit_of_measurement": "%"})
+    set_sources(hass, grid=1680.0, solar=0.0, house=300.0, plug="on", plug_power=1380.0)
+    set_battery(hass)
+    coordinator = await setup(
+        hass, make_entry(plug_mode="forced", plug={"ev_soc_sensor": "sensor.car_soc"})
+    )
+    await run_cycles(hass, freezer, calls, 2)
+    assert batt_calls.power[-1] == -300.0
+
+    # The charger's switch and meter go unavailable; the car is no longer
+    # drawing, so the meter reads only the house.
+    set_sources(hass, grid=300.0, solar=0.0, house=300.0, plug="unavailable",
+                plug_power="unavailable")
+    set_battery(hass, discharge=300.0)
+    await run_cycles(hass, freezer, calls, 6)
+
+    assert all(power <= 0 for power in batt_calls.power)
+    assert coordinator.battery_data["reason"] != "charging_solar"
+
+
 async def test_the_battery_feeds_an_appliance_that_is_not_a_battery(
     hass, freezer, calls, batt_calls
 ):

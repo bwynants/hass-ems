@@ -5,6 +5,7 @@ from ems_core.energy import (
     scaled_amps,
     breakeven,
     actual_amps,
+    held_consumption_amps,
     managed_consumption_amps,
 )
 from ems_core.const import MODE_PARTIAL_SOLAR, MODE_UNMANAGED
@@ -91,3 +92,23 @@ def test_managed_consumption_sums_on_managed_only():
         _app(name="unmanaged", entity_on=True, mode=MODE_UNMANAGED, measured_amps=5),
     ]
     assert managed_consumption_amps(apps) == 8
+
+
+def test_held_consumption_is_only_the_draw_nobody_measures():
+    """The part of the add-back held over a power-sensor dropout."""
+    apps = [
+        # Measured live: not held.
+        _app(name="live", entity_on=True, has_power_sensor=True, measured_amps=10),
+        # Sensor dropped out, last reading held: held.
+        _app(name="held", entity_on=True, has_power_sensor=True, measured_amps=6,
+             measured_live=False),
+        # No power sensor at all: the setpoint stands in, not a held reading.
+        _app(name="nosensor", entity_on=True, has_fixed_amps=True, fixed_amps_value=8),
+        # Off, or not EMS's: not counted.
+        _app(name="off", entity_on=False, has_power_sensor=True, measured_amps=6,
+             measured_live=False),
+        _app(name="unmanaged", entity_on=True, mode=MODE_UNMANAGED, has_power_sensor=True,
+             measured_amps=6, measured_live=False),
+    ]
+    assert held_consumption_amps(apps) == 6
+    assert managed_consumption_amps(apps) == 24

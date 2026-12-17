@@ -1096,7 +1096,10 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         ahead_w = after_w = feedable_w = boost_w = 0.0
         boosting = False
         for app in inputs:
-            if app.mode == MODE_UNMANAGED or not app.entity_on:
+            # A draw held over a power-sensor dropout is not counted: it is
+            # left out of the battery's surplus below as well, and nothing
+            # measured says the appliance still draws it.
+            if app.mode == MODE_UNMANAGED or not app.entity_on or ems_core.is_held(app):
                 continue
             draw_w = ems_core.actual_amps(app) * voltage
             if app.priority < batt.priority:
@@ -1117,8 +1120,13 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             steer = ceil["aim"] if ceil["aim"] is not None else ceil["proj"]
             ceiling = (ceil["peak"] if steer is None else min(ceil["peak"], steer)) * voltage
         need_w = self._battery_peak_need_w(managed_amps, state.seen_discharge_w)
+        # The appliances keep counting an unreachable appliance's last draw,
+        # so it does not vanish from their budget. The battery does not: with
+        # nobody measuring it, that add-back would be charged from the grid
+        # as if it were sun.
+        held_amps = ems_core.held_consumption_amps(inputs)
         ctx = battery.BatteryContext(
-            surplus_w=gross_amps * voltage,
+            surplus_w=(gross_amps - held_amps) * voltage,
             ahead_w=ahead_w,
             after_w=after_w,
             feedable_w=feedable_w,
