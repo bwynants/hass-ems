@@ -26,6 +26,22 @@ python -m pytest tests -q
 
 Without that package `tests/ha/` is skipped and the command above still runs the core tests.
 
+### In a container
+
+Without Python 3.14 on the machine, run `tests/ha/` in a container. `tests/ha/Containerfile` builds an image with Python 3.14 and `tests/ha/requirements.txt`. On a Mac with [Apple's `container`](https://github.com/apple/container), from the repository root:
+
+```
+container system start          # once after a restart
+container build -t ems-ha-test -f tests/ha/Containerfile tests/ha
+container run --rm -v "$PWD":/src -w /src -e PYTHONDONTWRITEBYTECODE=1 \
+    ems-ha-test python -m pytest tests/ha -q -p no:cacheprovider
+```
+
+- **Build once**, and again when `requirements.txt` changes or to get a newer Home Assistant: the image keeps the version it was built with.
+- **The repository is mounted, not copied**, so the run tests the files as they are now. `PYTHONDONTWRITEBYTECODE` and `-p no:cacheprovider` keep it from writing into the checkout.
+- **The core tests** still run on the machine itself with `python3 -m pytest tests -q`.
+- Docker or Podman take the same file: `docker build -t ems-ha-test -f tests/ha/Containerfile tests/ha`, then `docker run` with the same arguments.
+
 What they cover, each with one on/off appliance on a switch and sensors set by the test:
 
 | File | What it checks |
@@ -37,7 +53,7 @@ What they cover, each with one on/off appliance on a switch and sensors set by t
 | `test_car.py` | The connected-car sensor: the name is published, a dropout keeps the car, another name drops the held state of charge |
 | `test_demand_room.py` | The room under the month peak, with what is drawn now and how much is too much |
 | `test_demand_alert.py` | The High / Critical announcement carries the power figures, and is not held once the shed has nothing left to do |
-| `test_battery.py` | The home battery: the budget the appliances are left, a car is never fed, the reserve, a peak answered only once nothing is left to cut, the write order with a direction select, the stop on unload, the set-up flow, a stored kWh that costs too much, the off-peak choice, a boost, taking over a battery whose setpoint only exists in its control mode, giving it back, the Anker preset |
+| `test_battery.py` | The home battery: the budget the appliances are left, a car is never fed, the reserve, a peak answered only once nothing is left to cut, the write order with a direction select, the stop on unload, the set-up flow, a stored kWh that costs too much, the off-peak choice, a boost, taking over a battery whose setpoint only exists in its control mode, giving it back, the Anker preset, the peak announcement held only while the battery covers the peak, the *Helping prevent the peak* binary sensor |
 | `test_grid_stale.py` | A meter that is quiet on a flat load is not stale while the quarter average moves; with everything silent it is |
 
 `tests/ha/conftest.py` has the helpers: `make_entry`, `set_sources`, `run_cycles` (moves the clock one cycle at a time) and `calls` (the switch commands EMS sent). The frontend is not installed in the test run; the card registration is patched out.
@@ -52,6 +68,7 @@ What they cover, each with one on/off appliance on a switch and sensors set by t
 | Battery presets: which entity of a known integration is what | `battery_presets.py` | `tests/ha/test_battery.py` |
 | Repairs, the card's data, the config flow | `issues.py`, `card.py`, `config_flow.py` | Not tested inside Home Assistant; checked on a running instance |
 | The dashboard card | `www/ems-card.js` | Not unit-tested |
+| The scenario viewer (a development tool) | `tools/scenario_viewer/` | `tests/test_scenario_viewer.py` |
 
 Keep new decision logic in `ems_core/` so it stays testable.
 
@@ -96,6 +113,23 @@ That rewrites the recorded decisions to what the code decides now. Commit the sc
 ### The seed scenario
 
 `synthetic_base_load_step.jsonl` is generated, not recorded: one quarter with a car charging in `forced` mode and a base-load step from 1 to 3.2 kW between minutes 5 and 8, in a simple closed loop. It exists so the replay machinery is exercised before real scenarios are added. `python tests/scenario_tool.py synth` regenerates it.
+
+### Viewing one, with or without a battery
+
+`tools/scenario_viewer` is a local web page that replays a scenario on a graph. It needs only Python and runs the integration's own `ems_core`, so an edit to the decision logic shows on the next reload:
+
+```
+python3 tools/scenario_viewer/server.py      # then open http://localhost:8765
+```
+
+- **What it shows:** per quarter and per cycle, the grid, solar, car and battery power; the meter's running quarter average (import only) against the High limit; High and Critical and their announcements as EMS works them out; the car's current and setpoint; the battery's charge and energy left; and every decision reason. Hover for the figures of one cycle; *Every cycle as a table* lists them all.
+- **A battery can be put in.** Its power, capacity, starting charge, mode, priority, reserve and floor are set on the page, and it is run cycle by cycle as the coordinator runs it. The quarter table puts the result next to the recording.
+- **The appliances are not decided again:** they draw what they drew in the recording. That holds for a peak discharge, which only comes once they are cut. A battery that charges ahead of an appliance would in reality have left it less; the page then says how much.
+- **Nobody switches off after Critical** holds the house and the appliances at their draw just before the first Critical cycle: what would have happened had nobody acted.
+- **The meter's quarter offset** comes from the recording, from the same site's newer recordings for an older one, or from a fit; it can be set by hand.
+- English and Dutch; the choice is kept in the link.
+
+`tests/test_scenario_viewer.py` replays every scenario with it and checks the 12 December cooking evening against what EMS did.
 
 ## Checks on GitHub
 

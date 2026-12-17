@@ -1,7 +1,5 @@
-# The image the Home Assistant tests (tests/ha) run in: they need Python 3.14.
-#
-#   container build -t ems-ha-test -f tests/ha/Containerfile tests/ha
-#   container run --rm -v "$PWD":/src -w /src -e PYTHONDONTWRITEBYTECODE=1 \
-#       ems-ha-test python -m pytest tests/ha -q -p no:cacheprovider
+# The image the Home Assistant tests (tests/ha) run in, for a machine
+# without Python 3.14. See docs/development.md, "Running the tests".
 FROM python:3.14-slim
-RUN pip install --no-cache-dir pytest-homeassistant-custom-component
+COPY requirements.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir -r /tmp/requirements.txt
