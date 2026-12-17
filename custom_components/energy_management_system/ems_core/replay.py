@@ -7,6 +7,11 @@ shell writes one per cycle as a JSON line when recording is switched on;
 ``replay`` feeds a record back through the same function and ``diff`` says
 where today's code decides differently.
 
+With a home battery a record also carries the battery's own call (its
+input, its state, the context it was given and what it decided) under
+``"battery"``, and the meter as it really read; the grid in ``energy`` is the
+one the appliances were shown, with the battery taken out.
+
 Each record is self-contained: it carries the state it started from, so any
 run of lines can be cut out of a recording and kept as a scenario, and a
 difference is pinned to the cycle it first shows in. What replay cannot show
@@ -23,6 +28,7 @@ from .const import (
     APPLIANCE_HISTORY_MAXLEN, CONTROLLER_UPDATE_INTERVAL,
     SETPOINT_UP_AVERAGING_SECONDS, PLAN_BASE_SECONDS,
 )
+from . import battery as _battery
 from .models import ApplianceInput, ApplianceState, EnergyInput
 from .optimizer import optimize, critical_shed
 
@@ -210,6 +216,72 @@ def diff(expected: dict, actual: dict, names: dict | None = None) -> list[str]:
             f"setpoint writes: recorded {expected.get('commands')}, now {actual.get('commands')}"
         )
     return out
+
+
+# ---- the home battery ------------------------------------------------------
+
+def snapshot_battery(batt, state, ctx, now, meter_w=None) -> dict:
+    """The inputs of a ``battery.decide`` call. Take it BEFORE the call (it
+    mutates ``state``) and after ``battery.readings``. ``meter_w`` is the
+    grid as the meter read it, the battery included."""
+    return {
+        "now": now.isoformat(),
+        "meter_w": meter_w,
+        "input": _dump(batt),
+        "state": _dump(state),
+        "context": _dump(ctx),
+    }
+
+
+def battery_result(decision) -> dict:
+    """What the battery decision commanded and why, as comparable data."""
+    return {
+        "reason": decision.reason,
+        "power_w": decision.power_w,
+        "write": decision.write,
+        "claim_w": round(decision.claim_w, 1),
+        "first": decision.first,
+    }
+
+
+def with_battery(record: dict, snapshot: dict | None, decision) -> dict:
+    """``record`` with the battery's call of the same cycle added."""
+    if snapshot is None or decision is None:
+        return record
+    return {**record, "battery": {**snapshot, "result": battery_result(decision)}}
+
+
+def restore_battery(record: dict):
+    """``(input, state, context, now)`` of the recorded battery call, or None."""
+    entry = record.get("battery")
+    if not entry:
+        return None
+    raw = dict(entry.get("state") or {})
+    deficits = raw.pop("deficits", [])
+    state = _load(_battery.BatteryState, raw)
+    state.deficits = deque(deficits, maxlen=_battery.DEFICIT_CYCLES)
+    return (
+        _load(_battery.BatteryInput, entry["input"]),
+        state,
+        _load(_battery.BatteryContext, entry["context"]),
+        datetime.fromisoformat(entry["now"]),
+    )
+
+
+def replay_battery(record: dict) -> dict | None:
+    """Run a recorded battery call through today's core; None without one."""
+    restored = restore_battery(record)
+    if restored is None:
+        return None
+    batt, state, ctx, now = restored
+    return battery_result(_battery.decide(batt, state, ctx, now))
+
+
+def diff_battery(expected: dict | None, actual: dict | None) -> list[str]:
+    """Human-readable differences between two ``battery_result`` values."""
+    if expected == actual:
+        return []
+    return [f"battery: recorded {expected}, now {actual}"]
 
 
 def record_names(record: dict) -> dict:

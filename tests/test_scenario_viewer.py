@@ -77,3 +77,42 @@ def test_a_battery_too_small_for_the_peak_does_not_silence_the_warning():
         hold_after_critical=True,
     )
     assert "critical" in [a for p in r["with"]["series"] for a in p["demand"]["alerts"]]
+
+
+def test_never_discharging_in_the_cheap_period_keeps_the_battery_for_the_peak():
+    # The cooking evening was a Saturday: cheap all day. Full and in
+    # `full_solar`, the battery covers the house; with "never" it only
+    # gives for the peak.
+    def reasons(offpeak):
+        opts = sim.BatteryOptions(soc=100.0, mode="full_solar", offpeak_discharge=offpeak)
+        series = sim.replay_scenario(COOKING, opts)["with"]["series"]
+        return {p["battery_reason"] for p in series if p["battery_w"] < 0}
+    assert "discharging" in reasons("always")
+    assert reasons("never") == {"peak"}
+
+
+def test_a_recorded_battery_is_shown_as_it_was(monkeypatch):
+    # A recording with a real battery: 500 W off the meter in every cycle.
+    name = "hogeheide_night_charge_steady_quarter"
+    plain = sim.load(name)
+
+    def with_battery(_name):
+        out = []
+        for record in plain:
+            record = dict(record)
+            record["battery"] = {
+                "now": record["now"], "meter_w": record["energy"]["grid_w"] - 500.0,
+                "input": {"soc": 60.0, "charge_w": 0.0, "discharge_w": 500.0},
+                "result": {"reason": "discharging"},
+            }
+            out.append(record)
+        return out
+
+    monkeypatch.setattr(sim, "load", with_battery)
+    r = sim.replay_scenario(name, None)
+    point = r["without"]["series"][0]
+    assert point["recorded"]["battery_w"] == -500.0
+    assert point["recorded"]["reason"] == "discharging"
+    # The meter's quarter: what the recording drew, less the 500 W.
+    q = next(q for q in r["without"]["quarters"] if q["complete"])
+    assert q["real_avg_kw"] == pytest.approx(q["avg_kw"] - 0.5, abs=0.01)

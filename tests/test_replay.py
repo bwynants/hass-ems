@@ -144,3 +144,79 @@ def test_the_synthetic_scenario_is_what_the_generator_produces():
     # The step is answered by the peak logic, and the car survives the quarter.
     assert "peak_limited" in reasons
     assert recorded[-1]["result"]["active"] == ["car"]
+
+
+# ---- the home battery ------------------------------------------------------
+
+from ems_core import battery  # noqa: E402
+
+
+def _battery_call():
+    batt = battery.BatteryInput(
+        uid="b", name="Battery", mode=MODE_PARTIAL_SOLAR, priority=50, soc=45.0,
+        charge_w=0.0, discharge_w=600.0, max_charge_w=3000.0, max_discharge_w=800.0,
+        reserve_soc=40.0, floor_soc=5.0, offpeak_floor_soc=100.0,
+    )
+    state = battery.BatteryState(
+        power_w=-600.0, written_at=T0 - timedelta(seconds=40), last_sign=-1,
+        active_at=T0 - timedelta(seconds=10), quarter=1996775, discharged_ws=12000.0,
+    )
+    state.deficits.extend([900.0, 950.0, 1000.0])
+    battery.readings(batt, state, T0)
+    ctx = battery.BatteryContext(
+        surplus_w=-1000.0, feedable_w=0.0, ceiling_w=3600.0, off_peak=False,
+        dual_tariff=True, peak_need_w=0.0, cost_now=0.35, cost_best=0.35, gain_now=0.1,
+    )
+    return batt, state, ctx
+
+
+def test_a_battery_call_survives_json_and_replays_to_the_same_decision():
+    batt, state, ctx = _battery_call()
+    snapshot = replay.snapshot_battery(batt, state, ctx, T0, meter_w=400.0)
+    decision = battery.decide(batt, state, ctx, T0)
+    apps, states = [_app()], _states()
+    record = replay.with_result(
+        replay.snapshot_optimize(apps, states, 0.0, 19.5, _energy(), T0),
+        optimize(apps, states, 0.0, 19.5, _energy(), T0),
+    )
+    record = json.loads(json.dumps(replay.with_battery(record, snapshot, decision)))
+    assert record["battery"]["meter_w"] == 400.0
+    assert record["battery"]["result"]["reason"] == decision.reason
+    assert replay.replay_battery(record) == record["battery"]["result"]
+    assert replay.diff_battery(record["battery"]["result"], replay.replay_battery(record)) == []
+
+
+def test_the_battery_snapshot_is_taken_before_the_call_mutates_the_state():
+    batt, state, ctx = _battery_call()
+    snapshot = replay.snapshot_battery(batt, state, ctx, T0)
+    before = json.dumps(snapshot)
+    battery.decide(batt, state, ctx, T0)
+    assert json.dumps(snapshot) == before
+
+
+def test_the_battery_state_comes_back_with_its_times_and_history():
+    batt, state, ctx = _battery_call()
+    record = json.loads(json.dumps(
+        {"battery": replay.snapshot_battery(batt, state, ctx, T0)}
+    ))
+    restored_batt, restored, restored_ctx, now = replay.restore_battery(record)
+    assert restored_batt == batt
+    assert restored_ctx == ctx
+    assert now == T0
+    assert restored.written_at == state.written_at
+    assert list(restored.deficits) == list(state.deficits)
+    assert restored.deficits.maxlen == battery.DEFICIT_CYCLES
+
+
+def test_a_record_without_a_battery_replays_none_for_it():
+    apps, states = [_app()], _states()
+    record = replay.snapshot_optimize(apps, states, 0.0, 19.5, _energy(), T0)
+    assert replay.replay_battery(record) is None
+    assert replay.with_battery(record, None, None) is record
+
+
+def test_diff_names_a_changed_battery_decision():
+    lines = replay.diff_battery(
+        {"reason": "peak", "power_w": -800.0}, {"reason": "idle", "power_w": 0.0}
+    )
+    assert len(lines) == 1 and "battery" in lines[0] and "peak" in lines[0]

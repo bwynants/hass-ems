@@ -6,6 +6,7 @@ appliances are left, and the commands that reach the battery's entities.
 """
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 
 import pytest
@@ -16,6 +17,7 @@ from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.energy_management_system.const import DOMAIN
+from custom_components.energy_management_system.ems_core import replay
 
 from .conftest import (
     GRID, HOUSE, PLUG, PLUG_POWER, SOLAR, TARIFF, run_cycles, set_power, set_sources, setup,
@@ -431,6 +433,40 @@ async def test_the_peak_binary_sensor_is_off_while_the_battery_covers_the_house(
     state = hass.states.get(battery_entity(hass, entry, "binary_sensor", "battery_peak"))
     assert state.state == "off"
     assert state.attributes["covers_peak"] is False
+
+
+class _Lines:
+    """A cycle recorder that keeps the records, as JSON would."""
+
+    def __init__(self) -> None:
+        self.records: list[dict] = []
+
+    def write(self, record: dict) -> None:
+        self.records.append(json.loads(json.dumps(record)))
+
+
+async def test_the_cycle_record_carries_the_battery_and_replays_it(
+    hass, freezer, calls, batt_calls
+):
+    """With recording on, each cycle's line carries the battery's own call
+    and the meter as it read; run again, the call decides the same."""
+    freezer.move_to(datetime(2026, 12, 14, 10, 9, 30, tzinfo=timezone.utc))
+    set_sources(hass, grid=5800.0, solar=0.0, house=5800.0)
+    set_demand(hass, 3.0, 5.8, 5.0)
+    set_battery(hass, soc=12.0)
+    coordinator = await setup(hass, make_entry(entry_data=DEMAND))
+    lines = _Lines()
+    coordinator.cycle_recorder = lines
+    await run_cycles(hass, freezer, calls, 3)
+
+    with_battery = [r for r in lines.records if "battery" in r]
+    assert with_battery and len(with_battery) == len(lines.records)
+    last = with_battery[-1]["battery"]
+    assert last["meter_w"] == 5800.0
+    assert last["result"]["reason"] == "peak"
+    assert last["context"]["peak_need_w"] > 0
+    for record in with_battery:
+        assert replay.replay_battery(record) == record["battery"]["result"]
 
 
 async def test_no_peak_discharge_while_an_appliance_can_still_be_cut(

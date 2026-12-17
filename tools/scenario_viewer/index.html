@@ -146,6 +146,7 @@ details summary { cursor: pointer; color: var(--text-secondary); }
       <label data-i18n-title="priorityHelp"><span data-i18n="priority"></span> <input type="number" id="priority" value="50" min="0" step="1"></label>
       <label><span data-i18n="reserve"></span> <input type="number" id="reserve" value="20" min="0" max="100" step="1"></label>
       <label><span data-i18n="floor"></span> <input type="number" id="floor" value="5" min="0" max="100" step="1"></label>
+      <label><span data-i18n="offpeak"></span> <select id="offpeak"><option value="always"></option><option value="never"></option></select></label>
     </div>
   </form>
 
@@ -166,7 +167,7 @@ details summary { cursor: pointer; color: var(--text-secondary); }
 "use strict";
 const $ = (id) => document.getElementById(id);
 const NS = "http://www.w3.org/2000/svg";
-const FIELDS = ["power_kw", "capacity_kwh", "soc", "mode", "priority", "reserve", "floor", "offset"];
+const FIELDS = ["power_kw", "capacity_kwh", "soc", "mode", "priority", "reserve", "floor", "offpeak", "offset"];
 let data = null;
 
 const I18N = {
@@ -177,6 +178,7 @@ const I18N = {
     battery: "Battery", power: "Power (kW)", capacity: "Capacity (kWh)", startSoc: "Start SOC (%)", mode: "Mode",
     priority: "Priority", priorityHelp: "Lower runs first: appliances with a lower number than the battery are ahead of it",
     reserve: "Reserve (%)", floor: "Floor (%)", auto: "auto",
+    offpeak: "Discharge in the off-peak period", offAlways: "Always", offNever: "Never",
     notes: "The appliances draw what they drew in the recording; they are not decided again. The battery is run cycle by cycle as the coordinator would run it: its peak need is checked only once the managed appliances draw nothing, against the rest of the quarter up to the High limit, on the meter as it reads with the battery. Critical cycles carry no grid reading: the grid is drawn on a straight line between the readings around them. \"Nobody switches off\" holds everything at what it drew just before the first Critical cycle.",
     table: "Every cycle as a table",
     replaying: "Replaying…", critical: "Critical",
@@ -205,6 +207,9 @@ const I18N = {
     laneEmsRec: "EMS (recorded)", laneEmsWithout: "EMS without battery", laneEmsWith: "EMS with battery",
     high: "High", alert: (k) => `🔔 ${k === "critical" ? "Critical" : "High"} announced`,
     qWarn: "Warning without / with", none: "none", announced: "announced", tEms: "EMS",
+    lgReal: "Grid as measured (real battery)", lgRealBattery: "Real battery (recorded)",
+    laneRealBattery: "Battery (recorded)", qReal: "Measured", tReal: "Grid as measured", tRealBattery: "Real battery",
+    socRealBattery: "real battery",
     cHeld: " (held)", cFilled: " (filled)",
   },
   nl: {
@@ -214,6 +219,7 @@ const I18N = {
     battery: "Batterij", power: "Vermogen (kW)", capacity: "Capaciteit (kWh)", startSoc: "Laadtoestand bij start (%)", mode: "Modus",
     priority: "Prioriteit", priorityHelp: "Lagere nummers eerst: toestellen met een lager nummer dan de batterij gaan voor",
     reserve: "Piekreserve (%)", floor: "Ondergrens (%)", auto: "auto",
+    offpeak: "Ontladen in daltarief", offAlways: "Altijd", offNever: "Nooit",
     notes: "De toestellen trekken wat ze in de opname trokken; ze worden niet opnieuw beslist. De batterij wordt cyclus per cyclus aangestuurd zoals de coördinator dat zou doen: of ze voor een piek moet ontladen, wordt pas bekeken zodra de beheerde toestellen niets meer trekken, tegen de rest van het kwartier tot de hoge limiet, op de meter zoals die met de batterij leest. Kritieke cycli hebben geen netmeting: het net wordt in een rechte lijn getekend tussen de metingen ervoor en erna. \"Niemand schakelt af\" houdt alles vast op wat het trok vlak voor de eerste kritieke cyclus.",
     table: "Elke cyclus als tabel",
     replaying: "Afspelen…", critical: "Kritiek",
@@ -242,6 +248,9 @@ const I18N = {
     laneEmsRec: "EMS (opname)", laneEmsWithout: "EMS zonder batterij", laneEmsWith: "EMS met batterij",
     high: "Hoog", alert: (k) => `🔔 melding ${k === "critical" ? "Kritiek" : "Hoog"}`,
     qWarn: "Waarschuwing zonder / met", none: "geen", announced: "gemeld", tEms: "EMS",
+    lgReal: "Net zoals gemeten (echte batterij)", lgRealBattery: "Echte batterij (opname)",
+    laneRealBattery: "Batterij (opname)", qReal: "Gemeten", tReal: "Net zoals gemeten", tRealBattery: "Echte batterij",
+    socRealBattery: "echte batterij",
     cHeld: " (vastgehouden)", cFilled: " (ingevuld)",
   },
 };
@@ -343,6 +352,8 @@ function applyLang() {
   const modeNames = (names[lang] || names.en || {}).battery_mode || {};
   $("mode").innerHTML = info.modes.map((m) => `<option value="${m}">${modeNames[m] ? `${modeNames[m]} (${m})` : m}</option>`).join("");
   $("mode").value = mode;
+  $("offpeak").options[0].textContent = t("offAlways");
+  $("offpeak").options[1].textContent = t("offNever");
   const chosen = $("scenario").value;
   $("scenario").innerHTML = info.scenarios.map((s) => {
     const start = new Date(s.start);
@@ -366,7 +377,7 @@ function showStatus() {
 function syncBatteryGroup() {
   const on = $("battery").checked;
   $("bgroup").setAttribute("aria-disabled", on ? "false" : "true");
-  for (const f of ["power_kw", "capacity_kwh", "soc", "mode", "priority", "reserve", "floor"]) $(f).disabled = !on;
+  for (const f of ["power_kw", "capacity_kwh", "soc", "mode", "priority", "reserve", "floor", "offpeak"]) $(f).disabled = !on;
 }
 
 let seq = 0;
@@ -401,6 +412,8 @@ function quarterTable() {
   const solar = hasSolar();
   if (solar) html += `<th>${t("qSolar")}</th>`;
   html += `<th>${t("qWithout")}</th>`;
+  const real = without.some((q) => q.real_avg_kw != null);
+  if (real) html += `<th>${t("qReal")}</th>`;
   if (withQ) html += `<th>${t("qWith")}</th><th>${t("qGave")}</th><th>${t("qLeft")}</th>`;
   html += `<th>${t("qWarn")}</th><th></th></tr>`;
   without.forEach((q, i) => {
@@ -411,6 +424,7 @@ function quarterTable() {
     for (const a of apps) html += `<td>${(q.charged_kwh[a] || 0).toFixed(2)} kWh</td>`;
     if (solar) html += `<td>${q.solar_kwh.toFixed(2)} kWh</td>`;
     html += `<td>${q.avg_kw.toFixed(2)} kW</td>`;
+    if (real) html += `<td>${q.real_avg_kw == null ? "–" : q.real_avg_kw.toFixed(2) + " kW"}</td>`;
     let final = q;
     if (withQ) {
       final = withQ[i];
@@ -443,6 +457,8 @@ function quarterTable() {
 
 function appColor(i) { return css(`--series-${5 + (i % 3)}`); }
 const hasSolar = () => data.without.series.some((p) => p.solar_w > 0);
+// The recording has a real battery in it.
+const hasReal = () => data.without.series.some((p) => p.recorded);
 
 function runs(values) {
   // [{from, to, value}] over indices with the same value.
@@ -467,7 +483,7 @@ function draw() {
   // Wide enough for the longest lane name.
   const measure = document.createElement("canvas").getContext("2d");
   measure.font = `11px ${getComputedStyle(document.body).fontFamily}`;
-  const laneNames = [t("laneQuarter"), t("laneEmsRec"), t("laneEmsWithout"), t("laneEmsWith"), t("laneGrid"), t("laneBattery"),
+  const laneNames = [t("laneRealBattery"), t("laneQuarter"), t("laneEmsRec"), t("laneEmsWithout"), t("laneEmsWith"), t("laneGrid"), t("laneBattery"),
     ...S0[0].appliances.map((a) => a.name)];
   const left = Math.max(64, Math.ceil(Math.max(...laneNames.map((n) => measure.measureText(n).width))) + 16), right = 16;
   const t0 = times[0], t1 = times[n - 1] + 10000;
@@ -480,6 +496,10 @@ function draw() {
   let lg = `<span><i style="border-color:${css("--series-1")}"></i>${t("lgWithout")}</span>`;
   if (S1) lg += `<span><i style="border-color:${css("--series-2")}"></i>${t("lgWith")}</span><span><i style="border-color:${css("--series-3")}"></i>${t("lgBattery")}</span>`;
   if (hasSolar()) lg += `<span><i style="border-color:${css("--series-4")}"></i>${t("lgSolar")}</span>`;
+  if (hasReal()) {
+    lg += `<span><i style="border-color:${css("--text-primary")}"></i>${t("lgReal")}</span>`;
+    lg += `<span><i class="dash" style="border-color:${css("--series-3")}"></i>${t("lgRealBattery")}</span>`;
+  }
   lg += `<span><i class="dash" style="border-color:${css("--text-secondary")}"></i>${t("lgHigh")}</span>`;
   apps.forEach((a, i) => { lg += `<span><i style="border-color:${appColor(i)}"></i>${t("lgCharging", a)}</span>`; });
   if (apps.length) lg += `<span><i class="dash" style="border-color:${css("--text-secondary")};border-top-style:dotted"></i>${t("lgSetpoint")}</span>`;
@@ -505,6 +525,7 @@ function draw() {
     name: a, values: S0.map((p) => p.appliances[k].reason || ""),
     hot: (v) => /critical|shed|blocked/.test(v), label: (v) => reasonLabel("appliance", v),
   }));
+  if (hasReal()) lanes.push({ name: t("laneRealBattery"), values: S0.map((p) => p.recorded ? p.recorded.reason || "" : ""), battery: (v) => v === "peak", label: (v) => reasonLabel("battery", v) });
   if (S1) lanes.push({ name: t("laneBattery"), values: S1.map((p) => p.battery_reason || ""), battery: (v) => v === "peak", label: (v) => reasonLabel("battery", v) });
 
   const laneTop = 6;
@@ -603,6 +624,10 @@ function draw() {
     power.push({ values: S1.map((p) => p.battery_w / 1000), color: css("--series-3") });
   }
   if (hasSolar()) power.push({ values: S0.map((p) => p.solar_w == null ? null : p.solar_w / 1000), color: css("--series-4") });
+  if (hasReal()) {
+    power.push({ values: S0.map((p) => p.recorded ? p.recorded.meter_w / 1000 : null), color: css("--text-primary"), width: 1.5 });
+    power.push({ values: S0.map((p) => p.recorded ? p.recorded.battery_w / 1000 : null), color: css("--series-3"), dash: "5 3" });
+  }
   apps.forEach((a, k) => power.push({ values: S0.map((p) => p.appliances[k].power_w / 1000), color: appColor(k), width: 1.5 }));
   power.push({ values: high, cls: "high", color: null });
   panel(t(hasSolar() ? "pPowerSolar" : "pPower"), 230, "", power);
@@ -626,12 +651,14 @@ function draw() {
   // 4. Battery charge
   const socs = [];
   if (S1) socs.push({ values: S1.map((p) => p.soc), color: css("--series-3") });
+  if (hasReal()) socs.push({ values: S0.map((p) => p.recorded ? p.recorded.soc : null), color: css("--series-3"), dash: "5 3", real: true });
   apps.forEach((a, k) => {
     const v = S0.map((p) => p.appliances[k].soc);
     if (v.some((x) => x != null)) socs.push({ values: v, color: appColor(k) });
   });
   if (socs.length) {
-    const who = [S1 ? t("socBattery") : null, socs.length > (S1 ? 1 : 0) ? t("socCar") : null].filter(Boolean).join(t("and"));
+    const cars = socs.filter((x) => !x.real).length - (S1 ? 1 : 0);
+    const who = [S1 ? t("socBattery") : null, hasReal() ? t("socRealBattery") : null, cars > 0 ? t("socCar") : null].filter(Boolean).join(t("and"));
     panel(t("pSoc", who), 100, "", socs, { min: 0, max: 100 });
   }
   if (S1) {
@@ -707,6 +734,11 @@ function tipHtml(i) {
   const grid = a.held ? t("held") : a.grid_known ? "" : t("filled");
   h += `<tr><td>${sw("--series-1")}${t("tWithout")}</td><td>${kw(a.grid_w)} kW${grid ? ` <span class="muted">${grid}</span>` : ""}</td></tr>`;
   if (a.solar_w != null && hasSolar()) h += `<tr><td>${sw("--series-4")}${t("tSolar")}</td><td>${kw(a.solar_w)} kW</td></tr>`;
+  if (a.recorded) {
+    h += `<tr><td>${sw("--text-primary")}${t("tReal")}</td><td>${kw(a.recorded.meter_w)} kW</td></tr>`;
+    h += `<tr><td>${sw("--series-3")}${t("tRealBattery")}</td><td>${kw(a.recorded.battery_w)} kW${a.recorded.soc != null ? " · " + (+a.recorded.soc).toFixed(0) + " %" : ""}</td></tr>`;
+    h += `<tr><td class="muted">  ${t("tReason")}</td><td>${reasonFull("battery", a.recorded.reason)}</td></tr>`;
+  }
   if (b) {
     h += `<tr><td>${sw("--series-2")}${t("tWith")}</td><td>${kw(b.meter_w)} kW</td></tr>`;
     h += `<tr><td>${sw("--series-3")}${t("tBattery")}</td><td>${kw(b.battery_w)} kW</td></tr>`;

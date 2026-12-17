@@ -78,6 +78,8 @@ Keep new decision logic in `ems_core/` so it stays testable.
 
 A scenario is a file of JSON lines, one per 10-second control cycle. Each line holds what the decision core received in that cycle (the budget, the peak ceilings, every appliance's readings, settings and runtime state) and what it decided. `tests/test_replay.py` runs every line through today's code and compares the decisions: which appliances are on, the reason for each, and the setpoints written.
 
+**With a home battery** a line also holds the battery's own call: its readings and settings, its runtime state, what it was told (surplus, peak need, prices) and what it decided. The replay checks that decision too: its reason, its power, whether it is written and what it claims. Two grid figures are then kept apart: `energy.grid_w` is the grid as the appliances were shown it, with the battery taken out, and `battery.meter_w` is what the meter really read.
+
 Each line carries the state it started from, so any run of lines can be cut out of a recording, and a difference is reported at the first cycle it shows in.
 
 **What a scenario cannot tell you** is how the house would have answered a different decision. The readings in the next line are the ones that really happened. A failing scenario says "the code now decides differently here", not "the quarter would have ended higher".
@@ -102,7 +104,7 @@ A recording holds appliance names, entity-independent ids and power readings. It
 python tests/scenario_tool.py check
 ```
 
-lists every cycle and appliance whose decision changed. If the change is a bug, fix the code. If it is the behaviour you meant to change, accept it:
+lists every cycle and appliance (and the battery) whose decision changed. If the change is a bug, fix the code. If it is the behaviour you meant to change, accept it:
 
 ```
 python tests/scenario_tool.py refresh
@@ -123,6 +125,7 @@ python3 tools/scenario_viewer/server.py      # then open http://localhost:8765
 ```
 
 - **What it shows:** per quarter and per cycle, the grid, solar, car and battery power; the meter's running quarter average (import only) against the High limit; High and Critical and their announcements as EMS works them out; the car's current and setpoint; the battery's charge and energy left; and every decision reason. Hover for the figures of one cycle; *Every cycle as a table* lists them all.
+- **A recorded battery is shown as it was:** the grid as the meter read it, the battery's power, charge and reasons, and the measured quarter next to the one without a battery.
 - **A battery can be put in.** Its power, capacity, starting charge, mode, priority, reserve and floor are set on the page, and it is run cycle by cycle as the coordinator runs it. The quarter table puts the result next to the recording.
 - **The appliances are not decided again:** they draw what they drew in the recording. That holds for a peak discharge, which only comes once they are cut. A battery that charges ahead of an appliance would in reality have left it less; the page then says how much.
 - **Nobody switches off after Critical** holds the house and the appliances at their draw just before the first Critical cycle: what would have happened had nobody acted.

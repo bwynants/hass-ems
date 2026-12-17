@@ -65,6 +65,9 @@ class BatteryOptions:
     reserve_soc: float = battery.DEFAULT_RESERVE_SOC
     floor_soc: float = battery.DEFAULT_FLOOR_SOC
     dual_tariff: bool = True
+    # Discharging for the house in the cheap period: "always" or "never"
+    # (the select's "smart" needs the sun forecast, which is not recorded).
+    offpeak_discharge: str = "always"
 
 
 # ---- reading a scenario ----------------------------------------------------
@@ -258,6 +261,7 @@ def _battery_input(opts: BatteryOptions, soc: float, power_w: float) -> battery.
         soc=soc, charge_w=max(power_w, 0.0), discharge_w=max(-power_w, 0.0),
         max_charge_w=opts.max_charge_w, max_discharge_w=opts.max_discharge_w,
         reserve_soc=opts.reserve_soc, floor_soc=opts.floor_soc,
+        offpeak_floor_soc=100.0 if opts.offpeak_discharge == "never" else None,
     )
 
 
@@ -358,6 +362,9 @@ def run(records: list[dict], opts: BatteryOptions | None, *,
                 start=(q * DEMAND_QUARTER_SECONDS + offset), partial_start=partial,
                 kws=quarter_kws, seconds=done, high_kw=None, discharged_kwh=0.0,
                 charged_kwh={}, solar_kwh=0.0,
+                # The meter as it really read, when the recording has a
+                # battery in every cycle of the quarter.
+                real_kws=0.0, real_all=True,
             )
         until = cs[i + 1].now if i + 1 < len(cs) else None
         dt = (until - c.now).total_seconds() if until else 10.0
@@ -461,6 +468,21 @@ def run(records: list[dict], opts: BatteryOptions | None, *,
         if power > 0 and after_w > 0:
             taken_ws += min(power, after_w) * dt
 
+        # What a real battery did, when the recording has one (not while the
+        # house is held: that is no longer what happened).
+        recorded = None
+        rb = None if c.held else c.record.get("battery")
+        if rb and rb.get("meter_w") is not None:
+            inp = rb.get("input") or {}
+            recorded = dict(
+                meter_w=round(rb["meter_w"], 1),
+                battery_w=round((inp.get("charge_w") or 0.0) - (inp.get("discharge_w") or 0.0), 1),
+                soc=inp.get("soc"),
+                reason=(rb.get("result") or {}).get("reason"),
+            )
+            quarters[q]["real_kws"] += max(rb["meter_w"], 0.0) / 1000.0 * dt
+        else:
+            quarters[q]["real_all"] = False
         decisions = c.record.get("result", {}).get("decisions", {})
         demand = dict(level=level, alerts=announced,
                       estimate_kw=None if estimate is None else round(estimate, 3))
@@ -468,6 +490,7 @@ def run(records: list[dict], opts: BatteryOptions | None, *,
             t=c.now.isoformat(), kind=c.kind, grid_w=round(c.grid_w, 1),
             solar_w=None if c.solar_w is None else round(c.solar_w, 1),
             demand=demand,
+            recorded=recorded,
             grid_known=c.grid_known, held=c.held, meter_w=round(meter_w, 1),
             quarter=q, quarter_done=round(done, 1),
             # The quarter so far, as the meter counts it (energy over the
@@ -516,6 +539,11 @@ def run(records: list[dict], opts: BatteryOptions | None, *,
             solar_kwh=round(d["solar_kwh"], 3),
             level=d.get("level"), alerts=d.get("alerts", []),
             stored_kwh=None if d.get("stored_kwh") is None else round(d["stored_kwh"], 3),
+            real_avg_kw=(
+                round(d["real_kws"] / DEMAND_QUARTER_SECONDS, 3)
+                if d["real_all"] and not d["partial_start"] and d["seconds"] >= DEMAND_QUARTER_SECONDS - 15
+                else None
+            ),
         ))
     return dict(offset=offset, series=series, quarters=quarter_list,
                 taken_from_appliances_kwh=round(taken_ws / 3.6e6, 3))

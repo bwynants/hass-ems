@@ -195,6 +195,9 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         # it was counted to discharge this cycle (W).
         self._battery_boost = False
         self._battery_discharge_w = 0.0
+        # The battery's call this cycle, (snapshot, decision), for the cycle
+        # record; the snapshot is None while recording is off.
+        self._battery_record = None
         # How the battery's entities are read and written.
         self.battery_driver = battery_control.BatteryDriver(hass)
         # EMS has taken the battery over (put it in the mode that obeys the
@@ -931,6 +934,8 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         That is what keeps the appliances from running on battery power, and
         what lets the surplus be shared out by priority.
         """
+        # The battery's call of this cycle, for the cycle record.
+        self._battery_record = None
         raw = get_battery(self.entry)
         if raw is None:
             self.battery_data = None
@@ -1138,7 +1143,12 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         )
         cost = battery.stored_cost(batt, ctx)
         before = state.power_w
+        snapshot = (
+            replay.snapshot_battery(batt, state, ctx, now, meter_w=self._battery_grid_w)
+            if self.cycle_recorder is not None else None
+        )
         decision = battery.decide(batt, state, ctx, now)
+        self._battery_record = (snapshot, decision)
         if decision.reason == battery.REASON_UNMANAGED:
             # Handed back: stop it and put it back in its own mode, once.
             if self._battery_taken or before:
@@ -1577,7 +1587,9 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
                     quarter_offset=self._quarter_offset(),
                 )
                 if snapshot is not None:
-                    self.cycle_recorder.write(replay.with_result(snapshot, shed))
+                    self.cycle_recorder.write(replay.with_battery(
+                        replay.with_result(snapshot, shed), *(self._battery_record or (None, None))
+                    ))
                 self._note_command_outcomes(await control.apply_commands(
                     self.hass, shed.kept, shed.fixed_amps_commands, inputs, raw_by_uid
                 ))
@@ -1682,7 +1694,9 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             claim_priority=claim_priority, claim_amps=claim_amps,
         )
         if snapshot is not None:
-            self.cycle_recorder.write(replay.with_result(snapshot, result))
+            self.cycle_recorder.write(replay.with_battery(
+                replay.with_result(snapshot, result), *(self._battery_record or (None, None))
+            ))
         if measurement_lost:
             _LOGGER.warning(
                 "grid measurement lost for >%ds; holding running appliances at "
