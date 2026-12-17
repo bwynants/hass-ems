@@ -1,0 +1,768 @@
+<!DOCTYPE html>
+<html lang="en" id="html">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EMS scenario replay</title>
+<style>
+.viz-root {
+  color-scheme: light;
+  --surface-1: #ffffff;
+  --surface-2: #f5f5f4;
+  --surface-3: #e9e9e7;
+  --border: #dcdcda;
+  --text-primary: #191919;
+  --text-secondary: #666666;
+  --grid: #ececea;
+  --series-1: #257de0;   /* without a battery */
+  --series-2: #f47230;   /* with a battery */
+  --series-3: #00b894;   /* the battery */
+  --series-4: #f2a600;   /* solar */
+  --series-5: #ee7fac;   /* appliance 1 */
+  --series-6: #008a17;   /* appliance 2 */
+  --series-7: #6a4ce2;   /* appliance 3 */
+  --critical: #dc3c3d;
+  --warning: #fbb315;
+  --good: #0aac23;
+  --good-text: #006c10;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .viz-root {
+    color-scheme: dark;
+    --surface-1: #191919;
+    --surface-2: #232323;
+    --surface-3: #2e2e2e;
+    --border: #3a3a3a;
+    --text-primary: #efefef;
+    --text-secondary: #9c9c9c;
+    --grid: #2a2a2a;
+    --series-1: #338ced;
+    --series-2: #e76624;
+    --series-3: #00a888;
+    --series-4: #d28e05;
+    --series-5: #e24d8b;
+    --series-6: #0aac23;
+    --series-7: #9887ef;
+    --critical: #dc3c3d;
+    --warning: #fbb315;
+    --good: #0aac23;
+    --good-text: #0aac23;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body.viz-root {
+  background: var(--surface-1); color: var(--text-primary);
+  font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+main { max-width: 1400px; margin: 0 auto; padding: 16px 20px 40px; }
+h1 { font-size: 18px; margin: 0 0 4px; font-weight: 600; }
+.sub { color: var(--text-secondary); margin: 0 0 14px; font-size: 13px; }
+.controls {
+  display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: end;
+  padding: 12px; background: var(--surface-2); border: 1px solid var(--border);
+  border-radius: 8px; margin-bottom: 12px;
+}
+.controls label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--text-secondary); }
+.controls label.inline { flex-direction: row; align-items: center; gap: 6px; font-size: 13px; color: var(--text-primary); }
+.controls select, .controls input[type=number] {
+  font: inherit; font-size: 13px; padding: 4px 6px; border-radius: 6px;
+  border: 1px solid var(--border); background: var(--surface-1); color: var(--text-primary);
+}
+.controls input[type=number] { width: 78px; }
+.controls .group { display: flex; gap: 10px; align-items: end; padding-left: 14px; border-left: 1px solid var(--border); }
+.controls .group[aria-disabled=true] label:not(.inline) { opacity: .45; }
+#scenario { min-width: 330px; }
+.notes { color: var(--text-secondary); font-size: 12px; margin: 6px 0 12px; }
+.quarters { border-collapse: collapse; font-size: 13px; margin-bottom: 12px; font-variant-numeric: tabular-nums; }
+.quarters th, .quarters td { padding: 4px 12px 4px 0; text-align: right; border-bottom: 1px solid var(--grid); }
+.quarters th { color: var(--text-secondary); font-weight: 500; }
+.quarters th:first-child, .quarters td:first-child { text-align: left; }
+.verdict { white-space: nowrap; }
+.verdict.over { color: var(--critical); }
+.verdict.under { color: var(--good-text); }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; color: var(--text-secondary); margin: 4px 0 6px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { display: inline-block; width: 16px; height: 0; border-top: 2px solid; }
+.legend i.dash { border-top-style: dashed; }
+#chart { position: relative; }
+#chart svg { display: block; width: 100%; overflow: visible; }
+svg text { fill: var(--text-secondary); font-size: 11px; }
+svg .title { fill: var(--text-primary); font-size: 12px; font-weight: 600; }
+svg .lane-label { fill: var(--text-primary); font-size: 11px; }
+svg .axis line, svg .grid line { stroke: var(--grid); }
+svg .zero { stroke: var(--text-secondary); stroke-opacity: .5; }
+svg .qline { stroke: var(--text-secondary); stroke-opacity: .35; stroke-dasharray: 2 3; }
+svg .high { stroke: var(--text-secondary); stroke-dasharray: 6 4; stroke-width: 1.5; fill: none; }
+svg path.line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+svg .cross { stroke: var(--text-primary); stroke-opacity: .5; pointer-events: none; }
+.tip {
+  position: absolute; pointer-events: none; background: var(--surface-1); color: var(--text-primary);
+  border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 12px;
+  box-shadow: 0 4px 14px rgba(0,0,0,.15); min-width: 220px; display: none; z-index: 2;
+  font-variant-numeric: tabular-nums;
+}
+.tip .t { font-weight: 600; margin-bottom: 4px; }
+.tip table { border-collapse: collapse; }
+.tip td { padding: 1px 8px 1px 0; }
+.tip td:last-child { text-align: right; padding-right: 0; max-width: 320px; }
+.tip .sw { display: inline-block; width: 10px; height: 2px; vertical-align: middle; margin-right: 6px; }
+.tip .muted { color: var(--text-secondary); }
+.warn { color: var(--text-primary); border-left: 3px solid var(--critical); padding: 4px 10px; background: var(--surface-2); border-radius: 0 6px 6px 0; }
+.head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.langs { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+.langs button { font: inherit; font-size: 12px; border: 0; padding: 3px 10px; background: var(--surface-1); color: var(--text-secondary); cursor: pointer; }
+.langs button[aria-pressed=true] { background: var(--surface-3); color: var(--text-primary); font-weight: 600; }
+.err { color: var(--critical); white-space: pre-wrap; font-family: ui-monospace, monospace; font-size: 12px; }
+details { margin-top: 18px; }
+details summary { cursor: pointer; color: var(--text-secondary); }
+.cycles { border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; margin-top: 8px; }
+.cycles th, .cycles td { padding: 2px 10px 2px 0; text-align: right; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+.cycles th { color: var(--text-secondary); font-weight: 500; position: sticky; top: 0; background: var(--surface-1); }
+.cycles td.l, .cycles th.l { text-align: left; }
+.tablewrap { max-height: 480px; overflow: auto; }
+</style>
+</head>
+<body class="viz-root">
+<main>
+  <div class="head">
+    <h1 data-i18n="title">EMS scenario replay</h1>
+    <div class="langs" role="group" aria-label="Language / Taal">
+      <button type="button" data-lang="en">English</button><button type="button" data-lang="nl">Nederlands</button>
+    </div>
+  </div>
+  <p class="sub" data-i18n-html="sub"></p>
+
+  <form class="controls" id="form" onsubmit="return false">
+    <label><span data-i18n="scenario"></span> <select id="scenario"></select></label>
+    <label class="inline"><input type="checkbox" id="hold"> <span data-i18n="hold"></span></label>
+    <label><span data-i18n="offset"></span> <input type="number" id="offset" step="0.1"></label>
+    <div class="group" id="bgroup">
+      <label class="inline"><input type="checkbox" id="battery"> <span data-i18n="battery"></span></label>
+      <label><span data-i18n="power"></span> <input type="number" id="power_kw" value="3.5" min="0.1" step="0.1"></label>
+      <label><span data-i18n="capacity"></span> <input type="number" id="capacity_kwh" value="5" min="0.5" step="0.5"></label>
+      <label><span data-i18n="startSoc"></span> <input type="number" id="soc" value="100" min="0" max="100" step="1"></label>
+      <label><span data-i18n="mode"></span> <select id="mode"></select></label>
+      <label data-i18n-title="priorityHelp"><span data-i18n="priority"></span> <input type="number" id="priority" value="50" min="0" step="1"></label>
+      <label><span data-i18n="reserve"></span> <input type="number" id="reserve" value="20" min="0" max="100" step="1"></label>
+      <label><span data-i18n="floor"></span> <input type="number" id="floor" value="5" min="0" max="100" step="1"></label>
+    </div>
+  </form>
+
+  <div id="status" class="notes"></div>
+  <div id="warning" class="notes warn" hidden></div>
+  <table class="quarters" id="quarters"></table>
+  <div class="legend" id="legend"></div>
+  <div id="chart"><svg id="svg"></svg><div class="tip" id="tip"></div></div>
+  <p class="notes" data-i18n="notes"></p>
+
+  <details id="tabledetails">
+    <summary data-i18n="table"></summary>
+    <div class="tablewrap"><table class="cycles" id="cycles"></table></div>
+  </details>
+</main>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const NS = "http://www.w3.org/2000/svg";
+const FIELDS = ["power_kw", "capacity_kwh", "soc", "mode", "priority", "reserve", "floor", "offset"];
+let data = null;
+
+const I18N = {
+  en: {
+    title: "EMS scenario replay",
+    sub: "A recorded scenario from <code>tests/scenarios</code>, replayed with the integration's own battery logic (<code>ems_core.battery</code>) beside it.",
+    scenario: "Scenario", hold: "Nobody switches off after Critical", offset: "Quarter offset (s)",
+    battery: "Battery", power: "Power (kW)", capacity: "Capacity (kWh)", startSoc: "Start SOC (%)", mode: "Mode",
+    priority: "Priority", priorityHelp: "Lower runs first: appliances with a lower number than the battery are ahead of it",
+    reserve: "Reserve (%)", floor: "Floor (%)", auto: "auto",
+    notes: "The appliances draw what they drew in the recording; they are not decided again. The battery is run cycle by cycle as the coordinator would run it: its peak need is checked only once the managed appliances draw nothing, against the rest of the quarter up to the High limit, on the meter as it reads with the battery. Critical cycles carry no grid reading: the grid is drawn on a straight line between the readings around them. \"Nobody switches off\" holds everything at what it drew just before the first Critical cycle.",
+    table: "Every cycle as a table",
+    replaying: "Replaying…", critical: "Critical",
+    status: (n, off, src) => `${n} cycles · meter quarter offset ${off} s (${src})`,
+    src: { recorded: "recorded", site: "from this site's newer recordings", fitted: "fitted to the recording", synthetic: "synthetic: on the clock", given: "given" },
+    warning: (kwh) => `⚠ The battery charged ${kwh} kWh on power that appliances after it in priority drew in the recording. They are not decided again here, so the grid with the battery shows that as import; in reality they would have had that much less.`,
+    qQuarter: "Quarter (meter)", qHigh: "High", qCharged: (a) => `${a} charged`, qWithout: "Without battery", qWith: "With battery", qGave: "Battery gave",
+    part: "(part)", covers: (s) => `the recording covers ${s} s of it`,
+    vHeld: "✓ under High thanks to the battery", vOver: "▲ over High", vBoth: " (both)", vUnder: "✓ under High",
+    lgWithout: "Grid without a battery", lgWith: "Grid with the battery", lgBattery: "Battery (− discharging, + charging)",
+    lgSolar: "Solar production", qSolar: "Solar", tSolar: "Solar", cSolar: "Solar (kW)",
+    pPowerSolar: "Grid power, solar and car charging (kW)",
+    lgHigh: "High limit", lgCharging: (a) => `${a} charging`, lgSetpoint: "Setpoint",
+    laneQuarter: "Quarter", laneEms: "EMS", laneGrid: "Grid reading", laneBattery: "Battery", held: "held: nobody switches off (what-if)", filled: "filled in: no reading during Critical",
+    pPower: "Grid power and car charging (kW)",
+    pSoFar: "Quarter so far (kW): the meter's running quarter average, which ends at the quarter's figure",
+    pCurrent: "Car charging current and setpoint (A)",
+    pSoc: (who) => `State of charge, ${who} (%)`, socBattery: "battery", socCar: "car", and: " and ",
+    tWithout: "Grid without battery", tWith: "Grid with the battery", tBattery: "Battery", tReasonNeed: "reason · peak need",
+    tCharge: "charge", tSoFar: "Quarter so far", tInto: "into the quarter", tHigh: "High limit",
+    tCharging: (a) => `${a} charging`, tCurrent: "current / setpoint", tCarCharge: "car charge", tReason: "reason",
+    cTime: "Time", cKind: "Kind", cGrid: "Grid (kW)", cSoFar: "So far (kW)", cHigh: "High (kW)", cWith: "With battery (kW)",
+    cBattery: "Battery (kW)", cBReason: "Battery reason", cSoc: "SOC (%)", cSoFarWith: "So far with (kW)", cReason: (a) => `${a} reason`,
+    pEnergy: "Battery energy left (kWh)", lgStored: "Stored", lgReserveLine: "Peak reserve", lgFloorLine: "Floor",
+    qLeft: "Battery left", tLeft: "left (above floor)", cLeft: "Left (kWh)",
+    laneEmsRec: "EMS (recorded)", laneEmsWithout: "EMS without battery", laneEmsWith: "EMS with battery",
+    high: "High", alert: (k) => `🔔 ${k === "critical" ? "Critical" : "High"} announced`,
+    qWarn: "Warning without / with", none: "none", announced: "announced", tEms: "EMS",
+    cHeld: " (held)", cFilled: " (filled)",
+  },
+  nl: {
+    title: "EMS-scenario opnieuw afspelen",
+    sub: "Een opgenomen scenario uit <code>tests/scenarios</code>, opnieuw afgespeeld met de eigen batterijlogica van de integratie (<code>ems_core.battery</code>) ernaast.",
+    scenario: "Scenario", hold: "Niemand schakelt af na Kritiek", offset: "Kwartierverschuiving (s)",
+    battery: "Batterij", power: "Vermogen (kW)", capacity: "Capaciteit (kWh)", startSoc: "Laadtoestand bij start (%)", mode: "Modus",
+    priority: "Prioriteit", priorityHelp: "Lagere nummers eerst: toestellen met een lager nummer dan de batterij gaan voor",
+    reserve: "Piekreserve (%)", floor: "Ondergrens (%)", auto: "auto",
+    notes: "De toestellen trekken wat ze in de opname trokken; ze worden niet opnieuw beslist. De batterij wordt cyclus per cyclus aangestuurd zoals de coördinator dat zou doen: of ze voor een piek moet ontladen, wordt pas bekeken zodra de beheerde toestellen niets meer trekken, tegen de rest van het kwartier tot de hoge limiet, op de meter zoals die met de batterij leest. Kritieke cycli hebben geen netmeting: het net wordt in een rechte lijn getekend tussen de metingen ervoor en erna. \"Niemand schakelt af\" houdt alles vast op wat het trok vlak voor de eerste kritieke cyclus.",
+    table: "Elke cyclus als tabel",
+    replaying: "Afspelen…", critical: "Kritiek",
+    status: (n, off, src) => `${n} cycli · kwartierverschuiving van de meter ${off} s (${src})`,
+    src: { recorded: "opgenomen", site: "uit de nieuwere opnames van deze locatie", fitted: "afgeleid uit de opname", synthetic: "synthetisch: op de klok", given: "opgegeven" },
+    warning: (kwh) => `⚠ De batterij laadde ${kwh} kWh met vermogen dat toestellen na haar in prioriteit in de opname trokken. Die worden hier niet opnieuw beslist, dus het net met de batterij toont dat als afname; in werkelijkheid hadden zij zoveel minder gekregen.`,
+    qQuarter: "Kwartier (meter)", qHigh: "Hoog", qCharged: (a) => `${a} geladen`, qWithout: "Zonder batterij", qWith: "Met batterij", qGave: "Batterij gaf",
+    part: "(deel)", covers: (s) => `de opname dekt er ${s} s van`,
+    vHeld: "✓ dankzij de batterij onder Hoog", vOver: "▲ boven Hoog", vBoth: " (beide)", vUnder: "✓ onder Hoog",
+    lgWithout: "Net zonder batterij", lgWith: "Net met de batterij", lgBattery: "Batterij (− ontladen, + laden)",
+    lgSolar: "Zonneproductie", qSolar: "Zon", tSolar: "Zon", cSolar: "Zon (kW)",
+    pPowerSolar: "Netvermogen, zon en laden van de auto (kW)",
+    lgHigh: "Hoge limiet", lgCharging: (a) => `${a} laadt`, lgSetpoint: "Instelwaarde",
+    laneQuarter: "Kwartier", laneEms: "EMS", laneGrid: "Netmeting", laneBattery: "Batterij", held: "vastgehouden: niemand schakelt af (wat-als)", filled: "ingevuld: geen meting tijdens Kritiek",
+    pPower: "Netvermogen en laden van de auto (kW)",
+    pSoFar: "Kwartier tot nu (kW): het lopende kwartiergemiddelde van de meter, dat eindigt op het cijfer van het kwartier",
+    pCurrent: "Laadstroom en instelwaarde van de auto (A)",
+    pSoc: (who) => `Laadtoestand, ${who} (%)`, socBattery: "batterij", socCar: "auto", and: " en ",
+    tWithout: "Net zonder batterij", tWith: "Net met de batterij", tBattery: "Batterij", tReasonNeed: "reden · piekbehoefte",
+    tCharge: "laadtoestand", tSoFar: "Kwartier tot nu", tInto: "in het kwartier", tHigh: "Hoge limiet",
+    tCharging: (a) => `${a} laadt`, tCurrent: "stroom / instelwaarde", tCarCharge: "laadtoestand auto", tReason: "reden",
+    cTime: "Tijd", cKind: "Soort", cGrid: "Net (kW)", cSoFar: "Tot nu (kW)", cHigh: "Hoog (kW)", cWith: "Met batterij (kW)",
+    cBattery: "Batterij (kW)", cBReason: "Reden batterij", cSoc: "Laadtoestand (%)", cSoFarWith: "Tot nu met (kW)", cReason: (a) => `Reden ${a}`,
+    pEnergy: "Resterende energie in de batterij (kWh)", lgStored: "Opgeslagen", lgReserveLine: "Piekreserve", lgFloorLine: "Ondergrens",
+    qLeft: "Batterij over", tLeft: "over (boven ondergrens)", cLeft: "Over (kWh)",
+    laneEmsRec: "EMS (opname)", laneEmsWithout: "EMS zonder batterij", laneEmsWith: "EMS met batterij",
+    high: "Hoog", alert: (k) => `🔔 melding ${k === "critical" ? "Kritiek" : "Hoog"}`,
+    qWarn: "Waarschuwing zonder / met", none: "geen", announced: "gemeld", tEms: "EMS",
+    cHeld: " (vastgehouden)", cFilled: " (ingevuld)",
+  },
+};
+let lang = "en";
+let names = {};          // the integration's names for reasons and modes, per language
+const t = (key, ...args) => {
+  const v = (I18N[lang] || I18N.en)[key] ?? I18N.en[key];
+  return typeof v === "function" ? v(...args) : v;
+};
+// A reason as the integration names it in Dutch; in English the code itself.
+function reasonLabel(kind, code) {
+  if (!code || lang === "en") return code;
+  return ((names[lang] || {})[kind] || {})[code] || code;
+}
+function reasonFull(kind, code) {
+  const label = reasonLabel(kind, code);
+  return !code ? "–" : label === code ? code : `${label} (${code})`;
+}
+
+let fmtTime, fmtHM, fmtDay;
+function makeFormats() {
+  const loc = lang === "nl" ? "nl-BE" : "en-GB";
+  fmtTime = new Intl.DateTimeFormat(loc, { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+  fmtHM = new Intl.DateTimeFormat(loc, { hour: "2-digit", minute: "2-digit", hour12: false });
+  fmtDay = new Intl.DateTimeFormat(loc, { weekday: "short", day: "numeric", month: "short", year: "numeric" });
+}
+const kw = (w) => (w / 1000).toFixed(2);
+const css = (name) => getComputedStyle(document.body).getPropertyValue(name).trim();
+
+function el(tag, attrs = {}, parent = null, text = null) {
+  const node = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) if (v !== null && v !== undefined) node.setAttribute(k, v);
+  if (text !== null) node.textContent = text;
+  if (parent) parent.appendChild(node);
+  return node;
+}
+
+// ---- state in the URL -----------------------------------------------------
+
+function readHash() {
+  const p = new URLSearchParams(location.hash.slice(1));
+  for (const f of FIELDS) if (p.has(f)) $(f).value = p.get(f);
+  if (p.has("battery")) $("battery").checked = p.get("battery") === "1";
+  if (p.has("hold")) $("hold").checked = p.get("hold") === "1";
+  if (p.has("lang") && I18N[p.get("lang")]) lang = p.get("lang");
+  return p.get("name");
+}
+
+function query() {
+  const p = new URLSearchParams();
+  p.set("name", $("scenario").value);
+  p.set("battery", $("battery").checked ? "1" : "0");
+  p.set("hold", $("hold").checked ? "1" : "0");
+  for (const f of FIELDS) if ($(f).value !== "") p.set(f, $(f).value);
+  p.set("lang", lang);
+  return p;
+}
+
+// ---- loading --------------------------------------------------------------
+
+async function init() {
+  const res = await fetch("/api/scenarios");
+  info = await res.json();
+  names = info.reasons || {};
+  lang = localStorage.getItem("ems-replay-lang") || ((navigator.language || "").startsWith("nl") ? "nl" : "en");
+  const wantedMode = new URLSearchParams(location.hash.slice(1)).get("mode") || "off_peak";
+  const wanted = readHash();
+  applyLang();
+  $("mode").value = wantedMode;
+  if (wanted && info.scenarios.some((s) => s.name === wanted)) $("scenario").value = wanted;
+  else if (info.scenarios.some((s) => s.name === "hogeheide_cooking_load_charger_shed")) {
+    $("scenario").value = "hogeheide_cooking_load_charger_shed";
+  }
+  syncBatteryGroup();
+  $("form").addEventListener("change", () => { syncBatteryGroup(); load(); });
+  window.addEventListener("resize", () => data && draw());
+  for (const b of document.querySelectorAll("[data-lang]")) {
+    b.addEventListener("click", () => {
+      lang = b.dataset.lang;
+      localStorage.setItem("ems-replay-lang", lang);
+      applyLang();
+      history.replaceState(null, "", "#" + query().toString());
+      if (data) { showStatus(); draw(); }
+    });
+  }
+  load();
+}
+
+let info = null;
+function applyLang() {
+  makeFormats();
+  $("html").lang = lang;
+  document.title = t("title");
+  for (const n of document.querySelectorAll("[data-i18n]")) n.textContent = t(n.dataset.i18n);
+  for (const n of document.querySelectorAll("[data-i18n-html]")) n.innerHTML = t(n.dataset.i18nHtml);
+  for (const n of document.querySelectorAll("[data-i18n-title]")) n.title = t(n.dataset.i18nTitle);
+  for (const b of document.querySelectorAll("[data-lang]")) b.setAttribute("aria-pressed", b.dataset.lang === lang ? "true" : "false");
+  const mode = $("mode").value || "off_peak";
+  const modeNames = (names[lang] || names.en || {}).battery_mode || {};
+  $("mode").innerHTML = info.modes.map((m) => `<option value="${m}">${modeNames[m] ? `${modeNames[m]} (${m})` : m}</option>`).join("");
+  $("mode").value = mode;
+  const chosen = $("scenario").value;
+  $("scenario").innerHTML = info.scenarios.map((s) => {
+    const start = new Date(s.start);
+    const label = `${s.name} · ${fmtDay.format(start)} ${fmtHM.format(start)}${s.critical ? " · " + t("critical") : ""}`;
+    return `<option value="${s.name}">${label}</option>`;
+  }).join("");
+  if (chosen) $("scenario").value = chosen;
+  $("offset").placeholder = data ? `${t("auto")} (${data.offset.toFixed(1)})` : t("auto");
+}
+
+function showStatus() {
+  const src = t("src")[data.offset_source] || data.offset_source;
+  $("status").textContent = t("status", data.cycles, data.offset.toFixed(1), src);
+  $("status").classList.remove("err");
+  $("offset").placeholder = `${t("auto")} (${data.offset.toFixed(1)})`;
+  const taken = data.with ? data.with.taken_from_appliances_kwh : 0;
+  $("warning").hidden = !(taken >= 0.01);
+  $("warning").textContent = t("warning", taken.toFixed(2));
+}
+
+function syncBatteryGroup() {
+  const on = $("battery").checked;
+  $("bgroup").setAttribute("aria-disabled", on ? "false" : "true");
+  for (const f of ["power_kw", "capacity_kwh", "soc", "mode", "priority", "reserve", "floor"]) $(f).disabled = !on;
+}
+
+let seq = 0;
+async function load() {
+  const mine = ++seq;
+  const q = query();
+  history.replaceState(null, "", "#" + q.toString());
+  $("status").textContent = t("replaying");
+  try {
+    const res = await fetch("/api/replay?" + q.toString());
+    const body = await res.json();
+    if (mine !== seq) return;
+    if (!res.ok) throw new Error(body.error || res.statusText);
+    data = body;
+    showStatus();
+    draw();
+  } catch (err) {
+    if (mine !== seq) return;
+    $("status").textContent = String(err.message || err);
+    $("status").classList.add("err");
+  }
+}
+
+// ---- the quarter summary --------------------------------------------------
+
+function quarterTable() {
+  const without = data.without.quarters;
+  const withQ = data.with ? data.with.quarters : null;
+  const apps = data.without.series[0].appliances.map((a) => a.name);
+  let html = `<tr><th>${t("qQuarter")}</th><th>${t("qHigh")}</th>`;
+  for (const a of apps) html += `<th>${t("qCharged", a)}</th>`;
+  const solar = hasSolar();
+  if (solar) html += `<th>${t("qSolar")}</th>`;
+  html += `<th>${t("qWithout")}</th>`;
+  if (withQ) html += `<th>${t("qWith")}</th><th>${t("qGave")}</th><th>${t("qLeft")}</th>`;
+  html += `<th>${t("qWarn")}</th><th></th></tr>`;
+  without.forEach((q, i) => {
+    const s = new Date(q.start), e = new Date(q.end);
+    const part = q.complete ? "" : ` <span class="muted" title="${t("covers", q.covered_seconds)}">${t("part")}</span>`;
+    const high = q.high_kw == null ? "–" : q.high_kw.toFixed(2) + " kW";
+    html += `<tr><td>${fmtHM.format(s)}–${fmtHM.format(e)}${part}</td><td>${high}</td>`;
+    for (const a of apps) html += `<td>${(q.charged_kwh[a] || 0).toFixed(2)} kWh</td>`;
+    if (solar) html += `<td>${q.solar_kwh.toFixed(2)} kWh</td>`;
+    html += `<td>${q.avg_kw.toFixed(2)} kW</td>`;
+    let final = q;
+    if (withQ) {
+      final = withQ[i];
+      html += `<td>${final.avg_kw.toFixed(2)} kW</td><td>${final.discharged_kwh.toFixed(2)} kWh</td>`;
+      html += `<td>${final.stored_kwh == null ? "–" : final.stored_kwh.toFixed(2) + " kWh"}</td>`;
+    }
+    const warn = (x) => {
+      if (!x.level) return t("none");
+      const name = x.level === "critical" ? t("critical") : t("high");
+      return x.alerts && x.alerts.length ? `${name} · ${t("announced")}` : name;
+    };
+    html += `<td>${warn(q)}${withQ ? " / " + warn(final) : ""}</td>`;
+    let verdict = "";
+    if (q.complete && q.high_kw != null) {
+      const over = (x) => x.avg_kw > q.high_kw + 0.005;
+      if (withQ) {
+        if (over(q) && !over(final)) verdict = `<span class="verdict under">${t("vHeld")}</span>`;
+        else if (over(final)) verdict = `<span class="verdict over">${t("vOver")}${over(q) ? t("vBoth") : ""}</span>`;
+        else verdict = `<span class="verdict under">${t("vUnder")}</span>`;
+      } else {
+        verdict = over(q) ? `<span class="verdict over">${t("vOver")}</span>` : `<span class="verdict under">${t("vUnder")}</span>`;
+      }
+    }
+    html += `<td>${verdict}</td></tr>`;
+  });
+  $("quarters").innerHTML = html;
+}
+
+// ---- the chart ------------------------------------------------------------
+
+function appColor(i) { return css(`--series-${5 + (i % 3)}`); }
+const hasSolar = () => data.without.series.some((p) => p.solar_w > 0);
+
+function runs(values) {
+  // [{from, to, value}] over indices with the same value.
+  const out = [];
+  values.forEach((v, i) => {
+    const last = out[out.length - 1];
+    if (last && last.value === v) last.to = i;
+    else out.push({ from: i, to: i, value: v });
+  });
+  return out;
+}
+
+function draw() {
+  quarterTable();
+  const W = $("chart").clientWidth;
+  const svg = $("svg");
+  svg.innerHTML = "";
+  const S0 = data.without.series;
+  const S1 = data.with ? data.with.series : null;
+  const n = S0.length;
+  const times = S0.map((p) => new Date(p.t).getTime());
+  // Wide enough for the longest lane name.
+  const measure = document.createElement("canvas").getContext("2d");
+  measure.font = `11px ${getComputedStyle(document.body).fontFamily}`;
+  const laneNames = [t("laneQuarter"), t("laneEmsRec"), t("laneEmsWithout"), t("laneEmsWith"), t("laneGrid"), t("laneBattery"),
+    ...S0[0].appliances.map((a) => a.name)];
+  const left = Math.max(64, Math.ceil(Math.max(...laneNames.map((n) => measure.measureText(n).width))) + 16), right = 16;
+  const t0 = times[0], t1 = times[n - 1] + 10000;
+  const x = (t) => left + (t - t0) / (t1 - t0) * (W - left - right);
+  const xi = (i) => x(times[i]);
+  const nextX = (i) => (i + 1 < n ? xi(i + 1) : x(t1));
+  const apps = S0[0].appliances.map((a) => a.name);
+
+  // Legend
+  let lg = `<span><i style="border-color:${css("--series-1")}"></i>${t("lgWithout")}</span>`;
+  if (S1) lg += `<span><i style="border-color:${css("--series-2")}"></i>${t("lgWith")}</span><span><i style="border-color:${css("--series-3")}"></i>${t("lgBattery")}</span>`;
+  if (hasSolar()) lg += `<span><i style="border-color:${css("--series-4")}"></i>${t("lgSolar")}</span>`;
+  lg += `<span><i class="dash" style="border-color:${css("--text-secondary")}"></i>${t("lgHigh")}</span>`;
+  apps.forEach((a, i) => { lg += `<span><i style="border-color:${appColor(i)}"></i>${t("lgCharging", a)}</span>`; });
+  if (apps.length) lg += `<span><i class="dash" style="border-color:${css("--text-secondary")};border-top-style:dotted"></i>${t("lgSetpoint")}</span>`;
+  $("legend").innerHTML = lg;
+
+  let y = 0;
+  const panels = [];
+
+  // Lanes: state bands that annotate the run.
+  const laneH = 20, laneGap = 3;
+  const lanes = [];
+  lanes.push({ name: t("laneQuarter"), quarter: true });
+  const levelLabel = (v) => v === "critical" ? "⚠ " + t("critical") : "⚠ " + t("high");
+  const levelLane = (name, S) => ({
+    name, values: S.map((p) => p.demand.level || ""), level: true, label: levelLabel,
+    alerts: S.map((p) => p.demand.alerts || []),
+  });
+  lanes.push({ name: t("laneEmsRec"), values: S0.map((p) => p.kind === "critical" ? "critical" : ""), level: true, label: levelLabel });
+  lanes.push(levelLane(S1 ? t("laneEmsWithout") : "EMS", S0));
+  if (S1) lanes.push(levelLane(t("laneEmsWith"), S1));
+  lanes.push({ name: t("laneGrid"), values: S0.map((p) => p.held ? "held" : p.grid_known ? "" : "filled"), soft: true, label: (v) => t(v) });
+  apps.forEach((a, k) => lanes.push({
+    name: a, values: S0.map((p) => p.appliances[k].reason || ""),
+    hot: (v) => /critical|shed|blocked/.test(v), label: (v) => reasonLabel("appliance", v),
+  }));
+  if (S1) lanes.push({ name: t("laneBattery"), values: S1.map((p) => p.battery_reason || ""), battery: (v) => v === "peak", label: (v) => reasonLabel("battery", v) });
+
+  const laneTop = 6;
+  lanes.forEach((lane, li) => {
+    const top = laneTop + li * (laneH + laneGap);
+    el("text", { x: left - 8, y: top + 14, "text-anchor": "end", class: "lane-label" }, svg, lane.name);
+    if (lane.quarter) {
+      data.without.quarters.forEach((q, qi) => {
+        const a = Math.max(x(new Date(q.start).getTime()), left), b = Math.min(x(new Date(q.end).getTime()), W - right);
+        if (b <= a) return;
+        el("rect", { x: a + 1, y: top, width: Math.max(b - a - 2, 0), height: laneH, rx: 4, fill: css(qi % 2 ? "--surface-3" : "--surface-2") }, svg);
+        const w = S1 ? data.with.quarters[qi] : null;
+        let label = `${fmtHM.format(new Date(q.start))} · ${q.avg_kw.toFixed(2)}${w ? " → " + w.avg_kw.toFixed(2) : ""} kW`;
+        if (!q.complete) label += " " + t("part");
+        clipText(svg, label, a + 6, top + 14, b - a - 10, "lane-label");
+      });
+      return;
+    }
+    for (const r of runs(lane.values)) {
+      if (!r.value) continue;
+      const a = xi(r.from), b = nextX(r.to);
+      let fill = css("--surface-3"), opacity = 1;
+      if (lane.hot && lane.hot(r.value)) { fill = css("--critical"); opacity = 0.22; }
+      if (lane.level) { fill = css(r.value === "critical" ? "--critical" : "--warning"); opacity = r.value === "critical" ? 0.28 : 0.35; }
+      if (lane.battery && lane.battery(r.value)) { fill = css("--series-3"); opacity = 0.3; }
+      if (lane.soft) opacity = 0.7;
+      el("rect", { x: a + 0.5, y: top, width: Math.max(b - a - 1, 1), height: laneH, rx: 3, fill, "fill-opacity": opacity }, svg);
+      const label = lane.label ? lane.label(r.value) : r.value;
+      clipText(svg, label, a + 4, top + 14, b - a - 6, "lane-label");
+    }
+    // The announcements: a bell where one goes out.
+    (lane.alerts || []).forEach((list, i) => {
+      for (const k of list) {
+        const ax = xi(i);
+        el("line", { x1: ax, x2: ax, y1: top - 1, y2: top + laneH + 1, stroke: css("--text-primary"), "stroke-width": 1.5 }, svg);
+        const tag = el("text", { x: ax + 3, y: top + 14, class: "lane-label" }, svg, t("alert", k));
+        const bw = tag.getComputedTextLength() + 6;
+        const bg = el("rect", { x: ax + 1, y: top + 2, width: bw, height: laneH - 4, rx: 3, fill: css("--surface-1") }, null);
+        svg.insertBefore(bg, tag);
+      }
+    });
+  });
+  y = laneTop + lanes.length * (laneH + laneGap) + 12;
+
+  // Panels share the x axis; each has its own single y axis.
+  function panel(title, h, unit, seriesList, opts = {}) {
+    const top = y, bottom = y + h;
+    let lo = opts.min ?? Infinity, hi = opts.max ?? -Infinity;
+    for (const s of seriesList) for (const v of s.values) if (v != null && isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+    for (const v of opts.include || []) if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+    if (!isFinite(lo)) { lo = 0; hi = 1; }
+    if (hi - lo < 1e-6) hi = lo + 1;
+    const ticks = niceTicks(lo, hi, Math.max(2, Math.round(h / 45)));
+    lo = Math.min(lo, ticks[0]); hi = Math.max(hi, ticks[ticks.length - 1]);
+    const yv = (v) => bottom - (v - lo) / (hi - lo) * (h - 18) - 0;
+    el("text", { x: left, y: top - 2, class: "title" }, svg, title);
+    const g = el("g", { class: "grid" }, svg);
+    for (const t of ticks) {
+      el("line", { x1: left, x2: W - right, y1: yv(t), y2: yv(t) }, g);
+      el("text", { x: left - 8, y: yv(t) + 4, "text-anchor": "end" }, svg, `${+t.toFixed(2)}${unit}`);
+    }
+    if (lo < 0 && hi > 0) el("line", { x1: left, x2: W - right, y1: yv(0), y2: yv(0), class: "zero" }, svg);
+    for (const s of seriesList) {
+      let d = "";
+      if (s.ramp) {
+        // From each cycle's start value to its end value.
+        s.values.forEach((v, i) => {
+          const brk = d === "" || (s.breakAt && s.breakAt(i));
+          d += `${brk ? "M" : "L"}${xi(i).toFixed(1)},${yv(s.ramp[i]).toFixed(1)}L${nextX(i).toFixed(1)},${yv(v).toFixed(1)}`;
+        });
+        el("path", { d, class: "line", stroke: s.color }, svg);
+        continue;
+      }
+      s.values.forEach((v, i) => {
+        if (v == null || !isFinite(v)) return;
+        const brk = d === "" || (s.breakAt && s.breakAt(i)) || s.values[i - 1] == null;
+        // A step line: the value holds until the next cycle.
+        d += `${brk ? "M" : "L"}${xi(i).toFixed(1)},${yv(v).toFixed(1)}H${nextX(i).toFixed(1)}`;
+      });
+      el("path", { d, class: s.cls || "line", stroke: s.color, "stroke-width": s.width || null, style: s.dash ? `stroke-dasharray:${s.dash}` : null }, svg);
+    }
+    panels.push({ top, bottom, yv });
+    y = bottom + 34;
+    return yv;
+  }
+
+  // Quarter boundary helpers
+  const qOf = S0.map((p) => p.quarter);
+  const newQuarter = (i) => i > 0 && qOf[i] !== qOf[i - 1];
+
+  // 1. Power
+  const high = S0.map((p) => p.high_kw);
+  const power = [{ values: S0.map((p) => p.grid_w / 1000), color: css("--series-1") }];
+  if (S1) {
+    power.push({ values: S1.map((p) => p.meter_w / 1000), color: css("--series-2") });
+    power.push({ values: S1.map((p) => p.battery_w / 1000), color: css("--series-3") });
+  }
+  if (hasSolar()) power.push({ values: S0.map((p) => p.solar_w == null ? null : p.solar_w / 1000), color: css("--series-4") });
+  apps.forEach((a, k) => power.push({ values: S0.map((p) => p.appliances[k].power_w / 1000), color: appColor(k), width: 1.5 }));
+  power.push({ values: high, cls: "high", color: null });
+  panel(t(hasSolar() ? "pPowerSolar" : "pPower"), 230, "", power);
+
+  // 2. The quarter so far
+  const sofar = [{ values: S0.map((p) => p.avg_kw), ramp: S0.map((p) => p.avg_start_kw), color: css("--series-1"), breakAt: newQuarter }];
+  if (S1) sofar.push({ values: S1.map((p) => p.avg_kw), ramp: S1.map((p) => p.avg_start_kw), color: css("--series-2"), breakAt: newQuarter });
+  sofar.push({ values: high, cls: "high", color: null });
+  panel(t("pSoFar"), 170, "", sofar, { min: 0 });
+
+  // 3. Appliances
+  if (apps.length) {
+    const appSeries = [];
+    apps.forEach((a, k) => {
+      appSeries.push({ values: S0.map((p) => p.appliances[k].amps), color: appColor(k) });
+      appSeries.push({ values: S0.map((p) => p.appliances[k].setpoint), color: appColor(k), dash: "2 3", width: 1.5 });
+    });
+    panel(t("pCurrent"), 120, "", appSeries, { min: 0 });
+  }
+
+  // 4. Battery charge
+  const socs = [];
+  if (S1) socs.push({ values: S1.map((p) => p.soc), color: css("--series-3") });
+  apps.forEach((a, k) => {
+    const v = S0.map((p) => p.appliances[k].soc);
+    if (v.some((x) => x != null)) socs.push({ values: v, color: appColor(k) });
+  });
+  if (socs.length) {
+    const who = [S1 ? t("socBattery") : null, socs.length > (S1 ? 1 : 0) ? t("socCar") : null].filter(Boolean).join(t("and"));
+    panel(t("pSoc", who), 100, "", socs, { min: 0, max: 100 });
+  }
+  if (S1) {
+    const bat = data.battery;
+    const level = (pct) => S1.map(() => bat.capacity_kwh * pct / 100);
+    panel(t("pEnergy"), 110, "", [
+      { values: level(bat.reserve_soc), cls: "high", color: null },
+      { values: level(bat.floor_soc), cls: "high", color: null, dash: "2 3" },
+      { values: S1.map((p) => p.stored_kwh), color: css("--series-3") },
+    ], { min: 0, max: bat.capacity_kwh });
+    const yv = panels[panels.length - 1].yv;
+    // Name the two levels at the right end.
+    el("text", { x: W - right - 4, y: yv(bat.capacity_kwh * bat.reserve_soc / 100) - 4, "text-anchor": "end" }, svg, `${t("lgReserveLine")} ${bat.reserve_soc}%`);
+    // The floor at the other end: the two lie close together.
+    el("text", { x: left + 4, y: yv(bat.capacity_kwh * bat.floor_soc / 100) - 4 }, svg, `${t("lgFloorLine")} ${bat.floor_soc}%`);
+  }
+
+  const H = y - 20;
+  // Quarter boundaries across everything.
+  for (const q of data.without.quarters) {
+    const xq = x(new Date(q.start).getTime());
+    if (xq > left && xq < W - right) el("line", { x1: xq, x2: xq, y1: laneTop, y2: H - 14, class: "qline" }, svg);
+  }
+  // Time axis
+  const stepMs = pickStep(t1 - t0, W - left - right);
+  for (let t = Math.ceil(t0 / stepMs) * stepMs; t <= t1; t += stepMs) {
+    el("text", { x: x(t), y: H, "text-anchor": "middle" }, svg, fmtHM.format(new Date(t)));
+  }
+  svg.setAttribute("height", H + 6);
+  svg.setAttribute("viewBox", `0 0 ${W} ${H + 6}`);
+
+  // Hover
+  const cross = el("line", { y1: laneTop, y2: H - 14, class: "cross", visibility: "hidden" }, svg);
+  const hit = el("rect", { x: left, y: 0, width: W - left - right, height: H, fill: "transparent" }, svg);
+  const tip = $("tip");
+  const showAt = (px) => {
+    let i = 0;
+    while (i + 1 < n && xi(i + 1) <= px) i++;
+    cross.setAttribute("x1", xi(i)); cross.setAttribute("x2", xi(i));
+    cross.setAttribute("visibility", "visible");
+    tip.innerHTML = tipHtml(i);
+    tip.style.display = "block";
+    const tw = tip.offsetWidth;
+    tip.style.left = (px + 14 + tw > W ? px - 14 - tw : px + 14) + "px";
+    tip.style.top = "8px";
+  };
+  hit.addEventListener("pointermove", (e) => {
+    const r = svg.getBoundingClientRect();
+    showAt((e.clientX - r.left) * (W / r.width));
+  });
+  hit.addEventListener("pointerleave", () => { cross.setAttribute("visibility", "hidden"); tip.style.display = "none"; });
+
+  cycleTable();
+}
+
+function clipText(svg, label, x, y, maxW, cls) {
+  if (maxW < 14) return;
+  const node = el("text", { x, y, class: cls }, svg, label);
+  let s = label;
+  while (node.getComputedTextLength() > maxW && s.length > 1) {
+    s = s.slice(0, -1);
+    node.textContent = s + "…";
+  }
+  if (s.length <= 1 && node.getComputedTextLength() > maxW) node.remove();
+}
+
+function tipHtml(i) {
+  const a = data.without.series[i];
+  const b = data.with ? data.with.series[i] : null;
+  const sw = (v) => `<span class="sw" style="background:${css(v)}"></span>`;
+  const when = new Date(a.t);
+  let h = `<div class="t">${fmtTime.format(when)}${a.kind === "critical" ? " · ⚠ " + t("critical") : ""}</div><table>`;
+  const grid = a.held ? t("held") : a.grid_known ? "" : t("filled");
+  h += `<tr><td>${sw("--series-1")}${t("tWithout")}</td><td>${kw(a.grid_w)} kW${grid ? ` <span class="muted">${grid}</span>` : ""}</td></tr>`;
+  if (a.solar_w != null && hasSolar()) h += `<tr><td>${sw("--series-4")}${t("tSolar")}</td><td>${kw(a.solar_w)} kW</td></tr>`;
+  if (b) {
+    h += `<tr><td>${sw("--series-2")}${t("tWith")}</td><td>${kw(b.meter_w)} kW</td></tr>`;
+    h += `<tr><td>${sw("--series-3")}${t("tBattery")}</td><td>${kw(b.battery_w)} kW</td></tr>`;
+    h += `<tr><td class="muted">  ${t("tReasonNeed")}</td><td>${reasonFull("battery", b.battery_reason)} · ${kw(b.need_w)} kW</td></tr>`;
+    h += `<tr><td class="muted">  ${t("tCharge")}</td><td>${b.soc.toFixed(1)} % · ${b.stored_kwh.toFixed(2)} kWh</td></tr>`;
+    h += `<tr><td class="muted">  ${t("tLeft")}</td><td>${b.usable_kwh.toFixed(2)} kWh</td></tr>`;
+  }
+  h += `<tr><td class="muted">${t("tSoFar")}</td><td>${a.avg_kw.toFixed(3)}${b ? " → " + b.avg_kw.toFixed(3) : ""} kW</td></tr>`;
+  h += `<tr><td class="muted">  ${t("tInto")}</td><td>${Math.round(a.quarter_done)} s</td></tr>`;
+  if (a.high_kw != null) h += `<tr><td class="muted">${t("tHigh")}</td><td>${a.high_kw.toFixed(2)} kW</td></tr>`;
+  const lv = (p) => p.demand.level ? (p.demand.level === "critical" ? t("critical") : t("high")) : "–";
+  const al = (p) => (p.demand.alerts || []).map((k) => " · " + t("alert", k)).join("");
+  h += `<tr><td class="muted">${t("tEms")}</td><td>${lv(a)}${al(a)}${b ? " → " + lv(b) + al(b) : ""}</td></tr>`;
+  a.appliances.forEach((p, k) => {
+    h += `<tr><td>${'<span class="sw" style="background:' + appColor(k) + '"></span>'}${t("tCharging", p.name)}</td><td>${kw(p.power_w)} kW</td></tr>`;
+    h += `<tr><td class="muted">  ${t("tCurrent")}</td><td>${p.amps.toFixed(1)} A${p.setpoint != null ? " / " + (+p.setpoint).toFixed(1) + " A" : ""}</td></tr>`;
+    if (p.soc != null) h += `<tr><td class="muted">  ${t("tCarCharge")}</td><td>${(+p.soc).toFixed(0)} %</td></tr>`;
+    h += `<tr><td class="muted">  ${t("tReason")}</td><td>${reasonFull("appliance", p.reason)}</td></tr>`;
+  });
+  return h + "</table>";
+}
+
+function cycleTable() {
+  if (!$("tabledetails").open) { $("tabledetails").ontoggle = () => cycleTable(); return; }
+  const S0 = data.without.series, S1 = data.with ? data.with.series : null;
+  const apps = S0[0].appliances.map((a) => a.name);
+  let h = `<tr><th class='l'>${t("cTime")}</th><th class='l'>${t("cKind")}</th><th>${t("cGrid")}</th>${hasSolar() ? `<th>${t("cSolar")}</th>` : ""}<th>${t("cSoFar")}</th><th>${t("cHigh")}</th>`;
+  if (S1) h += `<th>${t("cWith")}</th><th>${t("cBattery")}</th><th class='l'>${t("cBReason")}</th><th>${t("cSoc")}</th><th>${t("cLeft")}</th><th>${t("cSoFarWith")}</th>`;
+  for (const a of apps) h += `<th>${a} (kW)</th><th>${a} (A)</th><th>${a} ${t("cSoc")}</th><th class='l'>${t("cReason", a)}</th>`;
+  h += "</tr>";
+  S0.forEach((a, i) => {
+    const b = S1 && S1[i];
+    h += `<tr><td class='l'>${fmtTime.format(new Date(a.t))}</td><td class='l'>${a.kind === "critical" ? t("critical") : a.kind}${a.held ? t("cHeld") : a.grid_known ? "" : t("cFilled")}</td><td>${kw(a.grid_w)}</td>${hasSolar() ? `<td>${a.solar_w == null ? "–" : kw(a.solar_w)}</td>` : ""}<td>${a.avg_kw.toFixed(3)}</td><td>${a.high_kw == null ? "–" : a.high_kw.toFixed(2)}</td>`;
+    if (b) h += `<td>${kw(b.meter_w)}</td><td>${kw(b.battery_w)}</td><td class='l'>${reasonLabel("battery", b.battery_reason) || ""}</td><td>${b.soc.toFixed(1)}</td><td>${b.stored_kwh.toFixed(2)}</td><td>${b.avg_kw.toFixed(3)}</td>`;
+    for (const p of a.appliances) h += `<td>${kw(p.power_w)}</td><td>${p.amps.toFixed(1)}</td><td>${p.soc == null ? "–" : (+p.soc).toFixed(0)}</td><td class='l'>${reasonLabel("appliance", p.reason) || ""}</td>`;
+    h += "</tr>";
+  });
+  $("cycles").innerHTML = h;
+}
+
+function niceTicks(lo, hi, count) {
+  const span = hi - lo;
+  const raw = span / count;
+  const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= raw) || 10 * mag;
+  const out = [];
+  for (let v = Math.floor(lo / step) * step; v <= hi + step * 0.999; v += step) out.push(+v.toFixed(6));
+  return out;
+}
+
+function pickStep(spanMs, px) {
+  const steps = [60, 120, 300, 600, 900, 1800, 3600].map((s) => s * 1000);
+  return steps.find((s) => spanMs / s <= px / 70) || 3600000;
+}
+
+init();
+</script>
+</body>
+</html>
