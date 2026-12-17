@@ -513,6 +513,55 @@ async def test_what_the_battery_discharged_is_not_room_for_the_appliances(
     assert ceil["peak"] == coordinator._demand_amps("high_limit", 230.0)   # noqa: SLF001
 
 
+# ---- leave room for the sun -------------------------------------------------
+
+async def _choose_mode(hass, freezer, calls, entry, mode: str) -> None:
+    await hass.services.async_call(
+        "select", "select_option",
+        {"entity_id": battery_entity(hass, entry, "select", "battery_mode"), "option": mode},
+        blocking=True,
+    )
+    await run_cycles(hass, freezer, calls, 1)
+
+
+async def test_room_for_the_sun_is_hidden_unless_the_mode_charges_from_the_grid(
+    hass, freezer, calls, batt_calls
+):
+    """The choice only applies to a charge from the grid: hidden in
+    `full_solar`, shown in `off_peak` and `forced`."""
+    set_sources(hass)
+    set_battery(hass)
+    entry = make_entry("full_solar")
+    await setup(hass, entry)
+    await run_cycles(hass, freezer, calls, 1)
+    reg = er.async_get(hass)
+    room = battery_entity(hass, entry, "select", "battery_room_for_sun")
+    assert reg.async_get(room).hidden_by == er.RegistryEntryHider.INTEGRATION
+
+    await _choose_mode(hass, freezer, calls, entry, "off_peak")
+    assert reg.async_get(room).hidden_by is None
+    await _choose_mode(hass, freezer, calls, entry, "forced")
+    assert reg.async_get(room).hidden_by is None
+    await _choose_mode(hass, freezer, calls, entry, "unmanaged")
+    assert reg.async_get(room).hidden_by == er.RegistryEntryHider.INTEGRATION
+
+
+async def test_room_for_the_sun_hidden_by_the_user_stays_hidden(
+    hass, freezer, calls, batt_calls
+):
+    set_sources(hass)
+    set_battery(hass)
+    entry = make_entry("full_solar")
+    await setup(hass, entry)
+    await run_cycles(hass, freezer, calls, 1)
+    reg = er.async_get(hass)
+    room = battery_entity(hass, entry, "select", "battery_room_for_sun")
+    reg.async_update_entity(room, hidden_by=er.RegistryEntryHider.USER)
+
+    await _choose_mode(hass, freezer, calls, entry, "off_peak")
+    assert reg.async_get(room).hidden_by == er.RegistryEntryHider.USER
+
+
 # ---- setting it up ----------------------------------------------------------
 
 async def test_adding_a_battery_asks_which_option_is_which(hass, calls):

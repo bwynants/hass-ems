@@ -817,3 +817,10 @@ def test_the_cooking_evening_is_not_saved_with_800_w():
     r = _replay_cooking(batt(mode=MODE_OFF_PEAK, soc=100.0, max_discharge_w=800.0))
     assert r["reasons"] == {battery.REASON_PEAK}
     assert r["quarter_kw"] > 4.5
+
+
+def test_only_off_peak_and_forced_charge_from_the_grid():
+    assert battery.charges_from_grid(MODE_OFF_PEAK)
+    assert battery.charges_from_grid(MODE_FORCED)
+    for mode in (MODE_FULL_SOLAR, MODE_PARTIAL_SOLAR, MODE_UNMANAGED):
+        assert not battery.charges_from_grid(mode)

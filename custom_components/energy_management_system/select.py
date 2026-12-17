@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from homeassistant.components.select import SelectEntity
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import callback
+from homeassistant.helpers import entity_registry as er
 from .const import (
     DOMAIN, CONF_RUNTIME_MODE, CONF_RUNTIME_MODES, CONF_NAME,
     CONF_BATTERY_ROOM_FOR_SUN, CONF_BATTERY_OFFPEAK_DISCHARGE, MODE_UNMANAGED,
@@ -184,7 +186,13 @@ class BatteryModeSelect(EMSApplianceEntity, SelectEntity):
 
 
 class BatteryRoomForSunSelect(EMSApplianceEntity, SelectEntity):
-    """Whether the solar forecast limits how far the battery charges from the grid."""
+    """Whether the solar forecast limits how far the battery charges from the grid.
+
+    It means something only in a mode that charges from the grid
+    (``battery.GRID_CHARGE_MODES``). In any other the entity is hidden (by
+    the integration, in the entity registry) and shown again when such a
+    mode is chosen. Hidden by the user, it stays as the user left it.
+    """
 
     _attr_translation_key = "battery_room_for_sun"
     _attr_icon = "mdi:weather-sunny-alert"
@@ -202,6 +210,37 @@ class BatteryRoomForSunSelect(EMSApplianceEntity, SelectEntity):
             self._appliance_id, CONF_BATTERY_ROOM_FOR_SUN, None, battery.ROOM_OFF
         )
         return value if value in battery.ROOM_CHOICES else battery.ROOM_OFF
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self._sync_hidden()
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        # The mode is read each cycle: it changes from its select, and with
+        # the tariff sensor (``off_peak`` needs one).
+        self._sync_hidden()
+        super()._handle_coordinator_update()
+
+    @callback
+    def _sync_hidden(self) -> None:
+        """Hide the entity in a mode that does not charge from the grid."""
+        entry = self.registry_entry
+        if entry is None:
+            return
+        data = self.coordinator.battery_data or {}
+        mode = data.get("mode") if data.get("uid") == self._appliance_id else None
+        if mode is None:
+            stored = self.coordinator.get_appliance_persistent_setting(
+                self._appliance_id, CONF_RUNTIME_MODE, None, MODE_UNMANAGED
+            )
+            mode = battery.effective_mode(stored, self.coordinator.dual_tariff, 0.0)
+        hide = not battery.charges_from_grid(mode)
+        hider = er.RegistryEntryHider.INTEGRATION
+        if hide and entry.hidden_by is None:
+            er.async_get(self.hass).async_update_entity(self.entity_id, hidden_by=hider)
+        elif not hide and entry.hidden_by == hider:
+            er.async_get(self.hass).async_update_entity(self.entity_id, hidden_by=None)
 
     async def async_select_option(self, option: str) -> None:
         if option not in battery.ROOM_CHOICES:

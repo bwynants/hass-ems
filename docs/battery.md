@@ -228,7 +228,7 @@ grid charge until = charge limit − expected sun ÷ capacity × 100
 
 never under the reserve. With a 7 kWh battery and 3.5 kWh of expected sun, the night charges to 50 %.
 
-- It applies in `off_peak` and `forced`. In the solar modes nothing is charged from the grid above the reserve, so it changes nothing there.
+- It applies in `off_peak` and `forced`. In the solar modes nothing is charged from the grid above the reserve, so it changes nothing there, and the select is hidden: it comes back when one of those two modes is chosen. One you hid yourself stays hidden.
 - A one-off charge ignores it.
 - It needs the battery's capacity.
 
@@ -245,7 +245,7 @@ On the battery's own device:
 | **Charge once** | Select | `off`, `now`, `next_off_peak` |
 | **Charge once up to** | Number (%) | Default 100 |
 | **Charge once for at most** | Number (h) | Default 8; 0 = no limit |
-| **Leave room for the sun** | Select | `off` or `on` |
+| **Leave room for the sun** | Select | `off` or `on`. Hidden in a mode that does not charge from the grid |
 | **Discharge in the off-peak period** | Select | `always`, `smart` or `never`. See [The off-peak period](#the-off-peak-period) |
 | **Boost down to** | Number (%) | How far a [boost](#a-boost-the-battery-for-the-car-once) may take the battery; never under the reserve |
 | **Expected sun for the battery** | Sensor (kWh) | Attributes: `status` (`ok`, `no_forecast`, `learning`), `full_at` (the hour in which the battery is expected to be full), `room_kwh`, `grid_charge_until`, `active`, `share`, `share_learned`, `hours` |

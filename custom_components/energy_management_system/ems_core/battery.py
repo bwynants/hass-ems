@@ -150,6 +150,16 @@ ROOM_CHOICES = [ROOM_OFF, ROOM_ON]
 PARTIAL_SOLAR_MIN_W = 200.0
 
 
+# The modes that charge the battery from the grid above its reserve: the
+# only ones a limit on that charge (leaving room for the sun) applies to.
+GRID_CHARGE_MODES = (MODE_OFF_PEAK, MODE_FORCED)
+
+
+def charges_from_grid(mode: str) -> bool:
+    """Whether ``mode`` charges the battery from the grid above its reserve."""
+    return mode in GRID_CHARGE_MODES
+
+
 def modes_for(dual_tariff: bool, min_w: float) -> list[str]:
     """The modes on offer for a battery.
 
