@@ -406,6 +406,22 @@ def peak_need_w(import_w: float, discharge_w: float, allowed_w: float | None) ->
     return max(0.0, max(0.0, import_w) + max(0.0, discharge_w) - allowed_w)
 
 
+def covers_peak(power_w: float | None, need_w: float, step_w: float = 1.0) -> bool:
+    """Whether a discharge answers all of the peak need.
+
+    Only then is the battery holding the quarter under the High limit, and
+    may it hold back the High/Critical announcement as an appliance being
+    cut does. A battery at its maximum (or its floor) with the house still
+    over keeps discharging for the peak every cycle; were that to count,
+    the announcement would wait for the whole quarter while the peak is set
+    regardless. The discharge is rounded down to the setpoint's step, so
+    one step short still counts as covering.
+    """
+    if power_w is None or need_w <= 0:
+        return False
+    return -power_w >= need_w - max(step_w, 1.0)
+
+
 def grid_soc_limit(full_soc: float, reserve_soc: float, capacity_kwh: float | None,
                    expected_kwh: float | None) -> float | None:
     """State of charge (%) up to which the mode may charge from the grid when

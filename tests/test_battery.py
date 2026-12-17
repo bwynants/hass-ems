@@ -1,4 +1,7 @@
 """The home battery's decision core (ems_core.battery)."""
+import json
+import pathlib
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -8,8 +11,11 @@ from ems_core.battery import (
     BatteryContext, BatteryInput, BatteryState, decide, readings,
 )
 from ems_core.const import (
+    DEMAND_PROJECTION_SKIP_SECONDS, DEMAND_QUARTER_SECONDS,
     MODE_FORCED, MODE_FULL_SOLAR, MODE_OFF_PEAK, MODE_PARTIAL_SOLAR, MODE_UNMANAGED,
+    NOT_CONSUMING_AMPS,
 )
+from ems_core.demand import rest_of_quarter_kw
 
 NOW = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)
 
@@ -400,6 +406,31 @@ def test_peak_need_does_not_fall_as_the_battery_answers():
     assert battery.peak_need_w(9000.0, 0.0, None) == 0.0
 
 
+def test_only_a_discharge_that_covers_the_need_holds_the_peak():
+    # Covering it all: the battery holds the quarter, the warning may wait.
+    assert battery.covers_peak(-900.0, 900.0)
+    # One setpoint step short (rounded down) still covers it.
+    assert battery.covers_peak(-800.0, 849.0, step_w=100.0)
+    # At its maximum with the house still over: the peak is set regardless.
+    assert not battery.covers_peak(-800.0, 2400.0)
+    assert not battery.covers_peak(-800.0, 2400.0, step_w=100.0)
+    # No need, or no discharge: nothing to hold.
+    assert not battery.covers_peak(0.0, 0.0)
+    assert not battery.covers_peak(None, 900.0)
+
+
+def test_a_battery_too_small_for_the_peak_does_not_cover_it():
+    # 800 W against the house 2.4 kW over: discharging for the peak, at its
+    # maximum, and not covering it.
+    d, _ = run(batt(soc=100.0, max_discharge_w=800.0),
+               ctx(-6100.0, peak_need_w=2400.0, off_peak=True, dual_tariff=True))
+    assert (d.reason, d.power_w) == (battery.REASON_PEAK, -800.0)
+    assert not battery.covers_peak(d.power_w, 2400.0)
+    d, _ = run(batt(soc=100.0, max_discharge_w=3500.0),
+               ctx(-6100.0, peak_need_w=2400.0, off_peak=True, dual_tariff=True))
+    assert battery.covers_peak(d.power_w, 2400.0)
+
+
 def test_grid_soc_limit_leaves_room_for_the_sun():
     assert battery.grid_soc_limit(100.0, 20.0, 7.0, 3.5) == 50.0
     assert battery.grid_soc_limit(100.0, 20.0, 7.0, 14.0) == 20.0
@@ -661,3 +692,128 @@ def test_at_its_floor_a_boost_covers_the_house_only():
 def test_a_boost_never_goes_under_the_reserve():
     d, _ = run(batt(soc=20.0, boost_floor_soc=5.0), ctx(-300.0, boost_w=3000.0))
     assert d.power_w == 0.0
+
+
+# ---- a recorded evening: hogeheide, Saturday 12 December 2026 --------------
+#
+# A car charging on grid power, then cooking: the house alone went to 6 kW.
+# EMS throttled the car and shed it at 17:50:25 UTC; High and Critical came
+# on anyway, and the quarter was saved only because the cooking was switched
+# off by hand at 17:53. The recording (tests/scenarios/
+# hogeheide_cooking_load_charger_shed.jsonl) has no battery: here one is put
+# in, and nobody switches anything off but EMS.
+
+_COOKING = pathlib.Path(__file__).resolve().parent / "scenarios" / (
+    "hogeheide_cooking_load_charger_shed.jsonl"
+)
+# The meter's quarter: its running average dropped back at 17:45:15.
+_COOKING_START = datetime(2026, 12, 12, 17, 45, 15, tzinfo=timezone.utc)
+_COOKING_END = _COOKING_START + timedelta(seconds=DEMAND_QUARTER_SECONDS)
+# The month peak that evening: 4.0 kW (the minimal_peak_warning floor) less
+# the 0.3 kW High safety.
+_COOKING_HIGH_KW = 3.7
+
+
+def _cooking_cycles() -> list[tuple[datetime, float, float]]:
+    """(time, grid W, car amps) of each cycle in the quarter.
+
+    From the first Critical cycle on, the recording shows the cooking being
+    switched off by hand. That is left out: the house is held at the last
+    draw recorded before it, with the car shed.
+    """
+    cycles: list[tuple[datetime, float, float]] = []
+    held = None
+    for line in _COOKING.read_text().splitlines():
+        record = json.loads(line)
+        now = datetime.fromisoformat(record["now"])
+        if now >= _COOKING_END:
+            break
+        if held is None and record["kind"] != "optimize":
+            held = cycles[-1][1]
+        if now < _COOKING_START:
+            continue
+        if held is not None:
+            cycles.append((now, held, 0.0))
+            continue
+        car = record["appliances"][0]["input"]
+        cycles.append((now, record["energy"]["grid_w"], car["measured_amps"]))
+    return cycles
+
+
+def _replay_cooking(b: BatteryInput) -> dict:
+    """Run the battery over the quarter as the shell would, cycle by cycle.
+
+    The battery does what it is told; what it discharges comes off the meter.
+    The peak need is worked out as in the coordinator: only once the car
+    draws nothing, past the first minute, against the High limit.
+    """
+    voltage = 230.0
+    cycles = _cooking_cycles()
+    state = BatteryState()
+    quarter_ws = discharged_ws = 0.0
+    power = 0.0
+    reasons: set[str] = set()
+    beside_the_car = False
+    for i, (now, grid_w, car_amps) in enumerate(cycles):
+        until = cycles[i + 1][0] if i + 1 < len(cycles) else _COOKING_END
+        live = replace(b, charge_w=max(power, 0.0), discharge_w=max(-power, 0.0))
+        readings(live, state, now)
+        discharge_w = state.seen_discharge_w
+        done = (now - _COOKING_START).total_seconds()
+        need = 0.0
+        if car_amps <= NOT_CONSUMING_AMPS and done >= DEMAND_PROJECTION_SKIP_SECONDS:
+            allowed_kw = rest_of_quarter_kw(
+                quarter_ws / DEMAND_QUARTER_SECONDS / 1000.0,
+                DEMAND_QUARTER_SECONDS - done, _COOKING_HIGH_KW,
+            )
+            need = battery.peak_need_w(grid_w - discharge_w, discharge_w, allowed_kw * 1000.0)
+        house_w = grid_w - car_amps * voltage
+        d = decide(live, state, ctx(-house_w, off_peak=True, dual_tariff=True,
+                                    peak_need_w=need), now)
+        power = d.power_w or 0.0
+        if power < 0:
+            reasons.add(d.reason)
+            beside_the_car = beside_the_car or car_amps > NOT_CONSUMING_AMPS
+        seconds = (until - now).total_seconds()
+        quarter_ws += (grid_w + min(power, 0.0)) * seconds
+        discharged_ws += max(-power, 0.0) * seconds
+    return {
+        "quarter_kw": quarter_ws / DEMAND_QUARTER_SECONDS / 1000.0,
+        "discharged_kwh": discharged_ws / 3_600_000.0,
+        "reasons": reasons,
+        "beside_the_car": beside_the_car,
+    }
+
+
+def test_the_cooking_evening_without_a_battery_sets_a_new_peak():
+    # Up to the first Critical cycle the replay is the recording; from there
+    # the cooking stays on. That would have ended the quarter far over 3.7.
+    r = _replay_cooking(batt(soc=100.0, max_discharge_w=0.0))
+    assert r["quarter_kw"] > 5.0
+    assert r["discharged_kwh"] == 0.0
+
+
+@pytest.mark.parametrize("b", [
+    # The weekend is cheap all day: in `off_peak` the battery sits full and
+    # does not discharge for the house, only for a peak.
+    batt(mode=MODE_OFF_PEAK, soc=100.0),
+    # In winter in `full_solar` it sits at its reserve.
+    batt(mode=MODE_FULL_SOLAR, soc=20.0),
+], ids=["off_peak_full", "full_solar_at_reserve"])
+def test_the_cooking_evening_is_held_at_the_high_limit_with_3_5_kw(b):
+    r = _replay_cooking(replace(b, max_discharge_w=3500.0))
+    assert r["quarter_kw"] <= _COOKING_HIGH_KW + 0.02
+    assert r["quarter_kw"] >= _COOKING_HIGH_KW - 0.1  # no more than it takes
+    assert r["reasons"] == {battery.REASON_PEAK}
+    # The car is shed first: the battery never steps in beside it.
+    assert r["beside_the_car"] is False
+    # Within what the reserve holds above the floor (15 % of a 5 kWh battery).
+    assert r["discharged_kwh"] < 0.75
+
+
+def test_the_cooking_evening_is_not_saved_with_800_w():
+    # The Anker's factory limit: it takes half a kW off the quarter, and the
+    # peak is set all the same.
+    r = _replay_cooking(batt(mode=MODE_OFF_PEAK, soc=100.0, max_discharge_w=800.0))
+    assert r["reasons"] == {battery.REASON_PEAK}
+    assert r["quarter_kw"] > 4.5

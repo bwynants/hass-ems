@@ -187,6 +187,7 @@ The battery does not change how the appliances are treated: they are planned, th
 - **Above the reserve** the battery covers the house anyway, so the meter ends the quarter lower than the appliances are planned for. That is extra margin.
 - **Below the reserve it steps in only when nothing is left to cut:** no managed appliance is drawing, and the house alone would end the quarter over the High limit. It then gives what is too much, down to the device's discharge floor, and never more than the house draws.
 - **The warnings stay on the real meter.** *Quarterly Demand High* comes on when the quarter is still heading over the limit with the battery discharging at its maximum, or empty.
+- **The announcement waits only while the battery covers the peak.** As with an appliance being cut, the *high* and *critical* announcements are held while the battery gives all that the house is over. A battery that is too small, at its maximum with the house still over, holds nothing back: the announcement goes out as without a battery, so someone can still switch something off.
 
 See [Peak protection](peak-protection.md) for the limits.
 
@@ -238,6 +239,7 @@ On the battery's own device:
 | Entity | Type | |
 |---|---|---|
 | **Status** | Sensor (enum) | What the battery is doing and why. Attributes: `mode`, `power` (the setpoint in force; positive charging), `would_power` and `would_reason` (what EMS would do, while `unmanaged`), `state_of_charge`, `charge_power`, `discharge_power`, `claimed_power` (what the appliances after it must leave), `before_appliances`, `peak_need`, `reserve`, `floor`, `usable_reserve_kwh`, `max_charge_power`, `max_discharge_power`, `charge_once`, `not_followed`, `boost`, `boost_floor`, `offpeak_floor`, `stored_cost` (what a kWh out of the battery costs) and `price_now` |
+| **Helping prevent the peak** | Binary sensor | On while the battery discharges and that keeps the [quarter-hour peak](#the-quarter-hour-peak) down: nothing managed is left to cut and the house alone would end the quarter over the High limit. That is so below the reserve (status *Discharging – quarter-hour peak*) and above it, where it covers the house anyway. Attributes: `covers_peak` (it gives all of what the house is over, so the quarter is held under High; false when it is at its maximum and only lowers the quarter), `peak_need` and `discharge_power` (as on the status sensor) |
 | **Mode** | Select | See [Charging](#charging) |
 | **Peak reserve** | Number (%) | See [The reserve](#the-reserve) |
 | **Charge once** | Select | `off`, `now`, `next_off_peak` |

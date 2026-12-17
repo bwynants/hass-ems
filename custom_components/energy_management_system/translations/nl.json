@@ -484,6 +484,20 @@
       },
       "command_not_followed": {
         "name": "Opdracht niet gevolgd"
+      },
+      "battery_peak": {
+        "name": "Helpt de piek voorkomen",
+        "state_attributes": {
+          "covers_peak": {
+            "name": "Dekt de piek"
+          },
+          "peak_need": {
+            "name": "Piekbehoefte"
+          },
+          "discharge_power": {
+            "name": "Ontlaadvermogen"
+          }
+        }
       }
     },
     "event": {

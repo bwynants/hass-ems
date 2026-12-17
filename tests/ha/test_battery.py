@@ -363,6 +363,76 @@ async def test_below_the_reserve_the_battery_answers_a_house_peak(
     assert coordinator.battery_data["reason"] == "peak"
 
 
+@pytest.mark.parametrize(("max_discharge_w", "held"), [(3500, True), (500, False)])
+async def test_only_a_battery_that_covers_the_peak_holds_the_announcement(
+    hass, freezer, calls, batt_calls, max_discharge_w, held
+):
+    """The same quarter: the house is 1 kW over. A battery that gives all of
+    it holds the quarter, and the announcement waits as for an appliance
+    being cut. One that can give only 500 W discharges for the peak all the
+    same, but holds nothing back: the warning goes out."""
+    freezer.move_to(datetime(2026, 12, 14, 10, 9, 30, tzinfo=timezone.utc))
+    set_sources(hass, grid=5800.0, solar=0.0, house=5800.0)
+    set_demand(hass, 3.0, 5.8, 5.0)
+    set_battery(hass, soc=12.0)
+    entry = make_entry(entry_data=DEMAND, max_discharge_w=max_discharge_w)
+    coordinator = await setup(hass, entry)
+    await run_cycles(hass, freezer, calls, 3)
+
+    assert coordinator.battery_data["reason"] == "peak"
+    assert batt_calls.power[-1] < 0
+    assert (coordinator.data["peak_action_until"] is not None) is held
+
+    # The binary sensor is on either way; whether it holds the quarter is
+    # in its attributes.
+    state = hass.states.get(battery_entity(hass, entry, "binary_sensor", "battery_peak"))
+    assert state.state == "on"
+    assert state.attributes["covers_peak"] is held
+    assert state.attributes["peak_need"] > 0
+
+
+async def test_above_the_reserve_covering_the_house_prevents_the_peak_too(
+    hass, freezer, calls, batt_calls
+):
+    """The same quarter with the battery half full: it covers the house, and
+    the 1 kW too much with it, under its ordinary `discharging`. The binary
+    sensor is on all the same; nothing is held, as nothing would be
+    announced with the meter under the limit."""
+    freezer.move_to(datetime(2026, 12, 14, 10, 9, 30, tzinfo=timezone.utc))
+    set_sources(hass, grid=5800.0, solar=0.0, house=5800.0)
+    set_demand(hass, 3.0, 5.8, 5.0)
+    set_battery(hass, soc=50.0)
+    entry = make_entry(entry_data=DEMAND)
+    coordinator = await setup(hass, entry)
+    await run_cycles(hass, freezer, calls, 3)
+
+    assert coordinator.battery_data["reason"] == "discharging"
+    assert batt_calls.power[-1] == -3500.0
+    assert coordinator.data["peak_action_until"] is None
+    state = hass.states.get(battery_entity(hass, entry, "binary_sensor", "battery_peak"))
+    assert state.state == "on"
+    assert state.attributes["covers_peak"] is True
+    assert state.attributes["discharge_power"] == 0     # what the device reports
+
+
+async def test_the_peak_binary_sensor_is_off_while_the_battery_covers_the_house(
+    hass, freezer, calls, batt_calls
+):
+    """No peak: the battery covering the house above its reserve is not
+    helping prevent one."""
+    freezer.move_to(datetime(2026, 12, 14, 10, 4, 30, tzinfo=timezone.utc))
+    set_sources(hass, grid=0.0, solar=0.0, house=2300.0)
+    set_demand(hass, 1.0, 0.0, 5.0)
+    set_battery(hass, discharge=2300.0)
+    entry = make_entry(entry_data=DEMAND)
+    await setup(hass, entry)
+    await run_cycles(hass, freezer, calls, 3)
+
+    state = hass.states.get(battery_entity(hass, entry, "binary_sensor", "battery_peak"))
+    assert state.state == "off"
+    assert state.attributes["covers_peak"] is False
+
+
 async def test_no_peak_discharge_while_an_appliance_can_still_be_cut(
     hass, freezer, calls, batt_calls
 ):

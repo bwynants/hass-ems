@@ -1158,7 +1158,15 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
                 # Written again next cycle.
                 state.written_at = None
                 self._battery_write_failures += 1
-        if decision.reason == battery.REASON_PEAK:
+        # Holding the quarter for the peak holds back its announcement, as
+        # an appliance being cut does; a battery that cannot cover the whole
+        # need is not holding it, and the warning must go out.
+        # Above the reserve it covers the house, and a peak with it, under
+        # its ordinary `discharging`: that helps as much, and needs no hold
+        # (the meter is then under the limit, so nothing is announced).
+        helping = need_w > 0 and (decision.power_w or 0.0) < 0
+        covers = helping and battery.covers_peak(decision.power_w, need_w, batt.step_w)
+        if covers and decision.reason == battery.REASON_PEAK:
             self._note_peak_action(now)
 
         usable = None
@@ -1179,6 +1187,10 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             "claim_w": round(decision.claim_w),
             "first": decision.first,
             "peak_need_w": round(need_w),
+            # Discharging while the house is over what the quarter allows,
+            # and whether that covers all of it (the quarter is then held).
+            "peak": helping,
+            "covers_peak": covers,
             "reserve_soc": batt.reserve_soc,
             "floor_soc": batt.floor_soc,
             "usable_reserve_kwh": usable,

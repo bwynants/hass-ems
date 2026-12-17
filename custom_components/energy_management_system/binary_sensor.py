@@ -10,7 +10,9 @@ from homeassistant.components.binary_sensor import (
     BinarySensorEntity,
     BinarySensorDeviceClass,
 )
-from .const import DOMAIN, CONF_NAME, CONF_EV_SOC_SENSOR, CONF_POWER_SENSOR, get_appliances
+from .const import (
+    DOMAIN, CONF_NAME, CONF_EV_SOC_SENSOR, CONF_POWER_SENSOR, get_appliances, get_battery,
+)
 from .entity import EMSEntity, EMSApplianceEntity
 from .coordinator import SolarApplianceCoordinator
 from .demand_coordinator import QuarterlyDemandCoordinator
@@ -41,6 +43,11 @@ async def async_setup_entry(hass, entry, async_add_entities):
         if app.get(CONF_POWER_SENSOR):
             entities.append(NotConsumingBinarySensor(coordinator, app))
         async_add_entities(entities, config_subentry_id=app["subentry_id"])
+    batt = get_battery(entry)
+    if batt is not None:
+        async_add_entities(
+            [BatteryPeakBinarySensor(coordinator, batt)], config_subentry_id=batt["subentry_id"]
+        )
 
 
 class QuarterlyDemandBinarySensor(EMSEntity, BinarySensorEntity):
@@ -186,3 +193,54 @@ class CommandNotFollowedBinarySensor(EMSApplianceEntity, BinarySensorEntity):
     @property
     def is_on(self) -> bool:
         return self._appliance_id in self.coordinator.command_failing_ids
+
+
+class BatteryPeakBinarySensor(EMSApplianceEntity, BinarySensorEntity):
+    """On while the home battery discharges to keep the quarter under its peak.
+
+    Nothing managed is left to cut, the house alone would end the quarter
+    over the High limit (``peak_need`` > 0) and the battery is discharging:
+    for the peak itself (its ``peak`` decision), or above its reserve for
+    the house, which takes the peak with it.
+    ``covers_peak`` says whether it gives all of what the house is over:
+    then it holds the quarter, otherwise (at its maximum) it only lowers it
+    and the peak warning goes out as without a battery. Unavailable while
+    the battery has not been read.
+    """
+
+    _attr_translation_key = "battery_peak"
+    _attr_icon = "mdi:home-battery"
+    _unrecorded_attributes = frozenset({"peak_need", "discharge_power"})
+
+    def __init__(self, coordinator: SolarApplianceCoordinator, batt) -> None:
+        super().__init__(coordinator)
+        self._appliance_id = batt["subentry_id"]
+        self._appliance_name = batt[CONF_NAME]
+        self._attr_unique_id = f"{DOMAIN}_{self._appliance_id}_battery_peak"
+
+    @property
+    def _battery(self) -> dict | None:
+        data = self.coordinator.battery_data
+        return data if data and data.get("uid") == self._appliance_id else None
+
+    @property
+    def available(self) -> bool:
+        return bool(super().available and self._battery)
+
+    @property
+    def is_on(self) -> bool:
+        data = self._battery
+        return bool(data and data.get("peak"))
+
+    @property
+    def extra_state_attributes(self):
+        data = self._battery
+        if not data:
+            return None
+        return {
+            "covers_peak": bool(data.get("covers_peak")),
+            "peak_need": data.get("peak_need_w"),
+            # As on the status sensor: what the battery reports, not the
+            # setpoint.
+            "discharge_power": data.get("discharge_w"),
+        }

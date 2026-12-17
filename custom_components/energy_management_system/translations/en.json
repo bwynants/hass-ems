@@ -484,6 +484,20 @@
       },
       "command_not_followed": {
         "name": "Command not followed"
+      },
+      "battery_peak": {
+        "name": "Helping prevent the peak",
+        "state_attributes": {
+          "covers_peak": {
+            "name": "Covers the peak"
+          },
+          "peak_need": {
+            "name": "Peak need"
+          },
+          "discharge_power": {
+            "name": "Discharge power"
+          }
+        }
       }
     },
     "event": {
