@@ -246,8 +246,10 @@ CRITICAL_HOLD_BACK_SECONDS = 60
 # that would end the quarter at (High limit − this margin) becomes the
 # ceiling for the rest of the quarter, whenever it is lower than the
 # instantaneous High ceiling. Setpoints are lowered against it first; the
-# shed is the last resort. kW below the High limit.
-DEFAULT_PEAK_SHED_SAFETY = 0.3
+# shed is the last resort. The margin is PEAK_AIM_SAFETY, further down: one
+# fixed margin under the High limit for on/off appliances and setpoints
+# alike. (Up to 0.17 it was a setting of its own, 0.3 kW by default; how
+# careful EMS is, is now set with the High safety margin alone.)
 # The projection is skipped this long into a quarter: the current-average
 # source resets a few seconds after the boundary, and a stale value with
 # ~900 s remaining projects a ceiling that is nonsense in either direction.
@@ -298,7 +300,11 @@ PEAK_BUDGET_MIN_HORIZON_SECONDS = 180
 # a write and the meter, and a quarter that ends a few hundredths of a kW
 # over where it was aimed. Whether such an appliance may stay on is judged
 # on the High limit itself; an on/off appliance keeps the shed limit.
-DEFAULT_PEAK_AIM_SAFETY = 0.1
+# Not a setting: what it covers is the lag between a write and the meter,
+# which is EMS's own and not the house's. (It was one up to 0.17.) It is
+# the shed margin as well: what an on/off appliance is kept on against,
+# and what a start is judged on.
+PEAK_AIM_SAFETY = 0.1
 # The setpoint gap. A charger draws less than the current it is allowed (at
 # a 12.5 A limit it may draw 11.3 A). With the setpoint at the budget itself
 # the appliance runs that much under it for the whole quarter; the unused

@@ -26,7 +26,6 @@ from custom_components.energy_management_system.const import DOMAIN
 
 GRID = "sensor.grid"
 SOLAR = "sensor.solar"
-HOUSE = "sensor.house"
 TARIFF = "binary_sensor.peak_tariff"
 PLUG = "switch.plug"
 PLUG_POWER = "sensor.plug_power"
@@ -65,10 +64,13 @@ def set_sources(
     hass: HomeAssistant, *, grid=500.0, solar=0.0, house=500.0, peak=True,
     plug="off", plug_power=0.0,
 ) -> None:
-    """A whole house: every source the entry below reads."""
+    """A whole house: every source the entry below reads.
+
+    ``house`` is what the house draws, for the reader: EMS has no sensor for
+    it and works it out from the grid and what it manages.
+    """
     set_power(hass, GRID, grid)
     set_power(hass, SOLAR, solar)
-    set_power(hass, HOUSE, house)
     hass.states.async_set(TARIFF, "on" if peak else "off")
     hass.states.async_set(PLUG, plug)
     set_power(hass, PLUG_POWER, plug_power)
@@ -133,7 +135,6 @@ def make_entry(
         data={
             "grid_export_sensor": GRID,
             "solar_production_sensor": SOLAR,
-            "house_load_sensor": HOUSE,
             "peak_tariff_sensor": TARIFF,
             **(entry_data or {}),
         },

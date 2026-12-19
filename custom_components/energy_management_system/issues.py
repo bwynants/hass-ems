@@ -18,6 +18,7 @@ ISSUE_SWITCH_NOT_FOLLOWED = "switch_not_followed"
 ISSUE_SETPOINT_NOT_FOLLOWED = "setpoint_not_followed"
 ISSUE_OFF_PEAK_SINGLE_TARIFF = "off_peak_single_tariff"
 ISSUE_BATTERY_NOT_FOLLOWED = "battery_not_followed"
+ISSUE_NO_GRID_SENSOR = "no_grid_sensor"
 
 
 class IssueReporter:

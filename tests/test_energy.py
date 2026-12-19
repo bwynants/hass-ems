@@ -34,20 +34,22 @@ def test_normalise_power_units():
 
 def test_excess_amps_export_is_positive():
     # grid exporting 2300 W (negative) at 230 V => +10 A surplus
-    assert calculate_excess_amps(-2300, 0, 0, 230) == 10.0
+    assert calculate_excess_amps(-2300, 230) == 10.0
 
 
 def test_excess_amps_import_is_negative():
     # grid importing 2300 W (positive) => -10 A (signed, not clamped)
-    assert calculate_excess_amps(2300, 0, 0, 230) == -10.0
+    assert calculate_excess_amps(2300, 230) == -10.0
 
 
-def test_excess_amps_fallback_solar_minus_house():
-    assert calculate_excess_amps(None, 3000, 700, 230) == (3000 - 700) / 230
+def test_without_a_grid_reading_the_surplus_is_zero():
+    """No estimate is made: with the add-back the appliances are offered
+    exactly what they draw now."""
+    assert calculate_excess_amps(None, 230) == 0
 
 
 def test_excess_amps_zero_voltage():
-    assert calculate_excess_amps(-2300, 0, 0, 0) == 0
+    assert calculate_excess_amps(-2300, 0) == 0
 
 
 def test_scaled_amps_clamps():

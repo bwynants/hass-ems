@@ -336,5 +336,4 @@ Both clear by themselves.
 - One battery per EMS entry.
 - The battery is single-setpoint: EMS does not balance phases.
 - An appliance ahead of the battery in priority, with other appliances after it, is the one case where the shares are approximate: the appliances after the battery see its claim as house load, but what they set aside for each other is still worked out on the whole surplus.
-- Without a grid power sensor the battery's power cannot be taken out of the reading, and the appliances see what the battery does as house load or surplus.
 - What the battery discharged in a quarter is forgotten on a restart; for the rest of that quarter the appliances get the room it made.

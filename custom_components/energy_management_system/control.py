@@ -13,7 +13,7 @@ from homeassistant.const import STATE_ON
 from homeassistant.core import split_entity_id
 
 from .const import (
-    CONF_GRID_EXPORT, CONF_SOLAR_PRODUCTION, CONF_HOUSE_LOAD,
+    CONF_GRID_EXPORT, CONF_SOLAR_PRODUCTION,
     CONF_PEAK_TARIFF_SENSOR, CONF_NAME, CONF_ENTITY_ID, CONF_PRIORITY,
     CONF_MIN_AMPS, CONF_MAX_AMPS, CONF_FIXED_AMPS, CONF_FIXED_CURRENT, CONF_FIXED_AMPS_HYSTERESIS_SECONDS,
     CONF_POWER_SENSOR, CONF_PARTIAL_MIN_EXCESS_AMPS, CONF_CONNECTED_SENSOR,
@@ -134,7 +134,6 @@ def build_energy_input(
     return EnergyInput(
         grid_w=read_sensor_optional(hass, config.get(CONF_GRID_EXPORT)),
         solar_w=read_sensor(hass, config.get(CONF_SOLAR_PRODUCTION)),
-        house_load_w=read_sensor(hass, config.get(CONF_HOUSE_LOAD)),
         voltage=voltage,
         off_peak=not is_peak,
         # Prices come from selectable sensor/number entities (read fresh each

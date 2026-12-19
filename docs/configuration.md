@@ -15,8 +15,7 @@
 | Field | Required | Description |
 |---|---|---|
 | `solar_production_sensor` | ✅ | Entity ID of your solar production sensor (W) |
-| `house_load_sensor` | ❌ | Entity ID of your house load sensor (W) |
-| `grid_export_sensor` | ❌ | Entity ID of your net grid power sensor (W), **import positive / export negative**. The exported (negative) part is used as the surplus budget |
+| `grid_export_sensor` | ✅ | Entity ID of your net grid power sensor (W), **import positive / export negative**. The surplus is read from it: what is exported, plus what the managed appliances draw. Required since 0.18: up to 0.17 a house load sensor could stand in for it, see [Without a grid sensor](#without-a-grid-sensor) |
 | `peak_tariff_sensor` | ❌ | Binary sensor — `on` during **peak**-tariff hours (off ⇒ off-peak). Leave it unset on a single tariff: the `off_peak` mode is then not offered, see [A single tariff](modes.md#a-single-tariff). An unavailable sensor keeps its last value for 15 minutes, then counts as peak. A change of period is acted on once it has been read for 30 seconds, so a sensor that flips for a moment during a restart or reload does not switch a night charge off |
 | `workday_sensor` | ❌ | Binary sensor of Home Assistant's Workday integration — `on` on a working day. Tells the learned house load about public holidays and days off. Without it nothing changes |
 | `voltage` | ❌ | Grid voltage in Volts (default: `230`) |
@@ -24,10 +23,8 @@
 | `demand_power_consumed_sensor` | ❌ | Current power-consumption sensor, used to project demand to the quarter's end |
 | `demand_month_max_sensor` | ❌ | Sensor with the highest quarter-hour demand recorded this month |
 | `minimal_peak_warning` | ❌ | Floor for the monthly peak, kW (default: `4`) — limits never drop below this |
-| `peak_high_safety` | ❌ | kW below the monthly peak for the **High** limit (default: `0.4`) |
+| `peak_high_safety` | ❌ | kW below the monthly peak for the **High** limit (default: `0.4`). The one margin that sets how careful EMS is: appliances are steered and shed against a fixed 0.1 kW under this limit. Up to 0.17 there were two more settings, `peak_shed_safety` and `peak_aim_safety`; they are ignored and dropped the next time the options are saved |
 | `peak_critical_safety` | ❌ | kW below the monthly peak for the **Critical** limit (default: `0.2`) |
-| `peak_shed_safety` | ❌ | kW below the **High** limit an on/off appliance is kept on against (default: `0.3`) — see [Peak protection](peak-protection.md) |
-| `peak_aim_safety` | ❌ | kW below the **High** limit where an appliance with an adjustable current steers the quarter to end (default: `0.1`) |
 | `cost_peak` | ❌ | Sensor/number entity with the import price during peak hours, €/kWh (unset: `0.40`) |
 | `cost_offpeak` | ❌ | Sensor/number entity with the import price during off-peak hours, €/kWh (unset: `0.20`). Not used on a single tariff |
 | `gain_peak` | ❌ | Sensor/number entity with the compensation per exported kWh during peak hours, €/kWh (unset: `0.10`). Read every cycle (dynamic tariffs work); with the two import prices it drives the `off_peak`-mode breakeven decision during peak hours |
@@ -39,17 +36,33 @@ The demand and `peak_*` fields are explained in [Peak protection](peak-protectio
 
 ## How the surplus is calculated
 
-Excess power (amps) is calculated from the net grid power when a grid sensor is set,
-otherwise from the solar − house-load estimate. The value is **signed**: exporting
-gives a positive surplus, importing a negative one (it is deliberately *not*
-clamped to 0 — the sign is needed so the managed add-back reconstructs the true
-gross surplus):
+Excess power (amps) is calculated from the net grid power. The value is **signed**:
+exporting gives a positive surplus, importing a negative one (it is deliberately
+*not* clamped to 0 — the sign is needed so the managed add-back reconstructs the
+true gross surplus):
 ```
-excess_amps = -grid_power_W / voltage                  (grid sensor; signed)
-            = (solar_W - house_load_W) / voltage       (fallback, no grid sensor)
+excess_amps = -grid_power_W / voltage
 ```
 The current draw of managed appliances is then added back so allocation works from
 the gross surplus.
+
+For a cycle without a grid reading the surplus counts as 0: with the add-back the
+appliances are offered exactly what they draw now, so nothing is started and nothing
+is cut on a figure that is not there. See
+[Lost grid measurement](restarts-and-lost-measurements.md#lost-grid-measurement).
+
+### Without a grid sensor
+
+Up to 0.17 the grid sensor was optional, and without one the surplus was estimated
+as solar − house load, from a `house_load_sensor`. That estimate and its sensor are
+gone: it was only right when the house sensor happened to include the managed
+appliances, and a home battery could not be taken out of it.
+
+An installation that ran without a grid sensor keeps its entry, but EMS holds the
+running appliances at their minimum and starts nothing, and raises the repair *No
+grid power sensor is configured*. Select a grid power sensor in the options to go on.
+A `house_load_sensor` still stored in the entry is ignored and dropped the next time
+the options are saved.
 
 ## Adding appliances
 

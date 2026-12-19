@@ -19,22 +19,21 @@ def normalise_power(value: float, unit: str | None) -> float:
     return value * _POWER_UNIT_MULTIPLIERS.get(unit.lower().strip(), 1.0)
 
 
-def calculate_excess_amps(
-    grid_w: float | None, solar_w: float, house_w: float, voltage: float
-) -> float:
-    """Excess surplus in amps (signed).
+def calculate_excess_amps(grid_w: float | None, voltage: float) -> float:
+    """Excess surplus in amps (signed), from the measured net grid power.
 
-    Prefers the measured net grid power (import positive, export negative) and
-    returns it SIGNED: export → positive surplus, import → negative. It must stay
-    signed so the managed-consumption add-back reconstructs the true gross
-    surplus (solar − house). Falls back to the solar − house estimate when no
-    grid reading is present. Returns 0 when voltage is unusable.
+    Import positive, export negative, returned SIGNED: export → positive
+    surplus, import → negative. It must stay signed so the managed-consumption
+    add-back reconstructs the true gross surplus (solar − house).
+
+    Without a grid reading (the meter dropped out for a cycle) the surplus is
+    0: with the add-back the appliances are then offered exactly what they
+    draw now, so nothing starts and nothing is cut on a figure that is not
+    there. Returns 0 when voltage is unusable.
     """
-    if voltage <= 0:
+    if voltage <= 0 or grid_w is None:
         return 0
-    if grid_w is not None:
-        return -grid_w / voltage
-    return (solar_w - house_w) / voltage
+    return -grid_w / voltage
 
 
 def kw_to_amps(kw: float | None, voltage: float) -> float | None:

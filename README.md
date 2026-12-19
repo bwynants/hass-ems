@@ -27,7 +27,8 @@ A Home Assistant custom integration (**EMS**) that switches and throttles househ
 
 - Home Assistant 2026.8.0 or later.
 - A sensor entity providing **solar production** in Watts (required).
-- Optional: house load sensor, net grid power sensor (import positive / export negative), peak-tariff sensor (`on` during peak hours).
+- A sensor entity providing the **net grid power** in Watts, import positive / export negative (required).
+- Optional: peak-tariff sensor (`on` during peak hours).
 
 ## Installation
 

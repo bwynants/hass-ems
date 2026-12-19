@@ -30,8 +30,8 @@ All values are in kW and are exposed as sensors (see [Entities](entities.md#quar
 | Month peak | The month's highest quarter so far, never below `minimal_peak_warning` (default 4) | What must not be exceeded |
 | Critical limit | Month peak − `peak_critical_safety` (default 0.2) | Backstop: everything managed is shed |
 | High limit | Month peak − `peak_high_safety` (default 0.4) | The instantaneous ceiling for grid import |
-| Aim limit | High limit − `peak_aim_safety` (default 0.1) | Where an appliance with a setpoint steers the quarter to end |
-| Shed limit | High limit − `peak_shed_safety` (default 0.3) | What an on/off appliance is kept on against |
+| Aim limit | High limit − 0.1 (fixed; a setting up to 0.17) | Where an appliance with a setpoint steers the quarter to end. The 0.1 kW covers the lag between writing a setpoint and the meter showing it |
+| Shed limit | The aim limit (a setting of its own up to 0.17) | What an on/off appliance is kept on against, and what a start is judged on |
 
 The thresholds are entered as plain numbers in the options; no helper entities are needed.
 
@@ -53,13 +53,13 @@ The projection makes the setpoint step down progressively as a quarter tightens,
 
 - The projection is skipped in the **first minute** of a quarter, because the meter's running average lags the reset. Only the High limit applies then.
 - The projection can only tighten the High limit, never loosen it for a start.
-- In a steady quarter the projection binds from the first minute and keeps the estimate under the High limit. `peak_shed_safety` is therefore the only safety margin; no extra reserve is held back on the High limit.
+- In a steady quarter the projection binds from the first minute and keeps the estimate under the High limit. The 0.1 kW under the High limit is therefore the only margin EMS keeps of its own; no extra reserve is held back on the High limit. How careful EMS is, is set with `peak_high_safety`: a larger value lowers the High limit and everything under it.
 
 ### An appliance with a setpoint is its own reserve
 
 While it runs above its minimum, a peak elsewhere in the house is answered by lowering it, so it does not need the shed margin as well.
 
-- Its setpoint steers the quarter to the **aim limit** (`peak_aim_safety` under High). In the first minute, without a projection, it holds the aim limit as a flat rate, so the setpoint carries over the quarter boundary.
+- Its setpoint steers the quarter to the **aim limit** (0.1 kW under High). In the first minute, without a projection, it holds the aim limit as a flat rate, so the setpoint carries over the quarter boundary.
 - Whether it may **stay on** is judged on the projection to the **High limit**, not the shed limit.
 - An **on/off appliance** has nothing to lower and keeps the shed limit.
 - While an on/off appliance runs on grid power **beside** it, the appliance with a setpoint steers to the shed limit too and is judged on it, so it does not use up the room the on/off appliance is judged on.
@@ -154,7 +154,7 @@ Whether a **running** appliance may stay on is judged on the projected ceiling a
 A shed costs the rest of the quarter because of the lockout, and a load peak is often over within minutes. So when even the projection has no room, a running appliance is still not shed while this holds: if it keeps its current draw for 60 s more (`PEAK_SHED_GUARD_SECONDS`) and is switched off then, the quarter still ends under the shed limit with the rest of the house drawing what it draws now.
 
 - The switch-off therefore comes when the house alone is about to fill the quarter. A short burst does not cost the appliance the quarter.
-- The price: a quarter that does need the shed ends close to the shed limit rather than well under it. That is what `peak_shed_safety` is the margin for.
+- The price: a quarter that does need the shed ends close to the shed limit rather than well under it. That is what the 0.1 kW under the High limit is the margin for; raise `peak_high_safety` for more.
 - In the first minute, without a projection, the High limit stands in for it.
 - The deferral is off while the grid reading is stale, and it never starts an appliance.
 

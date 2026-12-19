@@ -125,7 +125,7 @@ def simulate_base_load_step() -> list[dict]:
     start = datetime(2026, 12, 1, 18, 0, tzinfo=timezone.utc)
     states: dict = {}
     energy = EnergyInput(
-        grid_w=None, solar_w=0.0, house_load_w=0.0, voltage=voltage, off_peak=True,
+        grid_w=None, solar_w=0.0, voltage=voltage, off_peak=True,
         cost_peak=0.40, cost_offpeak=0.20, gain_peak=0.10, gain_offpeak=0.10,
     )
     records = []
@@ -189,7 +189,7 @@ def simulate_two_chargers() -> list[dict]:
     start = datetime(2026, 12, 1, 19, 0, tzinfo=timezone.utc)
     states: dict = {}
     energy = EnergyInput(
-        grid_w=None, solar_w=0.0, house_load_w=0.0, voltage=voltage, off_peak=True,
+        grid_w=None, solar_w=0.0, voltage=voltage, off_peak=True,
         cost_peak=0.40, cost_offpeak=0.20, gain_peak=0.10, gain_offpeak=0.10,
     )
     records = []

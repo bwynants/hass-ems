@@ -144,7 +144,6 @@ class EnergyInput:
     """Grid/solar snapshot and tariff context for a control cycle."""
     grid_w: float | None
     solar_w: float
-    house_load_w: float
     voltage: float
     off_peak: bool
     cost_peak: float

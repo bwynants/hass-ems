@@ -6,7 +6,6 @@
         "description": "Configure the energy sources used to decide when appliances may run.",
         "data": {
           "solar_production_sensor": "Solar production sensor",
-          "house_load_sensor": "House load sensor",
           "grid_export_sensor": "Grid power sensor (import positive)",
           "peak_tariff_sensor": "Peak tariff sensor",
           "workday_sensor": "Workday sensor",
@@ -17,8 +16,6 @@
           "minimal_peak_warning": "Minimum peak warning (kW)",
           "peak_high_safety": "High safety margin (kW)",
           "peak_critical_safety": "Critical safety margin (kW)",
-          "peak_shed_safety": "Proactive shed margin (kW)",
-          "peak_aim_safety": "Setpoint aim margin (kW)",
           "cost_peak": "Peak import price entity (€/kWh)",
           "cost_offpeak": "Off-peak import price entity (€/kWh)",
           "gain_peak": "Peak export compensation entity (€/kWh)",
@@ -28,8 +25,7 @@
         },
         "data_description": {
           "solar_production_sensor": "Sensor reporting solar production in watts (required).",
-          "house_load_sensor": "Optional sensor reporting total house load in watts.",
-          "grid_export_sensor": "Optional net grid power sensor (watts): positive when importing, negative when exporting. The exported (negative) part becomes the surplus budget; preferred over the solar minus house-load estimate.",
+          "grid_export_sensor": "Net grid power sensor (watts): positive when importing, negative when exporting. EMS reads the surplus from it: what is exported, plus what the managed appliances draw.",
           "peak_tariff_sensor": "Binary sensor that is on during peak-tariff hours. Leave empty when your contract has a single tariff: the Off-peak mode is then not offered and the off-peak prices are not used.",
           "workday_sensor": "Optional binary sensor of the Workday integration (on = working day). EMS then knows that a day is a public holiday or a day off, and expects the house to behave like on a day off.",
           "voltage": "Voltage (or a number entity) used to convert watts to amps. Defaults to 230 V.",
@@ -37,10 +33,8 @@
           "demand_power_consumed_sensor": "Sensor reporting current power consumption, used to project demand to the end of the quarter.",
           "demand_month_max_sensor": "Sensor reporting the highest quarter-hour demand recorded this month. Required for the quarterly-demand sensors.",
           "minimal_peak_warning": "Floor for the monthly peak in kW (e.g. 4). The limits never drop below this.",
-          "peak_high_safety": "kW subtracted from the monthly peak to set the High limit (e.g. 0.4).",
+          "peak_high_safety": "kW subtracted from the monthly peak to set the High limit (e.g. 0.4). This is the margin that sets how careful EMS is: appliances are lowered and shed against a fixed 0.1 kW under this limit.",
           "peak_critical_safety": "kW subtracted from the monthly peak to set the Critical limit (e.g. 0.2).",
-          "peak_shed_safety": "kW below the High limit the optimizer aims for over the rest of the quarter: appliance amps are lowered, and the appliance shed as a last resort, before the High limit itself is reached (e.g. 0.3). An appliance shed for peak stays off until the next quarter.",
-          "peak_aim_safety": "kW below the High limit where an appliance with an adjustable current steers the quarter to end (e.g. 0.1). Such an appliance can be lowered when something else in the house peaks, so it does not need the shed margin as well; whether it may stay on is judged on the High limit itself. On/off appliances keep the shed margin.",
           "cost_peak": "Sensor or number entity with the price you pay per kWh imported during peak hours. Leave empty to use the default (0.40 €/kWh).",
           "cost_offpeak": "Sensor or number entity with the price you pay per kWh imported during off-peak hours. Leave empty to use the default (0.20 €/kWh).",
           "gain_peak": "Sensor or number entity with what you receive per kWh exported during peak hours; leave empty for the default (0.10 €/kWh). Read every cycle, so dynamic tariffs work. Together with the two import prices it drives the off_peak-mode breakeven decision.",
@@ -60,7 +54,6 @@
         "description": "Update the energy sources used to decide when appliances may run.",
         "data": {
           "solar_production_sensor": "Solar production sensor",
-          "house_load_sensor": "House load sensor",
           "grid_export_sensor": "Grid power sensor (import positive)",
           "peak_tariff_sensor": "Peak tariff sensor",
           "workday_sensor": "Workday sensor",
@@ -71,8 +64,6 @@
           "minimal_peak_warning": "Minimum peak warning (kW)",
           "peak_high_safety": "High safety margin (kW)",
           "peak_critical_safety": "Critical safety margin (kW)",
-          "peak_shed_safety": "Proactive shed margin (kW)",
-          "peak_aim_safety": "Setpoint aim margin (kW)",
           "cost_peak": "Peak import price entity (€/kWh)",
           "cost_offpeak": "Off-peak import price entity (€/kWh)",
           "gain_peak": "Peak export compensation entity (€/kWh)",
@@ -82,8 +73,7 @@
         },
         "data_description": {
           "solar_production_sensor": "Sensor reporting solar production in watts (required).",
-          "house_load_sensor": "Optional sensor reporting total house load in watts.",
-          "grid_export_sensor": "Optional net grid power sensor (watts): positive when importing, negative when exporting. The exported (negative) part becomes the surplus budget; preferred over the solar minus house-load estimate.",
+          "grid_export_sensor": "Net grid power sensor (watts): positive when importing, negative when exporting. EMS reads the surplus from it: what is exported, plus what the managed appliances draw.",
           "peak_tariff_sensor": "Binary sensor that is on during peak-tariff hours. Leave empty when your contract has a single tariff: the Off-peak mode is then not offered and the off-peak prices are not used.",
           "workday_sensor": "Optional binary sensor of the Workday integration (on = working day). EMS then knows that a day is a public holiday or a day off, and expects the house to behave like on a day off.",
           "voltage": "Voltage (or a number entity) used to convert watts to amps. Defaults to 230 V.",
@@ -91,10 +81,8 @@
           "demand_power_consumed_sensor": "Sensor reporting current power consumption, used to project demand to the end of the quarter.",
           "demand_month_max_sensor": "Sensor reporting the highest quarter-hour demand recorded this month. Required for the quarterly-demand sensors.",
           "minimal_peak_warning": "Floor for the monthly peak in kW (e.g. 4). The limits never drop below this.",
-          "peak_high_safety": "kW subtracted from the monthly peak to set the High limit (e.g. 0.4).",
+          "peak_high_safety": "kW subtracted from the monthly peak to set the High limit (e.g. 0.4). This is the margin that sets how careful EMS is: appliances are lowered and shed against a fixed 0.1 kW under this limit.",
           "peak_critical_safety": "kW subtracted from the monthly peak to set the Critical limit (e.g. 0.2).",
-          "peak_shed_safety": "kW below the High limit the optimizer aims for over the rest of the quarter: appliance amps are lowered, and the appliance shed as a last resort, before the High limit itself is reached (e.g. 0.3). An appliance shed for peak stays off until the next quarter.",
-          "peak_aim_safety": "kW below the High limit where an appliance with an adjustable current steers the quarter to end (e.g. 0.1). Such an appliance can be lowered when something else in the house peaks, so it does not need the shed margin as well; whether it may stay on is judged on the High limit itself. On/off appliances keep the shed margin.",
           "cost_peak": "Sensor or number entity with the price you pay per kWh imported during peak hours. Leave empty to use the default (0.40 €/kWh).",
           "cost_offpeak": "Sensor or number entity with the price you pay per kWh imported during off-peak hours. Leave empty to use the default (0.20 €/kWh).",
           "gain_peak": "Sensor or number entity with what you receive per kWh exported during peak hours; leave empty for the default (0.10 €/kWh). Read every cycle, so dynamic tariffs work. Together with the two import prices it drives the off_peak-mode breakeven decision.",
@@ -352,6 +340,10 @@
     }
   },
   "issues": {
+    "no_grid_sensor": {
+      "title": "No grid power sensor is configured",
+      "description": "EMS reads the solar surplus from a grid power sensor. This installation has none: it ran on the estimate solar minus house load, which EMS no longer makes. Until a grid sensor is selected EMS holds the running appliances at their minimum and starts nothing.\n\nSelect a *Grid power sensor* in the EMS options: the net power at the meter, positive when importing and negative when exporting. This issue clears by itself once one is set."
+    },
     "grid_stale": {
       "title": "Grid sensors have stopped reporting",
       "description": "None of the grid sensors ({entities}) has reported for more than {minutes} minutes. While this lasts EMS holds the appliance setpoints and does not ramp them up.\n\nCheck the meter and its connection to Home Assistant. This issue clears by itself once a sensor reports again."

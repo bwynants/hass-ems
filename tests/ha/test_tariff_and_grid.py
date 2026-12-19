@@ -1,5 +1,8 @@
 """Sensors that flip or drop out: the tariff latch and the lost grid reading."""
 from homeassistant.const import STATE_UNAVAILABLE
+from homeassistant.helpers import issue_registry as ir
+
+from custom_components.energy_management_system.const import DOMAIN
 
 from .conftest import GRID, PLUG, TARIFF, make_entry, run_cycles, set_sources, setup
 
@@ -40,9 +43,9 @@ async def test_unavailable_tariff_sensor_keeps_its_last_value(hass, freezer, cal
 
 async def test_lost_grid_reading_starts_nothing(hass, freezer, calls):
     # No surplus, the plug is off. The grid sensor goes unavailable; after a
-    # minute the reading counts as lost. The solar - house fallback then shows
-    # a large surplus: it is not trusted, nothing is started until the grid
-    # reading is back.
+    # minute the reading counts as lost. The sun then comes out, but without
+    # a grid reading there is no surplus to see: nothing is started until
+    # the reading is back.
     set_sources(hass, grid=500, solar=0, house=500)
     coordinator = await setup(hass, make_entry("full_solar"))
     await run_cycles(hass, freezer, calls, 3)
@@ -57,6 +60,48 @@ async def test_lost_grid_reading_starts_nothing(hass, freezer, calls):
     await run_cycles(hass, freezer, calls, 40)
     assert calls.all == [("turn_on", PLUG)]
     assert coordinator.data["active_appliances"] == ["Plug"]
+
+
+async def test_a_short_gap_in_the_grid_reading_neither_starts_nor_stops(hass, freezer, calls):
+    """For the first minute without a reading no estimate is made: the
+    appliances are offered what they draw now. A plug running on the sun
+    stays on, and one that is off stays off, whatever the panels read."""
+    set_sources(hass, grid=-200, solar=2000, house=420, plug="on", plug_power=1380)
+    coordinator = await setup(hass, make_entry("full_solar"))
+    await run_cycles(hass, freezer, calls, 3)
+    assert calls.all == []
+    set_sources(hass, grid=STATE_UNAVAILABLE, solar=0, house=420, plug="on", plug_power=1380)
+    await run_cycles(hass, freezer, calls, 4)
+    assert coordinator.data["measurement_lost"] is False
+    assert calls.all == []
+
+
+async def test_an_entry_without_a_grid_sensor_starts_nothing_and_says_why(
+    hass, freezer, calls
+):
+    """An entry from before the grid sensor was required ran on solar minus
+    house load. That estimate is gone: nothing is started, and a repair asks
+    for a grid sensor. The house load sensor it still names is not read."""
+    set_sources(hass, solar=6000, house=500)
+    coordinator = await setup(hass, make_entry(
+        "full_solar", entry_data={"grid_export_sensor": None, "house_load_sensor": "sensor.house"},
+    ))
+    await run_cycles(hass, freezer, calls, 40)
+    assert coordinator.data["measurement_lost"] is True
+    assert calls.all == []
+    assert [
+        issue.translation_key for (domain, _), issue in ir.async_get(hass).issues.items()
+        if domain == DOMAIN and issue.translation_key == "no_grid_sensor"
+    ] == ["no_grid_sensor"]
+
+
+def test_the_grid_sensor_is_required_in_the_set_up_form():
+    import voluptuous as vol
+    from custom_components.energy_management_system.config_flow import _global_schema
+
+    markers = {str(marker): marker for marker in _global_schema(None).schema}
+    assert isinstance(markers["grid_export_sensor"], vol.Required)
+    assert "house_load_sensor" not in markers
 
 
 BACK = "grid measurement is back"

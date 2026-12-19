@@ -49,7 +49,7 @@ def _app(**kw):
 
 
 def _energy():
-    return EnergyInput(grid_w=2500.0, solar_w=300.0, house_load_w=0.0, voltage=230,
+    return EnergyInput(grid_w=2500.0, solar_w=300.0, voltage=230,
                        off_peak=True, cost_peak=0.4, cost_offpeak=0.2,
                        gain_peak=0.1, gain_offpeak=0.1)
 

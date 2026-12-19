@@ -6,7 +6,6 @@
         "description": "Configureer de energiebronnen die bepalen wanneer apparaten mogen draaien.",
         "data": {
           "solar_production_sensor": "Zonneproductiesensor",
-          "house_load_sensor": "Huisverbruiksensor",
           "grid_export_sensor": "Netvermogensensor (afname positief)",
           "peak_tariff_sensor": "Piektariefsensor",
           "workday_sensor": "Werkdagsensor",
@@ -17,8 +16,6 @@
           "minimal_peak_warning": "Minimale piekwaarschuwing (kW)",
           "peak_high_safety": "Hoge veiligheidsmarge (kW)",
           "peak_critical_safety": "Kritieke veiligheidsmarge (kW)",
-          "peak_shed_safety": "Proactieve afschakelmarge (kW)",
-          "peak_aim_safety": "Mikmarge instelwaarde (kW)",
           "cost_peak": "Entiteit prijs afname piektarief (€/kWh)",
           "cost_offpeak": "Entiteit prijs afname daltarief (€/kWh)",
           "gain_peak": "Entiteit injectievergoeding piektarief (€/kWh)",
@@ -28,8 +25,7 @@
         },
         "data_description": {
           "solar_production_sensor": "Sensor die de zonneproductie in watt rapporteert (verplicht).",
-          "house_load_sensor": "Optionele sensor die het totale huisverbruik in watt rapporteert.",
-          "grid_export_sensor": "Optionele sensor voor het netto netvermogen (watt): positief bij afname, negatief bij injectie. Het geïnjecteerde (negatieve) deel wordt het overschotbudget; krijgt voorrang op de schatting zon min huisverbruik.",
+          "grid_export_sensor": "Sensor voor het netto netvermogen (watt): positief bij afname, negatief bij injectie. EMS leest er het overschot uit: wat geïnjecteerd wordt, plus wat de beheerde toestellen verbruiken.",
           "peak_tariff_sensor": "Binaire sensor die aan is tijdens piekuren. Leeg laten als je contract een enkelvoudig tarief heeft: de modus Daltarief wordt dan niet aangeboden en de dalprijzen worden niet gebruikt.",
           "workday_sensor": "Optionele binaire sensor van de Werkdag-integratie (aan = werkdag). EMS weet dan dat een dag een feestdag of een vrije dag is, en verwacht dat het huis zich gedraagt zoals op een vrije dag.",
           "voltage": "Spanning (of een getalentiteit) om watt naar ampère om te rekenen. Standaard 230 V.",
@@ -37,10 +33,8 @@
           "demand_power_consumed_sensor": "Sensor met het huidige verbruik, gebruikt om de afname tot het einde van het kwartier te voorspellen.",
           "demand_month_max_sensor": "Sensor met de hoogste kwartierafname van deze maand. Vereist voor de kwartiervermogen-sensoren.",
           "minimal_peak_warning": "Ondergrens voor de maandpiek in kW (bv. 4). De limieten dalen nooit hieronder.",
-          "peak_high_safety": "kW afgetrokken van de maandpiek voor de Hoge limiet (bv. 0,4).",
+          "peak_high_safety": "kW afgetrokken van de maandpiek voor de Hoge limiet (bv. 0,4). Dit is de marge die bepaalt hoe voorzichtig EMS is: toestellen worden verlaagd en afgeschakeld tegen een vaste 0,1 kW onder deze limiet.",
           "peak_critical_safety": "kW afgetrokken van de maandpiek voor de Kritieke limiet (bv. 0,2).",
-          "peak_shed_safety": "kW onder de Hoge limiet waarop EMS mikt voor de rest van het kwartier: de ampère-instelwaarde wordt verlaagd, en het toestel pas als laatste afgeschakeld, vóór de Hoge limiet zelf bereikt wordt (bv. 0,3). Een toestel dat voor de piek is afgeschakeld blijft uit tot het volgende kwartier.",
-          "peak_aim_safety": "kW onder de Hoge limiet waar een toestel met regelbare stroom het kwartier laat eindigen (bv. 0,1). Zo'n toestel kan verlaagd worden wanneer iets anders in huis piekt en heeft de afschakelmarge er dus niet bovenop nodig; of het aan mag blijven wordt op de Hoge limiet zelf beoordeeld. Aan/uit-toestellen houden de afschakelmarge.",
           "cost_peak": "Sensor- of getalentiteit met de prijs per kWh afgenomen tijdens piekuren. Leeg laten voor de standaardwaarde (0,40 €/kWh).",
           "cost_offpeak": "Sensor- of getalentiteit met de prijs per kWh afgenomen tijdens daluren. Leeg laten voor de standaardwaarde (0,20 €/kWh).",
           "gain_peak": "Sensor- of getalentiteit met de vergoeding per geïnjecteerde kWh tijdens piekuren; leeg laten voor de standaardwaarde (0,10 €/kWh). Elke cyclus opnieuw gelezen, dus dynamische tarieven werken. Samen met de twee afnameprijzen stuurt dit de break-even-beslissing van de modus Daltarief.",
@@ -60,7 +54,6 @@
         "description": "Werk de energiebronnen bij die bepalen wanneer apparaten mogen draaien.",
         "data": {
           "solar_production_sensor": "Zonneproductiesensor",
-          "house_load_sensor": "Huisverbruiksensor",
           "grid_export_sensor": "Netvermogensensor (afname positief)",
           "peak_tariff_sensor": "Piektariefsensor",
           "workday_sensor": "Werkdagsensor",
@@ -71,8 +64,6 @@
           "minimal_peak_warning": "Minimale piekwaarschuwing (kW)",
           "peak_high_safety": "Hoge veiligheidsmarge (kW)",
           "peak_critical_safety": "Kritieke veiligheidsmarge (kW)",
-          "peak_shed_safety": "Proactieve afschakelmarge (kW)",
-          "peak_aim_safety": "Mikmarge instelwaarde (kW)",
           "cost_peak": "Entiteit prijs afname piektarief (€/kWh)",
           "cost_offpeak": "Entiteit prijs afname daltarief (€/kWh)",
           "gain_peak": "Entiteit injectievergoeding piektarief (€/kWh)",
@@ -82,8 +73,7 @@
         },
         "data_description": {
           "solar_production_sensor": "Sensor die de zonneproductie in watt rapporteert (verplicht).",
-          "house_load_sensor": "Optionele sensor die het totale huisverbruik in watt rapporteert.",
-          "grid_export_sensor": "Optionele sensor voor het netto netvermogen (watt): positief bij afname, negatief bij injectie. Het geïnjecteerde (negatieve) deel wordt het overschotbudget; krijgt voorrang op de schatting zon min huisverbruik.",
+          "grid_export_sensor": "Sensor voor het netto netvermogen (watt): positief bij afname, negatief bij injectie. EMS leest er het overschot uit: wat geïnjecteerd wordt, plus wat de beheerde toestellen verbruiken.",
           "peak_tariff_sensor": "Binaire sensor die aan is tijdens piekuren. Leeg laten als je contract een enkelvoudig tarief heeft: de modus Daltarief wordt dan niet aangeboden en de dalprijzen worden niet gebruikt.",
           "workday_sensor": "Optionele binaire sensor van de Werkdag-integratie (aan = werkdag). EMS weet dan dat een dag een feestdag of een vrije dag is, en verwacht dat het huis zich gedraagt zoals op een vrije dag.",
           "voltage": "Spanning (of een getalentiteit) om watt naar ampère om te rekenen. Standaard 230 V.",
@@ -91,10 +81,8 @@
           "demand_power_consumed_sensor": "Sensor met het huidige verbruik, gebruikt om de afname tot het einde van het kwartier te voorspellen.",
           "demand_month_max_sensor": "Sensor met de hoogste kwartierafname van deze maand. Vereist voor de kwartiervermogen-sensoren.",
           "minimal_peak_warning": "Ondergrens voor de maandpiek in kW (bv. 4). De limieten dalen nooit hieronder.",
-          "peak_high_safety": "kW afgetrokken van de maandpiek voor de Hoge limiet (bv. 0,4).",
+          "peak_high_safety": "kW afgetrokken van de maandpiek voor de Hoge limiet (bv. 0,4). Dit is de marge die bepaalt hoe voorzichtig EMS is: toestellen worden verlaagd en afgeschakeld tegen een vaste 0,1 kW onder deze limiet.",
           "peak_critical_safety": "kW afgetrokken van de maandpiek voor de Kritieke limiet (bv. 0,2).",
-          "peak_shed_safety": "kW onder de Hoge limiet waarop EMS mikt voor de rest van het kwartier: de ampère-instelwaarde wordt verlaagd, en het toestel pas als laatste afgeschakeld, vóór de Hoge limiet zelf bereikt wordt (bv. 0,3). Een toestel dat voor de piek is afgeschakeld blijft uit tot het volgende kwartier.",
-          "peak_aim_safety": "kW onder de Hoge limiet waar een toestel met regelbare stroom het kwartier laat eindigen (bv. 0,1). Zo'n toestel kan verlaagd worden wanneer iets anders in huis piekt en heeft de afschakelmarge er dus niet bovenop nodig; of het aan mag blijven wordt op de Hoge limiet zelf beoordeeld. Aan/uit-toestellen houden de afschakelmarge.",
           "cost_peak": "Sensor- of getalentiteit met de prijs per kWh afgenomen tijdens piekuren. Leeg laten voor de standaardwaarde (0,40 €/kWh).",
           "cost_offpeak": "Sensor- of getalentiteit met de prijs per kWh afgenomen tijdens daluren. Leeg laten voor de standaardwaarde (0,20 €/kWh).",
           "gain_peak": "Sensor- of getalentiteit met de vergoeding per geïnjecteerde kWh tijdens piekuren; leeg laten voor de standaardwaarde (0,10 €/kWh). Elke cyclus opnieuw gelezen, dus dynamische tarieven werken. Samen met de twee afnameprijzen stuurt dit de break-even-beslissing van de modus Daltarief.",
@@ -352,6 +340,10 @@
     }
   },
   "issues": {
+    "no_grid_sensor": {
+      "title": "Er is geen netvermogensensor ingesteld",
+      "description": "EMS leest het zonne-overschot uit een netvermogensensor. Deze installatie heeft er geen: ze werkte op de schatting zon min huisverbruik, en die maakt EMS niet meer. Tot er een netsensor gekozen is, houdt EMS de lopende toestellen op hun minimum en start het niets.\n\nKies een *Netvermogensensor* in de EMS-opties: het netto vermogen aan de meter, positief bij afname en negatief bij injectie. Deze melding verdwijnt vanzelf zodra er een ingesteld is."
+    },
     "grid_stale": {
       "title": "Netsensoren rapporteren niet meer",
       "description": "Geen van de netsensoren ({entities}) heeft de laatste {minutes} minuten iets gerapporteerd. Zolang dit duurt houdt EMS de instelwaarden van de toestellen vast en verhoogt ze niet.\n\nControleer de meter en de verbinding met Home Assistant. Deze melding verdwijnt vanzelf zodra een sensor opnieuw rapporteert."

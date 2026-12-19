@@ -27,13 +27,10 @@ from .const import (
     CONF_MINIMAL_PEAK_WARNING,
     CONF_PEAK_HIGH_SAFETY,
     CONF_PEAK_CRITICAL_SAFETY,
-    CONF_PEAK_SHED_SAFETY,
-    CONF_PEAK_AIM_SAFETY,
     DEFAULT_MINIMAL_PEAK_WARNING,
     DEFAULT_PEAK_HIGH_SAFETY,
     DEFAULT_PEAK_CRITICAL_SAFETY,
-    DEFAULT_PEAK_SHED_SAFETY,
-    DEFAULT_PEAK_AIM_SAFETY,
+    PEAK_AIM_SAFETY,
     DEMAND_UPDATE_INTERVAL_SECONDS,
     DEMAND_STALE_SECONDS,
     DEMAND_QUARTER_SECONDS,
@@ -288,8 +285,9 @@ class QuarterlyDemandCoordinator(DataUpdateCoordinator):
         minimal = float(config.get(CONF_MINIMAL_PEAK_WARNING, DEFAULT_MINIMAL_PEAK_WARNING))
         high_safety = float(config.get(CONF_PEAK_HIGH_SAFETY, DEFAULT_PEAK_HIGH_SAFETY))
         crit_safety = float(config.get(CONF_PEAK_CRITICAL_SAFETY, DEFAULT_PEAK_CRITICAL_SAFETY))
-        shed_safety = float(config.get(CONF_PEAK_SHED_SAFETY, DEFAULT_PEAK_SHED_SAFETY))
-        aim_safety = float(config.get(CONF_PEAK_AIM_SAFETY, DEFAULT_PEAK_AIM_SAFETY))
+        # One fixed margin under the High limit, for shedding and steering alike.
+        shed_safety = PEAK_AIM_SAFETY
+        aim_safety = PEAK_AIM_SAFETY
 
         # While the controller still has a managed appliance drawing power,
         # High must not latch: the controller cuts or sheds that load first

@@ -20,7 +20,7 @@ A restart or reload must not disturb a running appliance, so the controller does
 
 Home Assistant sets this integration up before the inverter, meter and power integrations have populated their entities, and a missing reading looks exactly like "no surplus". So the controller observes without commanding until every configured source entity reports:
 
-- grid, solar, house load, voltage and tariff;
+- grid, solar, voltage and tariff;
 - each managed appliance's switch, power sensor, setpoint and connected sensor.
 - with peak protection configured, the quarter average and month peak sensors, until peak control has a reading from both. Without that, the first cycle would run without any quarter-hour ceiling and write an off-peak charger down to its minimum.
 
@@ -49,7 +49,7 @@ The reason: a shutdown tears the source integrations down one at a time. Their s
 
 ## Lost grid measurement
 
-When the `grid_export_sensor` is configured but has been **unavailable** for 60 seconds (`GRID_LOST_SECONDS`), the surplus budget cannot be trusted: the solar − house-load fallback knows nothing of the base load. Until the reading is back:
+When the `grid_export_sensor` has been **unavailable** for 60 seconds (`GRID_LOST_SECONDS`), there is no surplus to go by. Until the reading is back:
 
 - every **running** appliance with a setpoint is set to its `min_amps` at once; an on/off appliance is left on;
 - **nothing is started**, and nothing is switched off for the budget (a silent meter does not show an overload);
@@ -57,9 +57,10 @@ When the `grid_export_sensor` is configured but has been **unavailable** for 60 
 - the Critical backstop keeps working, since it reads the demand sensors;
 - the appliance status reads *Grid reading lost – held at minimum, nothing started*, and the status sensor's `measurement_lost` attribute is `true`.
 
-During the first 60 seconds of an outage EMS does not act on the solar − house-load fallback:
+During the first 60 seconds of an outage EMS makes no estimate in its place:
 
-- the appliances' setpoints are held (no ramp-up), and the fallback is kept out of their averaging windows;
+- the surplus counts as 0, so the appliances are offered exactly what they draw now: none is started and none is cut;
+- their setpoints are held (no ramp-up), and these cycles are kept out of their averaging windows;
 - the home battery keeps the power it was last told, with status *Unchanged – no grid reading* (`grid_unknown`).
 
 **A grid sensor that reads 0 while the meter is gone.** The grid sensor is often a template over the meter's own sensors, and one written with `| float(0)` reads 0 W, no import, while the meter is unavailable. That is a believable figure: with a car charging from the grid at night, it looks like a surplus as large as the car's draw, and a battery would charge on it. So when the `demand_power_consumed_sensor` is unavailable, EMS treats the grid reading as missing too, whatever the grid sensor says. Give such a template an `availability` all the same, so the energy dashboard and other users of it see the gap:

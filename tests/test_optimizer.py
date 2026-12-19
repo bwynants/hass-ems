@@ -42,7 +42,7 @@ def _app(**kw):
 
 def _energy(**kw):
     base = dict(
-        grid_w=None, solar_w=0.0, house_load_w=0.0, voltage=230, off_peak=False,
+        grid_w=None, solar_w=0.0, voltage=230, off_peak=False,
         cost_peak=0.40, cost_offpeak=0.20, gain_peak=0.10, gain_offpeak=0.10,
     )
     base.update(kw)

@@ -14,7 +14,7 @@ from .const import (
     DOMAIN, CONF_PEAK_TARIFF_SENSOR, CONF_NAME, CONF_VOLTAGE,
     CONF_AUTO_SWITCHING, DEFAULT_AUTO_SWITCHING, DEFAULT_VOLTAGE,
     CONTROLLER_UPDATE_INTERVAL, CONF_GRID_EXPORT, GRID_STALE_SECONDS, get_appliances,
-    CONF_SOLAR_PRODUCTION, CONF_HOUSE_LOAD,
+    CONF_SOLAR_PRODUCTION,
     CONF_ENTITY_ID, CONF_POWER_SENSOR, CONF_FIXED_AMPS, CONF_CONNECTED_SENSOR,
     CONF_DEMAND_POWER_CONSUMED_SENSOR, CONF_DEMAND_POWER_CURRENT_PEAK_SENSOR, MODE_UNMANAGED, STARTUP_GRACE_SECONDS,
     CONF_DEMAND_MONTH_MAX_SENSOR,
@@ -38,7 +38,7 @@ from .const import (
 from .issues import (
     IssueReporter, ISSUE_GRID_STALE, ISSUE_SOURCE_UNAVAILABLE, ISSUE_WRITE_FAILED,
     ISSUE_SWITCH_NOT_FOLLOWED, ISSUE_SETPOINT_NOT_FOLLOWED,
-    ISSUE_OFF_PEAK_SINGLE_TARIFF, ISSUE_BATTERY_NOT_FOLLOWED,
+    ISSUE_OFF_PEAK_SINGLE_TARIFF, ISSUE_BATTERY_NOT_FOLLOWED, ISSUE_NO_GRID_SENSOR,
 )
 from .ems_core.verify import SWITCH, SETPOINT
 from .ems_core import replay
@@ -64,7 +64,7 @@ _PEAK_ACTION_HOLD = timedelta(seconds=PEAK_ACTION_HOLD_SECONDS)
 # deliberately absent: they have safe defaults (and may hold a plain number), so
 # they must never hold up the start.
 _GLOBAL_SOURCE_KEYS = (
-    CONF_GRID_EXPORT, CONF_SOLAR_PRODUCTION, CONF_HOUSE_LOAD,
+    CONF_GRID_EXPORT, CONF_SOLAR_PRODUCTION,
     CONF_VOLTAGE, CONF_PEAK_TARIFF_SENSOR,
 )
 _APPLIANCE_SOURCE_KEYS = (
@@ -736,6 +736,10 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
                     "minutes": str(ISSUE_SOURCE_UNAVAILABLE_SECONDS // 60),
                 },
             )
+        # No grid sensor: an entry from before it was required, which ran on
+        # the solar − house estimate. There is nothing to control on.
+        if not config.get(CONF_GRID_EXPORT):
+            wanted[self.issues.issue_id(ISSUE_NO_GRID_SENSOR)] = (ISSUE_NO_GRID_SENSOR, {})
         # A mode that waits for a cheap period the contract does not have.
         if not self.dual_tariff:
             for app in get_appliances(self.entry):
@@ -855,9 +859,6 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         grid at night. So while the meter's power sensor is unreadable, the
         grid sensor's figure is not believed either.
         """
-        if not config.get(CONF_GRID_EXPORT):
-            # The solar − house estimate is the only figure there is.
-            return False
         meter = config.get(CONF_DEMAND_POWER_CONSUMED_SENSOR)
         if energy.grid_w is not None and meter and meter != config.get(CONF_GRID_EXPORT):
             state = self.hass.states.get(meter)
@@ -870,8 +871,11 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         return energy.grid_w is None
 
     def _grid_lost(self, config, energy, now) -> bool:
-        """True once the configured grid sensor has been unreadable for a while."""
-        if not config.get(CONF_GRID_EXPORT) or energy.grid_w is not None:
+        """True once the grid sensor has been unreadable for a while, and at
+        once when none is configured (an entry from before it was required)."""
+        if not config.get(CONF_GRID_EXPORT):
+            return True
+        if energy.grid_w is not None:
             # Only a loss that was reported is worth reporting as over: a
             # reading that misses a cycle or two never changed the control.
             since = self._grid_lost_since
@@ -1590,9 +1594,7 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             )
 
         # Total surplus = grid surplus + managed draw added back (gross surplus).
-        grid_surplus = ems_core.calculate_excess_amps(
-            energy.grid_w, energy.solar_w, energy.house_load_w, voltage
-        )
+        grid_surplus = ems_core.calculate_excess_amps(energy.grid_w, voltage)
         excess_amps = grid_surplus + managed_amps
         _LOGGER.debug(
             "budget: excess=%.2f A (grid surplus %.2f A + managed add-back %.2f A)",

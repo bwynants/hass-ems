@@ -53,8 +53,11 @@ def get_battery(entry: ConfigEntry) -> dict[str, Any] | None:
 
 # Global configuration
 CONF_SOLAR_PRODUCTION = "solar_production_sensor"
-CONF_HOUSE_LOAD = "house_load_sensor"
 CONF_GRID_EXPORT = "grid_export_sensor"
+# Up to 0.17 a house load sensor stood in for a missing grid sensor
+# (surplus = solar − house). It is no longer read; the key is dropped from
+# the stored config when the options are next saved.
+LEGACY_CONF_HOUSE_LOAD = "house_load_sensor"
 CONF_PEAK_TARIFF_SENSOR = "peak_tariff_sensor"
 # Optional: a Workday binary sensor (on = working day). Tells the learned house
 # load about a public holiday or a day's leave, which the habits cannot know.
@@ -77,8 +80,12 @@ CONF_DEMAND_MONTH_MAX_SENSOR = "demand_month_max_sensor"
 CONF_MINIMAL_PEAK_WARNING = "minimal_peak_warning"
 CONF_PEAK_HIGH_SAFETY = "peak_high_safety"
 CONF_PEAK_CRITICAL_SAFETY = "peak_critical_safety"
-CONF_PEAK_SHED_SAFETY = "peak_shed_safety"
-CONF_PEAK_AIM_SAFETY = "peak_aim_safety"
+# A setting up to 0.17; the shed limit is now the aim limit. Dropped from
+# the stored config when the options are next saved.
+LEGACY_CONF_PEAK_SHED_SAFETY = "peak_shed_safety"
+# A setting up to 0.17; now fixed (ems_core.const.PEAK_AIM_SAFETY). Dropped
+# from the stored config when the options are next saved.
+LEGACY_CONF_PEAK_AIM_SAFETY = "peak_aim_safety"
 
 CONF_RUNTIME_MODES = "runtime_modes"
 CONF_RUNTIME_MODE = "runtime_mode"

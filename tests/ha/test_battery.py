@@ -20,7 +20,7 @@ from custom_components.energy_management_system.const import DOMAIN
 from custom_components.energy_management_system.ems_core import replay
 
 from .conftest import (
-    GRID, HOUSE, PLUG, PLUG_POWER, SOLAR, TARIFF, run_cycles, set_power, set_sources, setup,
+    GRID, PLUG, PLUG_POWER, SOLAR, TARIFF, run_cycles, set_power, set_sources, setup,
 )
 
 SOC = "sensor.batt_soc"
@@ -108,7 +108,6 @@ def make_entry(
         data={
             "grid_export_sensor": GRID,
             "solar_production_sensor": SOLAR,
-            "house_load_sensor": HOUSE,
             "peak_tariff_sensor": TARIFF,
             **(entry_data or {}),
         },
@@ -451,6 +450,25 @@ def set_demand(hass: HomeAssistant, average: float, power: float, month_max: flo
         hass.states.async_set(
             entity_id, str(value), {"device_class": "power", "unit_of_measurement": "kW"}
         )
+
+
+async def test_the_margins_that_were_settings_are_fixed_and_what_is_stored_is_ignored(
+    hass, freezer, calls, batt_calls
+):
+    """Up to 0.17 the shed and the aim margin were settings. Month peak
+    5.0 kW and the default High margin of 0.4: High is 4.6 kW, and both
+    limits are 0.1 kW under it, whatever the entry still holds."""
+    set_sources(hass)
+    set_demand(hass, 1.0, 1.0, 5.0)
+    set_battery(hass)
+    coordinator = await setup(hass, make_entry(entry_data={
+        **DEMAND, "peak_shed_safety": 0.5, "peak_aim_safety": 0.3,
+    }))
+    await run_cycles(hass, freezer, calls, 2)
+    demand = coordinator._demand_data()
+    assert demand["high_limit"] == pytest.approx(4.6)
+    assert demand["shed_limit"] == pytest.approx(4.5)
+    assert demand["aim_limit"] == pytest.approx(4.5)
 
 
 # The battery in the peak tests below gives 1800 W at most: the house is
