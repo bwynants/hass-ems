@@ -468,6 +468,7 @@
           "discharge_not_worth": "Wacht – ontladen loont nu niet",
           "charge_not_worth": "Wacht – laden loont nu niet",
           "kept_for_peak": "Bewaard voor het piektarief",
+          "house_off": "Bewaard – ontladen voor het huis staat uit",
           "boost": "Ontlaadt – boost voor eenmalig laden",
           "grid_unknown": "Ongewijzigd – geen netmeting"
         }
@@ -582,11 +583,12 @@
         }
       },
       "battery_offpeak_discharge": {
-        "name": "Ontladen in daltarief",
+        "name": "Ontladen voor het huis",
         "state": {
           "always": "Altijd",
           "smart": "Slim",
-          "never": "Nooit"
+          "never": "Alleen in piektarief",
+          "off": "Nooit"
         }
       }
     },

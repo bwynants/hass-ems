@@ -146,7 +146,7 @@ details summary { cursor: pointer; color: var(--text-secondary); }
       <label data-i18n-title="priorityHelp"><span data-i18n="priority"></span> <input type="number" id="priority" value="50" min="0" step="1"></label>
       <label><span data-i18n="reserve"></span> <input type="number" id="reserve" value="20" min="0" max="100" step="1"></label>
       <label><span data-i18n="floor"></span> <input type="number" id="floor" value="5" min="0" max="100" step="1"></label>
-      <label><span data-i18n="offpeak"></span> <select id="offpeak"><option value="always"></option><option value="never"></option></select></label>
+      <label><span data-i18n="offpeak"></span> <select id="offpeak"><option value="always"></option><option value="never"></option><option value="off"></option></select></label>
     </div>
   </form>
 
@@ -178,7 +178,7 @@ const I18N = {
     battery: "Battery", power: "Power (kW)", capacity: "Capacity (kWh)", startSoc: "Start SOC (%)", mode: "Mode",
     priority: "Priority", priorityHelp: "Lower runs first: appliances with a lower number than the battery are ahead of it",
     reserve: "Reserve (%)", floor: "Floor (%)", auto: "auto",
-    offpeak: "Discharge in the off-peak period", offAlways: "Always", offNever: "Never",
+    offpeak: "Discharge for the house", offAlways: "Always", offNever: "Only in the peak period", offOff: "Never",
     notes: "The appliances draw what they drew in the recording; they are not decided again. The battery is run cycle by cycle as the coordinator would run it: its peak need is checked only once the managed appliances draw nothing, against the rest of the quarter up to the High limit, on the meter as it reads with the battery. Critical cycles carry no grid reading: the grid is drawn on a straight line between the readings around them. \"Nobody switches off\" holds everything at what it drew just before the first Critical cycle.",
     table: "Every cycle as a table",
     replaying: "Replaying…", critical: "Critical",
@@ -219,7 +219,7 @@ const I18N = {
     battery: "Batterij", power: "Vermogen (kW)", capacity: "Capaciteit (kWh)", startSoc: "Laadtoestand bij start (%)", mode: "Modus",
     priority: "Prioriteit", priorityHelp: "Lagere nummers eerst: toestellen met een lager nummer dan de batterij gaan voor",
     reserve: "Piekreserve (%)", floor: "Ondergrens (%)", auto: "auto",
-    offpeak: "Ontladen in daltarief", offAlways: "Altijd", offNever: "Nooit",
+    offpeak: "Ontladen voor het huis", offAlways: "Altijd", offNever: "Alleen in piektarief", offOff: "Nooit",
     notes: "De toestellen trekken wat ze in de opname trokken; ze worden niet opnieuw beslist. De batterij wordt cyclus per cyclus aangestuurd zoals de coördinator dat zou doen: of ze voor een piek moet ontladen, wordt pas bekeken zodra de beheerde toestellen niets meer trekken, tegen de rest van het kwartier tot de hoge limiet, op de meter zoals die met de batterij leest. Kritieke cycli hebben geen netmeting: het net wordt in een rechte lijn getekend tussen de metingen ervoor en erna. \"Niemand schakelt af\" houdt alles vast op wat het trok vlak voor de eerste kritieke cyclus.",
     table: "Elke cyclus als tabel",
     replaying: "Afspelen…", critical: "Kritiek",
@@ -354,6 +354,7 @@ function applyLang() {
   $("mode").value = mode;
   $("offpeak").options[0].textContent = t("offAlways");
   $("offpeak").options[1].textContent = t("offNever");
+  $("offpeak").options[2].textContent = t("offOff");
   const chosen = $("scenario").value;
   $("scenario").innerHTML = info.scenarios.map((s) => {
     const start = new Date(s.start);

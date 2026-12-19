@@ -1108,8 +1108,13 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         # Discharging in the cheap period: everything is kept, or what the
         # sun is not expected to put back (the same figure as the grid
         # charge limit; everything while there is no estimate).
-        offpeak = raw.get(CONF_BATTERY_OFFPEAK_DISCHARGE, battery.OFFPEAK_ALWAYS)
-        if offpeak == battery.OFFPEAK_NEVER:
+        offpeak = battery.discharge_choice(
+            raw.get(CONF_BATTERY_OFFPEAK_DISCHARGE), self.dual_tariff
+        )
+        if offpeak == battery.OFFPEAK_OFF:
+            # Not for the house at all: it is there for the quarter-hour peak.
+            batt.house_discharge = False
+        elif offpeak == battery.OFFPEAK_NEVER:
             batt.offpeak_floor_soc = batt.full_soc
         elif offpeak == battery.OFFPEAK_SMART:
             keep = (plan or {}).get("grid_charge_until")

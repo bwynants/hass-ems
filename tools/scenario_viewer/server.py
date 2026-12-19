@@ -60,7 +60,10 @@ def replay(query: dict) -> dict:
             soc=_number(query, "soc", 100.0),
             mode=mode,
             priority=int(_number(query, "priority", 50)),
-            offpeak_discharge="never" if (query.get("offpeak") or ["always"])[0] == "never" else "always",
+            offpeak_discharge=(
+                (query.get("offpeak") or ["always"])[0]
+                if (query.get("offpeak") or ["always"])[0] in ("never", "off") else "always"
+            ),
             reserve_soc=_number(query, "reserve", sim.battery.DEFAULT_RESERVE_SOC),
             floor_soc=_number(query, "floor", sim.battery.DEFAULT_FLOOR_SOC),
             dual_tariff=(query.get("dual_tariff") or ["1"])[0] == "1",

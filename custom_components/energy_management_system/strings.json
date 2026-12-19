@@ -468,6 +468,7 @@
           "discharge_not_worth": "Waiting – discharging does not pay now",
           "charge_not_worth": "Waiting – charging does not pay now",
           "kept_for_peak": "Kept for the peak period",
+          "house_off": "Kept – discharging for the house is off",
           "boost": "Discharging – boost for a one-off charge",
           "grid_unknown": "Unchanged – no grid reading"
         }
@@ -582,11 +583,12 @@
         }
       },
       "battery_offpeak_discharge": {
-        "name": "Discharge in the off-peak period",
+        "name": "Discharge for the house",
         "state": {
           "always": "Always",
           "smart": "Smart",
-          "never": "Never"
+          "never": "Only in the peak period",
+          "off": "Never"
         }
       }
     },

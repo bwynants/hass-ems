@@ -1037,3 +1037,47 @@ def test_a_readback_that_cannot_be_read_falls_back_on_the_clock():
     state = BatteryState()
     run(batt(soc=20.0), ctx(-500.0), state)
     assert _writes(state, batt(soc=20.0, setpoint_w=None), ctx(-500.0), NOW, 3600) == 1
+
+
+# ---- discharging for the house switched off ---------------------------------
+
+def test_with_discharging_for_the_house_off_it_keeps_everything_in_both_periods():
+    """The battery is there for the quarter-hour peak alone."""
+    off = batt(soc=80.0, house_discharge=False)
+    d, _ = run(off, ctx(-900.0, dual_tariff=True))
+    assert (d.power_w, d.reason) == (0.0, battery.REASON_HOUSE_OFF)
+    d, _ = run(off, ctx(-900.0, off_peak=True, dual_tariff=True))
+    assert (d.power_w, d.reason) == (0.0, battery.REASON_HOUSE_OFF)
+    d, _ = run(off, ctx(-900.0))           # a single tariff
+    assert (d.power_w, d.reason) == (0.0, battery.REASON_HOUSE_OFF)
+
+
+def test_with_discharging_for_the_house_off_it_still_charges_on_the_sun():
+    d, _ = run(batt(soc=80.0, house_discharge=False), ctx(1800.0))
+    assert (d.power_w, d.reason) == (1800.0, battery.REASON_CHARGING_SOLAR)
+
+
+def test_with_discharging_for_the_house_off_a_peak_is_still_answered():
+    d, _ = run(batt(soc=80.0, house_discharge=False), ctx(-2600.0, peak_need_w=1800.0))
+    assert (d.power_w, d.reason) == (-1800.0, battery.REASON_PEAK)
+    # And waited for like any other, above the reserve too.
+    d, _ = run(batt(soc=80.0, house_discharge=False), ctx(-2600.0, peak_need_w=700.0))
+    assert (d.power_w, d.reason) == (0.0, battery.REASON_PEAK_WAIT)
+
+
+def test_with_discharging_for_the_house_off_a_boost_still_runs():
+    """You asked for it."""
+    d, _ = run(batt(soc=80.0, house_discharge=False), ctx(-300.0, boost_w=3000.0))
+    assert (d.power_w, d.reason) == (-3300.0, battery.REASON_BOOST)
+
+
+def test_the_choices_on_offer_follow_the_tariff():
+    assert battery.discharge_choices(True) == ["always", "smart", "never", "off"]
+    assert battery.discharge_choices(False) == ["always", "off"]
+    # One that is about the cheap period says nothing without one.
+    assert battery.discharge_choice("never", False) == "always"
+    assert battery.discharge_choice("smart", False) == "always"
+    assert battery.discharge_choice("off", False) == "off"
+    assert battery.discharge_choice("never", True) == "never"
+    assert battery.discharge_choice(None, True) == "always"
+    assert battery.discharge_choice("gone", True) == "always"

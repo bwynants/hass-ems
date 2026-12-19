@@ -153,7 +153,7 @@ Above the reserve the battery covers what the house draws beyond the sun, in the
 - **So it never charges a car.** A car on grid power draws from the grid, whatever the battery does. The one exception is a [boost](#a-boost-the-battery-for-the-car-once).
 - **Not for a small shortfall.** Under the *minimum discharge power* (100 W), averaged over a minute, the battery stays off; once discharging it goes on down to half of that. At a few tens of watts a battery mostly feeds its own losses.
 - **Only when it pays**: see [What a stored kWh is worth](#what-a-stored-kwh-is-worth).
-- **In the off-peak period as you set it**: see [The off-peak period](#the-off-peak-period).
+- **When you let it**: see [Discharging for the house: when](#discharging-for-the-house-when).
 - **Not while its mode is charging it from the grid** (`off_peak` in the cheap period, `forced`, a one-off charge): what it gave the house it would buy back a moment later.
 - **Down to the reserve.** Having reached it, the battery discharges again once it is 2 % above.
 
@@ -189,20 +189,24 @@ With the default prices (0.40 / 0.20 import, 0.10 export), 85 % and no cost per 
 - **Under the reserve the sun is always stored**, whatever exporting pays.
 - The status reads *Waiting – discharging does not pay now* or *Waiting – charging does not pay now*, and the `stored_cost` and `price_now` attributes say why.
 
-### The off-peak period
+### Discharging for the house: when
 
-The *Discharge in the off-peak period* select says what the battery does for the house while the tariff is cheap. It has no effect without a peak tariff sensor.
+The *Discharge for the house* select says in which tariff period the battery discharges for the house.
 
-| Choice | In the off-peak period |
-|---|---|
-| **Always** (default) | Discharges for the house down to the reserve, as in the peak period |
-| **Smart** | Discharges only what tomorrow's sun is expected to refill; the rest is kept for the peak period |
-| **Never** | Keeps everything for the peak period |
+| Choice | Off-peak period | Peak period |
+|---|---|---|
+| **Always** (default) | Discharges down to the reserve | Discharges down to the reserve |
+| **Smart** | Discharges only what tomorrow's sun is expected to refill; the rest is kept for the peak period | Discharges down to the reserve |
+| **Only in the peak period** | Keeps everything for the peak period | Discharges down to the reserve |
+| **Never** | Does not discharge | Does not discharge |
 
+- **"Never" makes the battery a reserve for the quarter-hour peak alone.** It still charges on the sun as its mode says, a [quarter-hour peak](#the-quarter-hour-peak) is still answered, and a [boost](#a-boost-the-battery-for-the-car-once) still runs: you ask for that one yourself. The status reads *Kept – discharging for the house is off*.
+- **That is not the same as a reserve of 100 %.** A battery under its reserve is restored from the grid in the off-peak period and takes the sun before every appliance. With "Never" it charges on the sun only, in its turn.
 - **"Smart"** uses the [solar forecast](#the-solar-forecast): the battery discharges down to `charge limit − expected sun ÷ capacity × 100`, the same figure as [Leave room for the sun](#leave-room-for-the-sun). That sun would otherwise be exported. With no forecast, or no capacity configured, it keeps everything.
-- **In the peak period nothing changes**, and a quarter-hour peak is always answered.
-- The status reads *Kept for the peak period*; the `offpeak_floor` attribute is the level it keeps.
-- It does not know when the next peak period starts or what the house will need in it: it only looks at whether the sun will refill what is discharged.
+- **Without a peak tariff sensor** there is no off-peak period: only *Always* and *Never* are offered, and a stored *Smart* or *Only in the peak period* runs as *Always*.
+- With *Smart* and *Only in the peak period* the status reads *Kept for the peak period* in the off-peak period; the `offpeak_floor` attribute is the level it keeps.
+- *Smart* does not know when the next peak period starts or what the house will need in it: it only looks at whether the sun will refill what is discharged.
+- The select was called *Discharge in the off-peak period* up to 0.18.0, and *Only in the peak period* was its *Never*. An existing entity keeps its entity id and what it was set to.
 
 ### A boost: the battery for the car, once
 
@@ -288,7 +292,7 @@ On the battery's own device:
 | **Charge once up to** | Number (%) | Default 100 |
 | **Charge once for at most** | Number (h) | Default 8; 0 = no limit |
 | **Leave room for the sun** | Select | `off` or `on`. Hidden in a mode that does not charge from the grid |
-| **Discharge in the off-peak period** | Select | `always`, `smart` or `never`. See [The off-peak period](#the-off-peak-period) |
+| **Discharge for the house** | Select | `always`, `smart`, `never` (only in the peak period) or `off` (never). See [Discharging for the house: when](#discharging-for-the-house-when) |
 | **Boost: discharge down to** | Number (%) | How far a [boost](#a-boost-the-battery-for-the-car-once) may take the battery; never under the reserve |
 | **Expected sun for the battery** | Sensor (kWh) | Attributes: `status` (`ok`, `no_forecast`, `learning`), `full_at` (the hour in which the battery is expected to be full), `room_kwh`, `grid_charge_until`, `active`, `share`, `share_learned`, `hours` |
 
@@ -309,6 +313,7 @@ The states of *Status*:
 | `switch_delay` | At 0 W before changing direction |
 | `discharge_not_worth`, `charge_not_worth` | Discharging, or charging, does not pay on the prices of this moment |
 | `kept_for_peak` | Off-peak period: what is left is kept for the peak period |
+| `house_off` | Discharging for the house is switched off: kept for a quarter-hour peak |
 | `boost` | Discharging for a one-off charge that asked for the battery |
 | `held` | At 0 W because EMS is not controlling |
 | `grid_unknown` | No grid reading this cycle (the meter dropped out): what it was last told stands. See [Lost grid measurement](restarts-and-lost-measurements.md#lost-grid-measurement) |

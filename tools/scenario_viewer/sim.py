@@ -65,8 +65,9 @@ class BatteryOptions:
     reserve_soc: float = battery.DEFAULT_RESERVE_SOC
     floor_soc: float = battery.DEFAULT_FLOOR_SOC
     dual_tariff: bool = True
-    # Discharging for the house in the cheap period: "always" or "never"
-    # (the select's "smart" needs the sun forecast, which is not recorded).
+    # Discharging for the house: "always", "never" (only in the dear
+    # period) or "off" (in neither). The select's "smart" needs the sun
+    # forecast, which is not recorded.
     offpeak_discharge: str = "always"
 
 
@@ -262,6 +263,7 @@ def _battery_input(opts: BatteryOptions, soc: float, power_w: float) -> battery.
         max_charge_w=opts.max_charge_w, max_discharge_w=opts.max_discharge_w,
         reserve_soc=opts.reserve_soc, floor_soc=opts.floor_soc,
         offpeak_floor_soc=100.0 if opts.offpeak_discharge == "never" else None,
+        house_discharge=opts.offpeak_discharge != "off",
     )
 
 

@@ -922,6 +922,57 @@ async def test_nothing_is_discharged_in_the_cheap_period_when_set_to_never(
     assert coordinator.battery_data["reason"] == "discharging"
 
 
+async def test_set_to_off_nothing_is_discharged_for_the_house_in_either_period(
+    hass, freezer, calls, batt_calls
+):
+    """The battery is there for the quarter-hour peak alone: it does not
+    discharge in the dear period either, and still charges on the sun."""
+    set_sources(hass, grid=900.0, solar=0.0, house=900.0, peak=True)
+    set_battery(hass)
+    entry = make_entry(offpeak_discharge="off")
+    coordinator = await setup(hass, entry)
+    await run_cycles(hass, freezer, calls, 6)
+    assert set(batt_calls.power) == {0.0}
+    assert coordinator.battery_data["reason"] == "house_off"
+
+    set_sources(hass, grid=900.0, solar=0.0, house=900.0, peak=False)
+    await run_cycles(hass, freezer, calls, 6)
+    assert set(batt_calls.power) == {0.0}
+    assert coordinator.battery_data["reason"] == "house_off"
+
+    set_sources(hass, grid=-1500.0, solar=2400.0, house=900.0, peak=True)
+    await run_cycles(hass, freezer, calls, 8)
+    assert batt_calls.power[-1] > 0
+    assert coordinator.battery_data["reason"] == "charging_solar"
+
+    select = hass.states.get(battery_entity(hass, entry, "select", "battery_offpeak_discharge"))
+    assert select.state == "off"
+    assert select.attributes["options"] == ["always", "smart", "never", "off"]
+
+
+async def test_on_a_single_tariff_the_choice_is_always_or_off(hass, freezer, calls, batt_calls):
+    """Without a cheap period the two choices about it say nothing: they
+    are not offered, and one that is still stored runs as always."""
+    set_sources(hass, grid=900.0, solar=0.0, house=900.0)
+    set_battery(hass)
+    entry = make_entry(offpeak_discharge="never", entry_data={"peak_tariff_sensor": None})
+    coordinator = await setup(hass, entry)
+    await run_cycles(hass, freezer, calls, 6)
+    entity_id = battery_entity(hass, entry, "select", "battery_offpeak_discharge")
+    select = hass.states.get(entity_id)
+    assert select.attributes["options"] == ["always", "off"]
+    assert select.state == "always"
+    assert batt_calls.power[-1] < 0
+
+    await hass.services.async_call(
+        "select", "select_option", {"entity_id": entity_id, "option": "off"}, blocking=True
+    )
+    await run_cycles(hass, freezer, calls, 6)
+    assert hass.states.get(entity_id).state == "off"
+    assert batt_calls.power[-1] == 0.0
+    assert coordinator.battery_data["reason"] == "house_off"
+
+
 async def test_smart_keeps_everything_while_there_is_no_forecast(
     hass, freezer, calls, batt_calls
 ):

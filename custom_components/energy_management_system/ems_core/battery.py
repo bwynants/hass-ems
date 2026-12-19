@@ -156,6 +156,7 @@ REASON_SWITCH_DELAY = "switch_delay"        # waiting before changing direction
 REASON_DISCHARGE_NOT_WORTH = "discharge_not_worth"  # grid power is cheaper than what is stored
 REASON_CHARGE_NOT_WORTH = "charge_not_worth"        # storing costs more than it will save
 REASON_KEPT_FOR_PEAK = "kept_for_peak"      # cheap period: kept for the dear one
+REASON_HOUSE_OFF = "house_off"              # discharging for the house is switched off
 REASON_BOOST = "boost"                      # discharging for a one-off charge that asked for it
 REASON_GRID_UNKNOWN = "grid_unknown"        # no grid reading this cycle: what it was told stands
 REASONS = [
@@ -164,14 +165,29 @@ REASONS = [
     REASON_RESERVE_WAIT, REASON_CHARGING_SOLAR, REASON_CHARGING_GRID, REASON_CHARGING_ONCE,
     REASON_DISCHARGING, REASON_FULL, REASON_AT_RESERVE, REASON_ROOM_FOR_SUN, REASON_IDLE,
     REASON_SWITCH_DELAY, REASON_DISCHARGE_NOT_WORTH, REASON_CHARGE_NOT_WORTH,
-    REASON_KEPT_FOR_PEAK, REASON_BOOST, REASON_GRID_UNKNOWN,
+    REASON_KEPT_FOR_PEAK, REASON_HOUSE_OFF, REASON_BOOST, REASON_GRID_UNKNOWN,
 ]
 
-# Discharging for the house in the cheap tariff period.
-OFFPEAK_ALWAYS = "always"     # as in the dear period
-OFFPEAK_NEVER = "never"       # everything is kept for the dear period
-OFFPEAK_SMART = "smart"       # only what tomorrow's sun is expected to put back
-OFFPEAK_CHOICES = [OFFPEAK_ALWAYS, OFFPEAK_SMART, OFFPEAK_NEVER]
+# Discharging for the house. The first three are about the cheap tariff
+# period only (in the dear one the battery discharges with all of them);
+# the names are from when the choice was called "discharge in the off-peak
+# period", and are what is stored.
+OFFPEAK_ALWAYS = "always"     # in both periods
+OFFPEAK_SMART = "smart"       # cheap period: only what tomorrow's sun is expected to put back
+OFFPEAK_NEVER = "never"       # only in the dear period: everything is kept for it
+OFFPEAK_OFF = "off"           # in neither: the battery is there for the quarter-hour peak
+OFFPEAK_CHOICES = [OFFPEAK_ALWAYS, OFFPEAK_SMART, OFFPEAK_NEVER, OFFPEAK_OFF]
+
+
+def discharge_choices(dual_tariff: bool) -> list[str]:
+    """The choices on offer: without a cheap period the two that are about
+    it say nothing."""
+    return list(OFFPEAK_CHOICES) if dual_tariff else [OFFPEAK_ALWAYS, OFFPEAK_OFF]
+
+
+def discharge_choice(stored: str | None, dual_tariff: bool) -> str:
+    """The choice in force: one that is not on offer runs as ``always``."""
+    return stored if stored in discharge_choices(dual_tariff) else OFFPEAK_ALWAYS
 
 # Round-trip efficiency (share) and wear per kWh discharged (currency per
 # kWh; 0 leaves it out), unless configured.
@@ -262,6 +278,9 @@ class BatteryInput:
     # The state of charge (%) down to which a boost may take it; never
     # under the reserve.
     boost_floor_soc: float | None = None
+    # False: it does not discharge for the house, in either tariff period. A
+    # quarter-hour peak is still answered, and a boost still runs.
+    house_discharge: bool = True
     # The setpoint the device itself holds (W, signed as ``power_w``), where
     # a sensor reads it back. None: not read back, or not readable now.
     setpoint_w: float | None = None
@@ -518,7 +537,7 @@ _IMMEDIATE = {
     REASON_HELD, REASON_PEAK, REASON_PEAK_WAIT, REASON_FULL, REASON_AT_RESERVE,
     REASON_ROOM_FOR_SUN,
     REASON_RESERVE_WAIT, REASON_SWITCH_DELAY, REASON_DISCHARGE_NOT_WORTH,
-    REASON_CHARGE_NOT_WORTH, REASON_KEPT_FOR_PEAK,
+    REASON_CHARGE_NOT_WORTH, REASON_KEPT_FOR_PEAK, REASON_HOUSE_OFF,
 }
 
 
@@ -689,7 +708,9 @@ def _wanted(batt: BatteryInput, state: BatteryState, ctx: BatteryContext,
         # Asked for by hand: no weighing, and the car's draw is covered too.
         house = min(deficit + ctx.boost_w, batt.max_discharge_w)
     elif not state.at_reserve and not entitled and not restore_now and deficit >= MIN_POWER_W:
-        if not worth_discharge:
+        if not batt.house_discharge:
+            held_back = REASON_HOUSE_OFF
+        elif not worth_discharge:
             held_back = REASON_DISCHARGE_NOT_WORTH
         elif ctx.off_peak and state.at_keep:
             held_back = REASON_KEPT_FOR_PEAK

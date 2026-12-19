@@ -252,16 +252,20 @@ class BatteryRoomForSunSelect(EMSApplianceEntity, SelectEntity):
 
 
 class BatteryOffpeakDischargeSelect(EMSApplianceEntity, SelectEntity):
-    """Whether the battery discharges for the house in the cheap tariff period.
+    """When the battery discharges for the house.
 
-    ``always`` as in the dear period, ``never`` keeps everything for it, and
-    ``smart`` discharges only what tomorrow's sun is expected to put back.
-    Without a peak tariff sensor there is no cheap period and it does nothing.
+    ``always`` in both tariff periods; ``smart`` in the cheap one only what
+    tomorrow's sun is expected to put back; ``never`` only in the dear one
+    (everything is kept for it); ``off`` in neither, so the battery is there
+    for the quarter-hour peak alone. Without a peak tariff sensor there is
+    no cheap period: only ``always`` and ``off`` are on offer.
+
+    The key and the unique id are from when it was called "discharge in the
+    off-peak period" and only ruled the cheap one.
     """
 
     _attr_translation_key = "battery_offpeak_discharge"
     _attr_icon = "mdi:battery-clock"
-    _attr_options = list(battery.OFFPEAK_CHOICES)
 
     def __init__(self, coordinator: SolarApplianceCoordinator, batt):
         super().__init__(coordinator)
@@ -270,14 +274,18 @@ class BatteryOffpeakDischargeSelect(EMSApplianceEntity, SelectEntity):
         self._attr_unique_id = f"{DOMAIN}_{self._appliance_id}_battery_offpeak_discharge"
 
     @property
+    def options(self) -> list[str]:
+        return battery.discharge_choices(self.coordinator.dual_tariff)
+
+    @property
     def current_option(self) -> str:
         value = self.coordinator.get_appliance_persistent_setting(
             self._appliance_id, CONF_BATTERY_OFFPEAK_DISCHARGE, None, battery.OFFPEAK_ALWAYS
         )
-        return value if value in battery.OFFPEAK_CHOICES else battery.OFFPEAK_ALWAYS
+        return battery.discharge_choice(value, self.coordinator.dual_tariff)
 
     async def async_select_option(self, option: str) -> None:
-        if option not in battery.OFFPEAK_CHOICES:
+        if option not in self.options:
             return
         await self.coordinator.async_set_appliance_persistent_setting(
             self._appliance_id, CONF_BATTERY_OFFPEAK_DISCHARGE, option,
