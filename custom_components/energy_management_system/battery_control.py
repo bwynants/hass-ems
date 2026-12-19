@@ -56,6 +56,15 @@ def _number(raw: dict, key: str, default: float) -> float:
         return float(default)
 
 
+def _positive(value) -> float | None:
+    """``value`` as a number above 0, or None."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number > 0 else None
+
+
 def _available(hass, entity_id: str | None) -> bool:
     if not entity_id:
         return True
@@ -113,6 +122,9 @@ class BatteryDriver:
         # (low, high, step) of the setpoint entity, in its own unit, from
         # when it could last be read.
         self._bounds: tuple[float, float | None, float] | None = None
+        # The setpoint's maximum per direction (W), where it differs
+        # between them (see ``_direction_maxima``).
+        self._direction_max: dict[str, float] = {}
 
     # ---- reading -------------------------------------------------------------
 
@@ -140,6 +152,40 @@ class BatteryDriver:
             return True
         return read_text(self.hass, control_id) == option
 
+    def _direction_maxima(
+        self, raw: dict, high: float | None, scale: float
+    ) -> tuple[float | None, float | None]:
+        """The setpoint's maximum (W) for charging and for discharging, for
+        a setpoint with a direction select. ``high`` is its maximum now (W).
+
+        Some integrations give the setpoint the maximum of the direction
+        selected now (the Anker SOLIX one: what the device allows charging
+        while set to charge, discharging while set to discharge). Read as
+        one maximum it would cap the other direction too. So, per
+        direction: a ``max_charge_power`` / ``max_discharge_power``
+        attribute where the entity has one; otherwise the maximum it showed
+        the last time that direction was selected; otherwise its maximum
+        now.
+        """
+        state = self.hass.states.get(raw.get(CONF_BATTERY_POWER_ENTITY) or "")
+        if high is not None and state is not None and state.state not in UNAVAILABLE_STATES:
+            selected = read_text(self.hass, raw.get(CONF_BATTERY_DIRECTION_ENTITY))
+            for key, conf in (("charge", CONF_BATTERY_DIRECTION_CHARGE),
+                              ("discharge", CONF_BATTERY_DIRECTION_DISCHARGE)):
+                if selected is not None and selected == raw.get(conf):
+                    self._direction_max[key] = high
+                attr = _positive(state.attributes.get(f"max_{key}_power"))
+                if attr is not None:
+                    self._direction_max[f"attr_{key}"] = attr * scale
+
+        def pick(key: str) -> float | None:
+            for name in (f"attr_{key}", key):
+                if name in self._direction_max:
+                    return self._direction_max[name]
+            return high
+
+        return pick("charge"), pick("discharge")
+
     def limits(self, raw: dict) -> tuple[float, float, float, float]:
         """``(min, max charge, max discharge, step)`` in watts.
 
@@ -164,7 +210,7 @@ class BatteryDriver:
             entity_discharge = -low if low < 0 else high
         else:
             min_w = max(0.0, low)
-            entity_charge = entity_discharge = high
+            entity_charge, entity_discharge = self._direction_maxima(raw, high, scale)
 
         def limit(key: str, entity_max: float | None) -> float:
             configured = raw.get(key)
@@ -274,6 +320,28 @@ class BatteryDriver:
             _LOGGER.warning("%s: could not switch %s to %s: %s", name, control_id, option, err)
             return False
 
+    def direction_moved(self, raw: dict) -> bool:
+        """True when the direction select no longer shows what was last chosen.
+
+        It may move without us: turned by hand, or reset by its integration.
+        The Anker SOLIX one keeps the direction only in memory and is back on
+        "charge" after a reload; the setpoint in force, written as a
+        discharge, then charges. The last choice is forgotten, so the next
+        write chooses the direction again.
+        """
+        direction_id = raw.get(CONF_BATTERY_DIRECTION_ENTITY)
+        if not direction_id or self._direction is None:
+            return False
+        shown = read_text(self.hass, direction_id)
+        if shown is None or shown == self._direction:
+            return False
+        _LOGGER.warning(
+            "%s: %s reads %s, not %s as last chosen; choosing it again",
+            raw.get(CONF_NAME, "battery"), direction_id, shown, self._direction,
+        )
+        self._direction = None
+        return True
+
     async def async_write(self, raw: dict, power_w: float) -> bool:
         """Make the battery charge (``power_w`` > 0) or discharge (< 0) at that power.
 
@@ -295,6 +363,7 @@ class BatteryDriver:
             else:
                 charge = raw.get(CONF_BATTERY_DIRECTION_CHARGE)
                 discharge = raw.get(CONF_BATTERY_DIRECTION_DISCHARGE)
+                self.direction_moved(raw)
                 if power_w > 0:
                     wanted = charge
                 elif power_w < 0:

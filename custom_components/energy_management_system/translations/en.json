@@ -459,7 +459,8 @@
           "discharge_not_worth": "Waiting – discharging does not pay now",
           "charge_not_worth": "Waiting – charging does not pay now",
           "kept_for_peak": "Kept for the peak period",
-          "boost": "Discharging – boost for a one-off charge"
+          "boost": "Discharging – boost for a one-off charge",
+          "grid_unknown": "Unchanged – no grid reading"
         }
       },
       "battery_expected_sun": {

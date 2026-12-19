@@ -837,6 +837,30 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
                 # Off: the setpoint is not EMS's to hold.
                 self._verifier.forget(app.uid, SETPOINT)
 
+    def _grid_unknown(self, config, energy) -> bool:
+        """True when this cycle has no grid reading to go by.
+
+        The grid sensor is often a template over the meter's own sensors,
+        and one written with ``| float(0)`` reads 0 W (no import) while the
+        meter is gone. Taken as a reading, that 0 is a surplus as large as
+        what the managed appliances draw: the battery charged on it from the
+        grid at night. So while the meter's power sensor is unreadable, the
+        grid sensor's figure is not believed either.
+        """
+        if not config.get(CONF_GRID_EXPORT):
+            # The solar − house estimate is the only figure there is.
+            return False
+        meter = config.get(CONF_DEMAND_POWER_CONSUMED_SENSOR)
+        if energy.grid_w is not None and meter and meter != config.get(CONF_GRID_EXPORT):
+            state = self.hass.states.get(meter)
+            if state is None or state.state in UNAVAILABLE_STATES:
+                _LOGGER.debug(
+                    "grid reading %.0f W not used: the meter's %s is %s",
+                    energy.grid_w, meter, None if state is None else state.state,
+                )
+                energy.grid_w = None
+        return energy.grid_w is None
+
     def _grid_lost(self, config, energy, now) -> bool:
         """True once the configured grid sensor has been unreadable for a while."""
         if not config.get(CONF_GRID_EXPORT) or energy.grid_w is not None:
@@ -1032,7 +1056,7 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
 
     async def _run_battery(
         self, now, batt, raw, inputs, raw_by_uid, energy, gross_amps, managed_amps,
-        voltage, ceil, hold: bool,
+        voltage, ceil, hold: bool, grid_unknown: bool = False,
     ):
         """Decide the battery for this cycle, write its power, publish it."""
         state = self.battery_state
@@ -1135,6 +1159,7 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             dual_tariff=self.dual_tariff,
             peak_need_w=need_w,
             hold=hold,
+            grid_known=not grid_unknown,
             cost_now=(
                 energy.cost_offpeak if energy.off_peak and self.dual_tariff
                 else energy.cost_peak
@@ -1150,6 +1175,10 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             boost_w=boost_w if self._battery_boost else 0.0,
         )
         cost = battery.stored_cost(batt, ctx)
+        if self.battery_driver.direction_moved(raw):
+            # The setpoint in force now works the wrong way round: write it
+            # again this cycle, rather than when it is next due.
+            state.written_at = None
         before = state.power_w
         snapshot = (
             replay.snapshot_battery(batt, state, ctx, now, meter_w=self._battery_grid_w)
@@ -1406,6 +1435,7 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         energy = control.build_energy_input(
             self.hass, config, voltage, self._peak_tariff(config, now)
         )
+        grid_unknown = self._grid_unknown(config, energy)
         # The home battery: read it, and take what it does out of the grid
         # reading, so everything below sees the grid as it is without it.
         batt, batt_raw = self._read_battery(now, energy)
@@ -1528,6 +1558,7 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
                 now, batt, batt_raw, inputs, raw_by_uid, energy, gross_amps,
                 managed_amps, voltage, ceil,
                 hold=not self.enabled or measurement_lost or grid_stale,
+                grid_unknown=grid_unknown,
             )
             claim_amps = decision.claim_w / voltage if voltage > 0 else 0.0
             if self._battery_boost and voltage > 0:
@@ -1554,7 +1585,9 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         # and the first post-critical cycle doesn't act on stale samples.
         # Not while the grid measurement is lost: the fallback estimate would
         # sit in the averaging windows long after the reading is back.
-        if not measurement_lost:
+        # Nor for a cycle without a grid reading: the estimate is what
+        # stands in for it until it counts as lost.
+        if not measurement_lost and not grid_unknown:
             if claim_priority is None:
                 ems_core.record_excess(inputs, self.appliance_states, excess_amps)
             else:
@@ -1687,7 +1720,7 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         snapshot = (
             replay.snapshot_optimize(
                 inputs, self.appliance_states, excess_amps, peak_amps, energy, now,
-                hold_ramp=grid_stale, proj_amps=proj_amps,
+                hold_ramp=grid_stale or grid_unknown, proj_amps=proj_amps,
                 aim_amps=aim_amps, high_proj_amps=high_proj_amps,
                 measurement_lost=measurement_lost, quarter_offset=quarter_offset,
                 claim_priority=claim_priority, claim_amps=claim_amps,
@@ -1696,7 +1729,7 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         )
         result = ems_core.optimize(
             inputs, self.appliance_states, excess_amps, peak_amps, energy, now,
-            hold_ramp=grid_stale, proj_amps=proj_amps,
+            hold_ramp=grid_stale or grid_unknown, proj_amps=proj_amps,
             aim_amps=aim_amps, high_proj_amps=high_proj_amps,
             measurement_lost=measurement_lost, quarter_offset=quarter_offset,
             claim_priority=claim_priority, claim_amps=claim_amps,

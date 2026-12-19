@@ -86,6 +86,7 @@ Not tested on the device. The preset was written from the source of the official
 - **A new battery is not touched.** It starts `unmanaged`, in whatever mode it is in.
 - **Taking over takes two cycles** on a battery with an operating-mode select: EMS first puts it in the mode that obeys the setpoint, and writes the setpoint in the next cycle. On some batteries the setpoint entity only exists in that mode. Whatever setpoint the battery still held from an earlier time stands for those 10 seconds.
 - **The direction is chosen before the first setpoint**, also for 0 W, and again after every take-over.
+- **The direction select is checked every cycle.** The Anker SOLIX integration keeps the direction in memory only: after it is reloaded the select reads *charge* again, and a discharge setpoint in force would then charge. When the select no longer shows the direction EMS chose, EMS chooses it again and writes the setpoint at once (0 W, the direction, the power), without waiting for the next scheduled write. The same happens when someone turns it by hand.
 - **Giving back:** when you set the mode to `unmanaged`, the battery is set to 0 W and then put in the *operating mode to give the battery back in*, where one is configured. The same happens when the battery is removed from EMS, or EMS itself is removed. Without that option the battery stays where it is, at 0 W.
 - **Not on a failure.** When EMS stops controlling for another reason (auto switching off, lost readings, a restart), the battery stays in the mode that obeys the setpoint, at 0 W: its own mode might discharge into a car.
 
@@ -268,6 +269,7 @@ The states of *Status*:
 | `kept_for_peak` | Off-peak period: what is left is kept for the peak period |
 | `boost` | Discharging for a one-off charge that asked for the battery |
 | `held` | At 0 W because EMS is not controlling |
+| `grid_unknown` | No grid reading this cycle (the meter dropped out): what it was last told stands. See [Lost grid measurement](restarts-and-lost-measurements.md#lost-grid-measurement) |
 | `unmanaged`, `unavailable` | |
 
 ## Safety

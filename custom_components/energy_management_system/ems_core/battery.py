@@ -119,12 +119,13 @@ REASON_DISCHARGE_NOT_WORTH = "discharge_not_worth"  # grid power is cheaper than
 REASON_CHARGE_NOT_WORTH = "charge_not_worth"        # storing costs more than it will save
 REASON_KEPT_FOR_PEAK = "kept_for_peak"      # cheap period: kept for the dear one
 REASON_BOOST = "boost"                      # discharging for a one-off charge that asked for it
+REASON_GRID_UNKNOWN = "grid_unknown"        # no grid reading this cycle: what it was told stands
 REASONS = [
     REASON_UNMANAGED, REASON_UNAVAILABLE, REASON_HELD, REASON_PEAK, REASON_RESTORING,
     REASON_RESERVE_WAIT, REASON_CHARGING_SOLAR, REASON_CHARGING_GRID, REASON_CHARGING_ONCE,
     REASON_DISCHARGING, REASON_FULL, REASON_AT_RESERVE, REASON_ROOM_FOR_SUN, REASON_IDLE,
     REASON_SWITCH_DELAY, REASON_DISCHARGE_NOT_WORTH, REASON_CHARGE_NOT_WORTH,
-    REASON_KEPT_FOR_PEAK, REASON_BOOST,
+    REASON_KEPT_FOR_PEAK, REASON_BOOST, REASON_GRID_UNKNOWN,
 ]
 
 # Discharging for the house in the cheap tariff period.
@@ -250,6 +251,11 @@ class BatteryContext:
     # Set when EMS is not controlling (switched off, shutting down, the grid
     # measurement lost): the battery is kept at 0 W.
     hold: bool = False
+    # False for a cycle without a grid reading (the meter dropped out): the
+    # surplus is then an estimate that knows nothing of the house, and is
+    # not acted on. Until the reading is lost for good (``hold``), what the
+    # battery was last told stands.
+    grid_known: bool = True
     # Prices per kWh, for weighing a stored kWh (see ``_worth``): what
     # import costs now, the dearest import price of the contract, and what
     # export pays now. None: nothing is weighed.
@@ -710,6 +716,11 @@ def decide(batt: BatteryInput, state: BatteryState, ctx: BatteryContext,
 
     if ctx.hold:
         target, reason, first = 0.0, REASON_HELD, False
+    elif not ctx.grid_known:
+        return BatteryDecision(
+            batt.uid, REASON_GRID_UNKNOWN, batt.mode, power_w=state.power_w,
+            claim_w=max(0.0, state.power_w or 0.0), first=True,
+        )
     elif batt.soc is None:
         # Nothing is known about it: what it was last told stands.
         return BatteryDecision(

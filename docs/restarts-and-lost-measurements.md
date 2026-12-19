@@ -57,7 +57,18 @@ When the `grid_export_sensor` is configured but has been **unavailable** for 60 
 - the Critical backstop keeps working, since it reads the demand sensors;
 - the appliance status reads *Grid reading lost – held at minimum, nothing started*, and the status sensor's `measurement_lost` attribute is `true`.
 
-During the first 60 seconds of an outage EMS uses the solar − house-load fallback.
+During the first 60 seconds of an outage EMS does not act on the solar − house-load fallback:
+
+- the appliances' setpoints are held (no ramp-up), and the fallback is kept out of their averaging windows;
+- the home battery keeps the power it was last told, with status *Unchanged – no grid reading* (`grid_unknown`).
+
+**A grid sensor that reads 0 while the meter is gone.** The grid sensor is often a template over the meter's own sensors, and one written with `| float(0)` reads 0 W, no import, while the meter is unavailable. That is a believable figure: with a car charging from the grid at night, it looks like a surplus as large as the car's draw, and a battery would charge on it. So when the `demand_power_consumed_sensor` is unavailable, EMS treats the grid reading as missing too, whatever the grid sensor says. Give such a template an `availability` all the same, so the energy dashboard and other users of it see the gap:
+
+```yaml
+- name: Power Grid Usage
+  availability: "{{ has_value('sensor.power_consumed') and has_value('sensor.power_produced') }}"
+  state: "{{ states('sensor.power_consumed') | float(0) - states('sensor.power_produced') | float(0) }}"
+```
 
 When the reading returns, setpoints climb back by the usual bounded steps after the 60 s post-cut hold, not straight to the old current.
 

@@ -459,7 +459,8 @@
           "discharge_not_worth": "Wacht – ontladen loont nu niet",
           "charge_not_worth": "Wacht – laden loont nu niet",
           "kept_for_peak": "Bewaard voor het piektarief",
-          "boost": "Ontlaadt – boost voor eenmalig laden"
+          "boost": "Ontlaadt – boost voor eenmalig laden",
+          "grid_unknown": "Ongewijzigd – geen netmeting"
         }
       },
       "battery_expected_sun": {

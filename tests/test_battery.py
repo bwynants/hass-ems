@@ -332,6 +332,26 @@ def test_held_at_zero_when_ems_is_not_controlling():
     assert (d.power_w, d.write, d.reason) == (0.0, True, battery.REASON_HELD)
 
 
+def test_without_a_grid_reading_what_it_was_told_stands():
+    # The meter dropped out: the surplus is an estimate that can read the
+    # car's grid draw as sun. It is not acted on, either way.
+    for before, glitch in ((0.0, 2800.0), (-600.0, 2800.0), (1500.0, -3000.0)):
+        state = BatteryState()
+        run(batt(), ctx(before), state)
+        power = state.power_w
+        d, _ = run(batt(), ctx(glitch, grid_known=False), state, NOW + timedelta(seconds=10))
+        assert (d.write, d.reason, d.power_w) == (False, battery.REASON_GRID_UNKNOWN, power)
+        assert d.claim_w == max(0.0, power or 0.0)
+        assert state.power_w == power
+
+
+def test_a_lost_grid_reading_still_holds_it_at_zero():
+    state = BatteryState()
+    run(batt(), ctx(1800.0), state)
+    d, _ = run(batt(), ctx(1800.0, hold=True, grid_known=False), state, NOW + timedelta(seconds=10))
+    assert (d.power_w, d.reason) == (0.0, battery.REASON_HELD)
+
+
 def test_nothing_is_written_to_an_unavailable_battery():
     state = BatteryState()
     run(batt(), ctx(1800.0), state)

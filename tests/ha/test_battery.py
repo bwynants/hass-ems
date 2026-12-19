@@ -327,6 +327,93 @@ async def test_a_direction_select_is_turned_with_the_power_at_zero(
     ]
 
 
+async def test_a_direction_that_moved_without_ems_is_chosen_again_at_once(
+    hass, freezer, calls, batt_calls
+):
+    """The Anker SOLIX integration keeps the direction in memory only: a
+    reload puts it back on "charge", and the 900 W discharge in force then
+    charges at 900 W. EMS must not wait for the next scheduled write."""
+    set_sources(hass, grid=900.0, solar=0.0, house=900.0)
+    set_battery(hass, signed=False)
+    await setup(hass, _direction_battery())
+    await run_cycles(hass, freezer, calls, 3)
+    assert batt_calls.all[-2:] == [(DIRECTION, "discharge"), (POWER, 900.0)]
+    # It discharges: the meter reads 0.
+    set_sources(hass, grid=0.0, solar=0.0, house=900.0)
+    set_battery(hass, discharge=900.0, signed=False)
+    await run_cycles(hass, freezer, calls, 2)
+    written = len(batt_calls.all)
+    assert batt_calls.all[-1] == (POWER, 900.0)
+
+    # The integration is reloaded: its select reads "charge" again.
+    hass.states.async_set(DIRECTION, "charge", hass.states.get(DIRECTION).attributes)
+    await run_cycles(hass, freezer, calls, 1)
+
+    assert batt_calls.all[written:] == [
+        (POWER, 0.0), (DIRECTION, "discharge"), (POWER, 900.0),
+    ]
+
+    # Back as it was: nothing more is written for it.
+    await run_cycles(hass, freezer, calls, 2)
+    assert len(batt_calls.all) == written + 3
+
+
+def _direction_battery() -> MockConfigEntry:
+    return make_entry(
+        direction_entity=DIRECTION, direction_charge="charge",
+        direction_discharge="discharge", control_entity=CONTROL,
+        control_option="third_party",
+    )
+
+
+async def test_a_setpoint_with_a_maximum_per_direction_caps_each_apart(
+    hass, freezer, calls, batt_calls
+):
+    """The Anker SOLIX setpoint: its maximum is the selected direction's,
+    and both are attributes. Charging is capped at its own limit, not
+    discharging with it."""
+    set_sources(hass, grid=900.0, solar=0.0, house=900.0)
+    set_battery(hass, signed=False)
+    hass.states.async_set(POWER, "0", {
+        "min": 0, "max": 2474, "step": 1,
+        "max_charge_power": 2474, "max_discharge_power": 3500,
+    })
+    coordinator = await setup(hass, _direction_battery())
+    await run_cycles(hass, freezer, calls, 2)
+
+    assert coordinator.battery_data["max_charge_w"] == 2474
+    assert coordinator.battery_data["max_discharge_w"] == 3500
+
+
+async def test_without_attributes_the_maximum_seen_per_direction_is_kept(
+    hass, freezer, calls, batt_calls
+):
+    """A setpoint whose maximum follows the direction select, without
+    attributes for it: the maximum seen in each direction holds for it."""
+    maxima = {"charge": 2474, "discharge": 3500}
+
+    @callback
+    def _follow_direction(event) -> None:
+        data = event.data.get("service_data", {})
+        if event.data.get("service") == "select_option" and data.get("entity_id") == DIRECTION:
+            state = hass.states.get(POWER)
+            hass.states.async_set(
+                POWER, state.state, {**state.attributes, "max": maxima[data["option"]]}
+            )
+
+    hass.bus.async_listen(EVENT_CALL_SERVICE, _follow_direction)
+    set_sources(hass, grid=900.0, solar=0.0, house=900.0)
+    set_battery(hass, signed=False)
+    hass.states.async_set(POWER, "0", {"min": 0, "max": 2474, "step": 1})
+    coordinator = await setup(hass, _direction_battery())
+    # It is set to charge (2474 W) at first, and turned to discharge (3500 W).
+    await run_cycles(hass, freezer, calls, 4)
+
+    assert hass.states.get(DIRECTION).state == "discharge"
+    assert coordinator.battery_data["max_discharge_w"] == 3500
+    assert coordinator.battery_data["max_charge_w"] == 2474
+
+
 async def test_setting_the_reserve_is_applied_without_a_reload(
     hass, freezer, calls, batt_calls
 ):
@@ -392,6 +479,41 @@ async def test_below_the_reserve_the_battery_answers_a_house_peak(
     await run_cycles(hass, freezer, calls, 1)
     assert -1100.0 <= batt_calls.power[-1] <= -700.0
     assert coordinator.battery_data["reason"] == "peak"
+
+
+async def test_a_grid_sensor_reading_zero_while_the_meter_is_gone_is_not_believed(
+    hass, freezer, calls, batt_calls
+):
+    """The meter's power sensor drops out for a few cycles; the grid sensor
+    is a template with ``| float(0)`` and reads 0 W. Believed, that is a
+    surplus as large as what the car draws from the grid: the battery charged
+    on it at night. It must keep what it was told, and the car stays put."""
+    hass.states.async_set("sensor.car_soc", "40", {"unit_of_measurement": "%"})
+    set_sources(hass, grid=3100.0, solar=0.0, house=3100.0, plug="on", plug_power=2800.0)
+    set_demand(hass, 1.0, 3.1, 5.0)
+    set_battery(hass)
+    coordinator = await setup(hass, make_entry(
+        plug_mode="forced", plug={"ev_soc_sensor": "sensor.car_soc"}, entry_data=DEMAND,
+    ))
+    await run_cycles(hass, freezer, calls, 2)
+    assert batt_calls.power[-1] == -300.0
+    written = len(batt_calls.power)
+
+    set_sources(hass, grid=0.0, solar=0.0, house=0.0, plug="on", plug_power=2800.0)
+    hass.states.async_set(POWER_NOW, "unavailable")
+    set_battery(hass, discharge=300.0)
+    await run_cycles(hass, freezer, calls, 3)
+
+    assert len(batt_calls.power) == written
+    assert coordinator.battery_data["reason"] == "grid_unknown"
+    assert coordinator.data["measurement_lost"] is False
+
+    # The meter is back: the battery decides on it again.
+    set_sources(hass, grid=2800.0, solar=0.0, house=3100.0, plug="on", plug_power=2800.0)
+    set_demand(hass, 1.0, 2.8, 5.0)
+    await run_cycles(hass, freezer, calls, 2)
+    assert coordinator.battery_data["reason"] != "grid_unknown"
+    assert all(power <= 0 for power in batt_calls.power)
 
 
 @pytest.mark.parametrize(("max_discharge_w", "held"), [(3500, True), (500, False)])
