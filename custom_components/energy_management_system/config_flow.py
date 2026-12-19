@@ -49,6 +49,10 @@ from .const import (
     CONF_BATTERY_SETPOINT_SCALE,
     CONF_BATTERY_INVERT_SETPOINT,
     CONF_BATTERY_INVERT_SENSOR,
+    CONF_BATTERY_READBACK_SENSOR,
+    CONF_BATTERY_INVERT_READBACK,
+    CONF_BATTERY_CHARGE_ENERGY_SENSOR,
+    CONF_BATTERY_DISCHARGE_ENERGY_SENSOR,
     DEFAULT_PRIORITY,
     DEFAULT_FIXED_AMPS_HYSTERESIS_SECONDS,
     DEFAULT_HYSTERESIS,
@@ -547,6 +551,9 @@ _BATTERY_CLEARABLE = (
     CONF_BATTERY_DISCHARGE_POWER_SENSOR,
     CONF_BATTERY_DIRECTION_ENTITY,
     CONF_BATTERY_CONTROL_ENTITY,
+    CONF_BATTERY_READBACK_SENSOR,
+    CONF_BATTERY_CHARGE_ENERGY_SENSOR,
+    CONF_BATTERY_DISCHARGE_ENERGY_SENSOR,
     CONF_BATTERY_CAPACITY_KWH,
     CONF_BATTERY_MAX_CHARGE_W,
     CONF_BATTERY_MAX_DISCHARGE_W,
@@ -596,6 +603,9 @@ def _battery_schema(current: dict | None) -> vol.Schema:
         _default_marker(
             CONF_BATTERY_EFFICIENCY, current, DEFAULT_EFFICIENCY * 100
         ): vol.All(vol.Coerce(float), vol.Range(min=50, max=100)),
+        # The device's own counters: the efficiency is then learnt from them.
+        _suggest_marker(CONF_BATTERY_CHARGE_ENERGY_SENSOR, current): SENSOR_ENTITY_SELECTOR,
+        _suggest_marker(CONF_BATTERY_DISCHARGE_ENERGY_SENSOR, current): SENSOR_ENTITY_SELECTOR,
         _default_marker(CONF_BATTERY_CYCLE_COST, current, DEFAULT_CYCLE_COST): vol.All(
             vol.Coerce(float), vol.Range(min=0, max=10)
         ),
@@ -608,6 +618,9 @@ def _battery_schema(current: dict | None) -> vol.Schema:
         ),
         _default_marker(CONF_BATTERY_INVERT_SETPOINT, current, False): bool,
         _default_marker(CONF_BATTERY_INVERT_SENSOR, current, False): bool,
+        # What the device itself holds as its setpoint (see ems_core.battery._gate).
+        _suggest_marker(CONF_BATTERY_READBACK_SENSOR, current): SENSOR_ENTITY_SELECTOR,
+        _default_marker(CONF_BATTERY_INVERT_READBACK, current, False): bool,
     })
 
 

@@ -111,6 +111,14 @@ GRID_RAMP_W = 800.0
 # * every REWRITE_FOLLOWED_SECONDS otherwise, as a backstop.
 REWRITE_SECONDS = 300
 REWRITE_FOLLOWED_SECONDS = 3600
+# Where a sensor reads the device's own setpoint back, that is the answer
+# instead: the setpoint is written again only when the device holds another
+# one. Not before READBACK_SECONDS after a write (the sensor is polled), and
+# every REWRITE_SECONDS after that while the device keeps another value (one
+# that rounds or limits what it is given). Within READBACK_TOLERANCE_W, or
+# the write deadband's share, it is the same setpoint.
+READBACK_SECONDS = 60
+READBACK_TOLERANCE_W = 20.0
 # A battery that takes this much (W) less than it was offered, for this long
 # (s), is tapering off near full: the rest is handed on to the appliances
 # after it.
@@ -244,6 +252,9 @@ class BatteryInput:
     # The state of charge (%) down to which a boost may take it; never
     # under the reserve.
     boost_floor_soc: float | None = None
+    # The setpoint the device itself holds (W, signed as ``power_w``), where
+    # a sensor reads it back. None: not read back, or not readable now.
+    setpoint_w: float | None = None
 
 
 @dataclass
@@ -325,6 +336,9 @@ class BatteryState:
     # It could not be read or written: once it can again, the setpoint is
     # written again (see REWRITE_SECONDS).
     away: bool = False
+    # How often in a row the setpoint was written again because the device
+    # read back another one (see READBACK_SECONDS).
+    readback_writes: int = 0
 
     def to_dict(self) -> dict:
         return {
@@ -712,6 +726,18 @@ def _gate(batt: BatteryInput, state: BatteryState, target: float, reason: str,
     if target == previous:
         if state.written_at is None:
             return target, True, reason
+        if batt.setpoint_w is not None:
+            # The device says what it holds: that settles it.
+            if abs(batt.setpoint_w - previous) <= max(
+                READBACK_TOLERANCE_W, WRITE_DEADBAND_SHARE * abs(previous), batt.step_w / 2
+            ):
+                state.readback_writes = 0
+                return target, False, reason
+            every = REWRITE_SECONDS if state.readback_writes else READBACK_SECONDS
+            due = now - state.written_at >= timedelta(seconds=every)
+            if due:
+                state.readback_writes += 1
+            return target, due, reason
         followed = (
             batt.charge_w is not None and batt.discharge_w is not None
             and _follows(state, batt.charge_w - batt.discharge_w, now)

@@ -35,6 +35,8 @@ from .const import (
     CONF_BATTERY_EFFICIENCY, CONF_BATTERY_CYCLE_COST, CONF_BATTERY_MIN_DISCHARGE_W,
     CONF_BATTERY_BOOST_SOC, CONF_BATTERY_RELEASE_OPTION, CONF_BATTERY_SETPOINT_SCALE,
     CONF_BATTERY_INVERT_SETPOINT, CONF_BATTERY_INVERT_SENSOR,
+    CONF_BATTERY_READBACK_SENSOR, CONF_BATTERY_INVERT_READBACK,
+    CONF_BATTERY_CHARGE_ENERGY_SENSOR, CONF_BATTERY_DISCHARGE_ENERGY_SENSOR,
 )
 from .helpers import (
     read_number_bounds, read_number_step, read_sensor_optional, read_text,
@@ -70,6 +72,22 @@ def _available(hass, entity_id: str | None) -> bool:
         return True
     state = hass.states.get(entity_id)
     return state is not None and state.state not in UNAVAILABLE_STATES
+
+
+_KWH_PER_UNIT = {"wh": 0.001, "kwh": 1.0, "mwh": 1000.0}
+
+
+def _read_kwh(hass, entity_id: str | None) -> float | None:
+    """An energy sensor's reading in kWh; one without a unit is taken as kWh."""
+    if not entity_id:
+        return None
+    value = read_sensor_optional(hass, entity_id)
+    state = hass.states.get(entity_id)
+    if value is None or state is None or value < 0:
+        return None
+    unit = str(state.attributes.get("unit_of_measurement") or "kWh").lower().strip()
+    factor = _KWH_PER_UNIT.get(unit)
+    return None if factor is None else value * factor
 
 
 def signed_setpoint(raw: dict) -> bool:
@@ -250,6 +268,14 @@ class BatteryDriver:
         # Some devices report either as a negative number.
         return abs(charge), abs(discharge)
 
+    def read_energies(self, raw: dict) -> tuple[float | None, float | None]:
+        """The device's lifetime ``(charged, discharged)`` in kWh; None where
+        not configured or not readable."""
+        return (
+            _read_kwh(self.hass, raw.get(CONF_BATTERY_CHARGE_ENERGY_SENSOR)),
+            _read_kwh(self.hass, raw.get(CONF_BATTERY_DISCHARGE_ENERGY_SENSOR)),
+        )
+
     def build_input(self, raw: dict, coordinator) -> BatteryInput:
         """Resolve the battery's sensors, config and settings for this cycle."""
         hass = self.hass
@@ -271,6 +297,10 @@ class BatteryDriver:
             available = _available(hass, raw.get(CONF_BATTERY_POWER_ENTITY)) and _available(
                 hass, raw.get(CONF_BATTERY_DIRECTION_ENTITY)
             )
+        # What the device itself holds, where a sensor reads it back.
+        setpoint_w = read_sensor_optional(hass, raw.get(CONF_BATTERY_READBACK_SENSOR))
+        if setpoint_w is not None and raw.get(CONF_BATTERY_INVERT_READBACK):
+            setpoint_w = -setpoint_w
         return BatteryInput(
             uid=uid,
             name=raw.get(CONF_NAME, "Battery"),
@@ -296,6 +326,7 @@ class BatteryDriver:
             )),
             # A boost never takes the battery under its reserve.
             boost_floor_soc=max(reserve, _number(raw, CONF_BATTERY_BOOST_SOC, reserve)),
+            setpoint_w=setpoint_w,
         )
 
     # ---- writing -------------------------------------------------------------

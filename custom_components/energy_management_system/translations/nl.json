@@ -233,11 +233,15 @@
             "floor_soc": "Ontlaadondergrens van het toestel (%)",
             "full_soc": "Laadlimiet van het toestel (%)",
             "efficiency": "Rendement heen en terug (%)",
+            "charge_energy_sensor": "Teller geladen energie",
+            "discharge_energy_sensor": "Teller ontladen energie",
             "cycle_cost": "Kost per cyclus (per kWh)",
             "min_discharge_w": "Minimaal ontlaadvermogen (W)",
             "setpoint_scale": "Watt per eenheid van de instelwaarde",
             "invert_setpoint": "Instelwaarde ontlaadt bij een positieve waarde",
-            "invert_sensor": "Vermogenssensor is negatief bij laden"
+            "invert_sensor": "Vermogenssensor is negatief bij laden",
+            "setpoint_readback_sensor": "Sensor die het setpoint terugleest",
+            "invert_readback": "Teruggelezen setpoint is positief bij ontladen"
           },
           "data_description": {
             "priority": "Boven de reserve neemt de batterij de zon in deze volgorde met de toestellen: lagere nummers eerst. Onder de reserve gaat ze altijd voor.",
@@ -253,11 +257,15 @@
             "floor_soc": "De laadtoestand waaronder het toestel zelf nooit ontlaadt. Wat tussen die grens en de reserve ligt, is waar een piek uit kan putten.",
             "full_soc": "De laadtoestand waarop het toestel stopt met laden.",
             "efficiency": "Wat er weer uitkomt van wat erin gaat. Met de prijzen uit de instellingen bepaalt het of opslaan en ontladen loont.",
+            "charge_energy_sensor": "Optioneel. De eigen levensduurteller van de batterij voor wat ze laadde (kWh). Samen met de ontlaadteller hieronder leert EMS er het rendement uit en gebruikt dat in plaats van het getal hierboven, zodra de batterij drie keer haar capaciteit geladen heeft. Wat ze in stand-by verliest, telt niet mee.",
+            "discharge_energy_sensor": "Optioneel. De eigen levensduurteller van de batterij voor wat ze ontlaadde (kWh).",
             "cycle_cost": "De slijtage van de batterij per ontladen kWh, in de munt van je prijzen: aankoopprijs ÷ (capaciteit × aantal cycli). Bij 0 telt het niet mee.",
             "min_discharge_w": "Voor een tekort hieronder, gemiddeld over een minuut, wordt niet ontladen; eenmaal bezig tot de helft ervan. Bij 0 wordt voor elk tekort ontladen.",
             "setpoint_scale": "Optioneel. Alleen voor een instelwaarde die niet in W of kW staat: hoeveel watt één eenheid is (230 voor een instelwaarde in ampère op 230 V, een honderdste van het nominaal vermogen voor een in procent).",
             "invert_setpoint": "Voor een getekende instelwaarde (zonder keuze voor de richting) waarbij een positieve waarde ontlaadt en een negatieve laadt.",
-            "invert_sensor": "Voor één getekende vermogenssensor die negatief is bij laden en positief bij ontladen."
+            "invert_sensor": "Voor één getekende vermogenssensor die negatief is bij laden en positief bij ontladen.",
+            "setpoint_readback_sensor": "Optioneel. Een sensor die het setpoint leest dat het toestel zelf vasthoudt (W), voor een integratie waarvan de setpoint-entiteit alleen toont wat laatst geschreven is. EMS schrijft het ongewijzigde setpoint dan alleen opnieuw als het toestel een ander setpoint heeft, in plaats van één keer per uur. Voor een Anker SOLIX: een Modbus-sensor op holding register 10071 (int32).",
+            "invert_readback": "Voor een uitlezing die positief is bij ontladen en negatief bij laden (Anker SOLIX register 10071)."
           }
         },
         "device": {
@@ -294,11 +302,15 @@
             "floor_soc": "Ontlaadondergrens van het toestel (%)",
             "full_soc": "Laadlimiet van het toestel (%)",
             "efficiency": "Rendement heen en terug (%)",
+            "charge_energy_sensor": "Teller geladen energie",
+            "discharge_energy_sensor": "Teller ontladen energie",
             "cycle_cost": "Kost per cyclus (per kWh)",
             "min_discharge_w": "Minimaal ontlaadvermogen (W)",
             "setpoint_scale": "Watt per eenheid van de instelwaarde",
             "invert_setpoint": "Instelwaarde ontlaadt bij een positieve waarde",
-            "invert_sensor": "Vermogenssensor is negatief bij laden"
+            "invert_sensor": "Vermogenssensor is negatief bij laden",
+            "setpoint_readback_sensor": "Sensor die het setpoint terugleest",
+            "invert_readback": "Teruggelezen setpoint is positief bij ontladen"
           },
           "data_description": {
             "priority": "Boven de reserve neemt de batterij de zon in deze volgorde met de toestellen: lagere nummers eerst. Onder de reserve gaat ze altijd voor.",
@@ -314,11 +326,15 @@
             "floor_soc": "De laadtoestand waaronder het toestel zelf nooit ontlaadt. Wat tussen die grens en de reserve ligt, is waar een piek uit kan putten.",
             "full_soc": "De laadtoestand waarop het toestel stopt met laden.",
             "efficiency": "Wat er weer uitkomt van wat erin gaat. Met de prijzen uit de instellingen bepaalt het of opslaan en ontladen loont.",
+            "charge_energy_sensor": "Optioneel. De eigen levensduurteller van de batterij voor wat ze laadde (kWh). Samen met de ontlaadteller hieronder leert EMS er het rendement uit en gebruikt dat in plaats van het getal hierboven, zodra de batterij drie keer haar capaciteit geladen heeft. Wat ze in stand-by verliest, telt niet mee.",
+            "discharge_energy_sensor": "Optioneel. De eigen levensduurteller van de batterij voor wat ze ontlaadde (kWh).",
             "cycle_cost": "De slijtage van de batterij per ontladen kWh, in de munt van je prijzen: aankoopprijs ÷ (capaciteit × aantal cycli). Bij 0 telt het niet mee.",
             "min_discharge_w": "Voor een tekort hieronder, gemiddeld over een minuut, wordt niet ontladen; eenmaal bezig tot de helft ervan. Bij 0 wordt voor elk tekort ontladen.",
             "setpoint_scale": "Optioneel. Alleen voor een instelwaarde die niet in W of kW staat: hoeveel watt één eenheid is (230 voor een instelwaarde in ampère op 230 V, een honderdste van het nominaal vermogen voor een in procent).",
             "invert_setpoint": "Voor een getekende instelwaarde (zonder keuze voor de richting) waarbij een positieve waarde ontlaadt en een negatieve laadt.",
-            "invert_sensor": "Voor één getekende vermogenssensor die negatief is bij laden en positief bij ontladen."
+            "invert_sensor": "Voor één getekende vermogenssensor die negatief is bij laden en positief bij ontladen.",
+            "setpoint_readback_sensor": "Optioneel. Een sensor die het setpoint leest dat het toestel zelf vasthoudt (W), voor een integratie waarvan de setpoint-entiteit alleen toont wat laatst geschreven is. EMS schrijft het ongewijzigde setpoint dan alleen opnieuw als het toestel een ander setpoint heeft, in plaats van één keer per uur. Voor een Anker SOLIX: een Modbus-sensor op holding register 10071 (int32).",
+            "invert_readback": "Voor een uitlezing die positief is bij ontladen en negatief bij laden (Anker SOLIX register 10071)."
           }
         },
         "preset": {

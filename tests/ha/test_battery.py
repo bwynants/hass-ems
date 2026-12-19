@@ -358,11 +358,11 @@ async def test_a_direction_that_moved_without_ems_is_chosen_again_at_once(
     assert len(batt_calls.all) == written + 3
 
 
-def _direction_battery() -> MockConfigEntry:
+def _direction_battery(**battery) -> MockConfigEntry:
     return make_entry(
         direction_entity=DIRECTION, direction_charge="charge",
         direction_discharge="discharge", control_entity=CONTROL,
-        control_option="third_party",
+        control_option="third_party", **battery,
     )
 
 
@@ -1094,6 +1094,7 @@ async def test_the_anker_preset_fills_in_the_form_from_the_device(hass, calls):
         ("sensor", "battery_charging_power", "0"),
         ("sensor", "battery_discharging_power", "0"),
         ("sensor", "rated_energy", "7.0"),
+        ("sensor", "cumulative_charge_energy", "1.3"),
         ("select", "battery_power_direction", "charge"),
         ("select", "operating_mode", "self_consumption"),
         ("number", "discharge_limit_soc", "10"),
@@ -1137,6 +1138,11 @@ async def test_the_anker_preset_fills_in_the_form_from_the_device(hass, calls):
     assert defaults["discharge_power_sensor"] == found["battery_discharging_power"]
     assert defaults["direction_entity"] == found["battery_power_direction"]
     assert defaults["control_entity"] == found["operating_mode"]
+    # Optional entities: the one the device has is filled in, the one it
+    # lacks (the discharge counter) is not asked for.
+    assert defaults["charge_energy_sensor"] == found["cumulative_charge_energy"]
+    assert defaults.get("discharge_energy_sensor") is None
+    assert defaults["invert_readback"] is True
     assert defaults["capacity_kwh"] == 7.0
     assert defaults["floor_soc"] == 10.0
     assert defaults["max_discharge_w"] == 800.0
@@ -1166,3 +1172,102 @@ async def test_the_anker_preset_fills_in_the_form_from_the_device(hass, calls):
 def vol_undefined():
     import voluptuous as vol
     return vol.UNDEFINED
+
+
+# ---- a sensor that reads the device's own setpoint back -----------------------
+
+READBACK = "sensor.batt_setpoint_readback"
+
+
+def set_readback(hass: HomeAssistant, watts: float | None) -> None:
+    hass.states.async_set(
+        READBACK, "unavailable" if watts is None else str(watts),
+        {"unit_of_measurement": "W", "device_class": "power"},
+    )
+
+
+async def test_a_readback_sensor_decides_when_the_setpoint_is_written_again(
+    hass, freezer, calls, batt_calls
+):
+    """The Anker's register is positive while discharging. While the device
+    reads back what EMS wrote nothing is written again; once it reads back
+    0 W (it restarted) the 900 W discharge is written again within minutes."""
+    set_sources(hass, grid=900.0, solar=0.0, house=900.0)
+    set_battery(hass, signed=False)
+    set_readback(hass, 0.0)
+    coordinator = await setup(hass, _direction_battery(
+        setpoint_readback_sensor=READBACK, invert_readback=True,
+    ))
+    await run_cycles(hass, freezer, calls, 3)
+    assert batt_calls.all[-1] == (POWER, 900.0)
+    set_sources(hass, grid=0.0, solar=0.0, house=900.0)
+    set_battery(hass, discharge=900.0, signed=False)
+    set_readback(hass, 900.0)
+    await run_cycles(hass, freezer, calls, 2)
+    assert coordinator.battery_data["setpoint_readback_w"] == -900.0
+    written = len(batt_calls.all)
+
+    # The device holds it: not one write.
+    await run_cycles(hass, freezer, calls, 12)
+    assert len(batt_calls.all) == written
+
+    # It restarted and holds 0 W, and so gives nothing: the meter reads 900.
+    set_readback(hass, 0.0)
+    set_sources(hass, grid=900.0, solar=0.0, house=900.0)
+    set_battery(hass, discharge=0.0, signed=False)
+    await run_cycles(hass, freezer, calls, 2)
+    assert batt_calls.all[written:] == [(POWER, 900.0)]
+
+
+# ---- the efficiency, learnt from the battery's own counters --------------------
+
+CHARGED = "sensor.batt_charged_total"
+DISCHARGED = "sensor.batt_discharged_total"
+
+
+def set_counters(hass: HomeAssistant, charged: float, discharged: float, unit: str = "kWh") -> None:
+    for entity_id, value in ((CHARGED, charged), (DISCHARGED, discharged)):
+        hass.states.async_set(
+            entity_id, str(value), {"unit_of_measurement": unit, "device_class": "energy"}
+        )
+
+
+async def test_the_efficiency_is_learnt_from_the_counters_and_used(
+    hass, freezer, calls, batt_calls
+):
+    """7 kWh battery: once it has charged 21 kWh the efficiency comes from
+    its counters (here 90 %), and that is what a stored kWh is priced on."""
+    set_sources(hass)
+    set_battery(hass)
+    set_counters(hass, 100.0, 80.0)
+    coordinator = await setup(hass, make_entry(
+        charge_energy_sensor=CHARGED, discharge_energy_sensor=DISCHARGED, efficiency=85,
+    ))
+    await run_cycles(hass, freezer, calls, 2)
+    data = coordinator.battery_data
+    assert (data["efficiency"], data["efficiency_learned"]) == (0.85, None)
+    assert data["efficiency_needed_kwh"] == 21.0
+
+    # In Wh, to check the unit is read: 22 kWh in, 19.8 kWh out.
+    set_counters(hass, 122000.0, 99800.0, unit="Wh")
+    await run_cycles(hass, freezer, calls, 2)
+    data = coordinator.battery_data
+    assert data["efficiency_learned"] == pytest.approx(0.9)
+    assert data["efficiency"] == pytest.approx(0.9)
+    assert coordinator._state_snapshot()["battery"]["efficiency"]["learned"] == 0.9
+    entry = coordinator.entry
+    status = hass.states.get(battery_entity(hass, entry, "sensor", "battery_status"))
+    assert status.attributes["efficiency"] == 90.0
+    assert status.attributes["efficiency_learned"] is True
+
+
+async def test_without_counters_the_configured_efficiency_stands(
+    hass, freezer, calls, batt_calls
+):
+    set_sources(hass)
+    set_battery(hass)
+    coordinator = await setup(hass, make_entry(efficiency=80))
+    await run_cycles(hass, freezer, calls, 2)
+    data = coordinator.battery_data
+    assert (data["efficiency"], data["efficiency_learned"]) == (0.8, None)
+    assert data["efficiency_needed_kwh"] is None

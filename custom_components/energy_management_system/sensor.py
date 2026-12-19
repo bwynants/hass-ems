@@ -339,6 +339,13 @@ class BatteryStatusSensor(_BatterySensor):
             # What a kWh out of the battery costs, and what import costs now.
             "stored_cost": data["stored_cost"],
             "price_now": data["price_now"],
+            # The round-trip efficiency in use; learnt from the battery's own
+            # counters once it has charged enough (see ems_core.efficiency).
+            "efficiency": round(data["efficiency"] * 100, 1),
+            "efficiency_learned": data["efficiency_learned"] is not None,
+            "efficiency_charged_kwh": data["efficiency_charged_kwh"],
+            "efficiency_needed_kwh": data["efficiency_needed_kwh"],
+            "standby_kwh": data["standby_kwh"],
         }
 
 

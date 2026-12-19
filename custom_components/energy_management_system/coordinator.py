@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
+import dataclasses
 import logging
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
@@ -47,6 +48,7 @@ from . import control
 from . import battery_control
 from . import ems_core
 from .ems_core import battery
+from .ems_core import efficiency as battery_efficiency
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -183,10 +185,13 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         # was decided for it last (for its entities and the card), its run
         # of failed writes, and since when it has not done what it was told.
         self.battery_state = battery.BatteryState()
+        # The battery's efficiency as learnt from its own energy counters.
+        self.battery_efficiency = battery_efficiency.Efficiency()
         self.battery_data: dict | None = None
         self._battery_write_failures = 0
         self._battery_mismatch_since = None
         self._battery_not_followed: tuple[float, float] | None = None
+        self._battery_efficiency_info: dict = {}
         # The grid reading as the meter gave it, before the battery was
         # taken out of it.
         self._battery_grid_w: float | None = None
@@ -238,6 +243,7 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
                 self.charge_once[uid] = restored
         stored = data.get("battery") if isinstance(data.get("battery"), dict) else {}
         self.battery_state = battery.BatteryState.from_dict(stored)
+        self.battery_efficiency = battery_efficiency.Efficiency.from_dict(stored.get("efficiency"))
         self._battery_taken = bool(stored.get("taken"))
         device = stored.get("device")
         self._battery_device = dict(device) if isinstance(device, dict) else None
@@ -285,6 +291,8 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
                 "at_floor": self.battery_state.at_floor,
                 "taken": self._battery_taken,
                 "device": self._battery_device if self._battery_taken else None,
+                # The window the efficiency is being learnt over, and the result.
+                "efficiency": self.battery_efficiency.to_dict(),
             },
         }
 
@@ -965,6 +973,7 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             self.battery_data = None
             return None, None
         batt = self.battery_driver.build_input(raw, self)
+        batt = self._learn_battery_efficiency(raw, batt)
         charge_w, discharge_w = battery.readings(batt, self.battery_state, now)
         self._battery_grid_w = energy.grid_w
         if energy.grid_w is not None:
@@ -1246,6 +1255,9 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             "max_discharge_w": batt.max_discharge_w,
             "charge_once": batt.charge_once,
             "not_followed": self._battery_not_followed is not None,
+            "setpoint_readback_w": batt.setpoint_w,
+            "efficiency": batt.efficiency,
+            **self._battery_efficiency_info,
             "boost": self._battery_boost,
             "boost_floor_soc": batt.boost_floor_soc,
             "offpeak_floor_soc": batt.offpeak_floor_soc,
@@ -1254,6 +1266,38 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             "plan": plan,
         }
         return decision
+
+    def _learn_battery_efficiency(self, raw: dict, batt):
+        """Learn the efficiency from the battery's own counters, where it has
+        them, and use it instead of the configured one once there is one."""
+        charged, discharged = self.battery_driver.read_energies(raw)
+        learner = self.battery_efficiency
+        idle = (
+            batt.charge_w is not None and batt.discharge_w is not None
+            and batt.charge_w < battery_efficiency.IDLE_W
+            and batt.discharge_w < battery_efficiency.IDLE_W
+        )
+        capacity = _parse_number(raw.get(CONF_BATTERY_CAPACITY_KWH))
+        before = learner.learned
+        learner.update(charged, discharged, batt.soc, capacity, idle)
+        if learner.learned is not None and learner.learned != before:
+            _LOGGER.info(
+                "%s: round-trip efficiency learnt from its counters: %.0f %% (configured %.0f %%)",
+                batt.name, learner.learned * 100, batt.efficiency * 100,
+            )
+        self._battery_efficiency_info = {
+            "efficiency_configured": batt.efficiency,
+            "efficiency_learned": learner.learned,
+            "efficiency_charged_kwh": learner.charged_kwh(charged),
+            "efficiency_needed_kwh": (
+                None if not capacity or charged is None or discharged is None
+                else battery_efficiency.MIN_CAPACITIES * capacity
+            ),
+            "standby_kwh": None if charged is None else learner.standby_kwh(capacity),
+        }
+        if charged is None or discharged is None or learner.learned is None:
+            return batt
+        return dataclasses.replace(batt, efficiency=max(0.5, min(1.0, learner.learned)))
 
     async def async_battery_failsafe(self) -> None:
         """Stop the battery: EMS is about to stop controlling it.

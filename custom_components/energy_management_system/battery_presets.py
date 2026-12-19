@@ -20,7 +20,8 @@ from .const import (
     CONF_BATTERY_DIRECTION_DISCHARGE, CONF_BATTERY_CONTROL_ENTITY,
     CONF_BATTERY_CONTROL_OPTION, CONF_BATTERY_RELEASE_OPTION,
     CONF_BATTERY_CAPACITY_KWH, CONF_BATTERY_MAX_CHARGE_W, CONF_BATTERY_MAX_DISCHARGE_W,
-    CONF_BATTERY_FLOOR_SOC, CONF_BATTERY_FULL_SOC,
+    CONF_BATTERY_FLOOR_SOC, CONF_BATTERY_FULL_SOC, CONF_BATTERY_INVERT_READBACK,
+    CONF_BATTERY_CHARGE_ENERGY_SENSOR, CONF_BATTERY_DISCHARGE_ENERGY_SENSOR,
 )
 
 PRESET_MANUAL = "manual"
@@ -31,6 +32,8 @@ PRESET_ANKER_SOLARBANK_MAX_AC = "anker_solarbank_max_ac"
 #   unique_id    how that integration builds an entity's unique id from its
 #                config entry id and the entity's key
 #   entities     battery field -> (entity domain, the integration's key)
+#   optional     the same, for entities a device may not have: filled in
+#                when found, not reported as missing otherwise
 #   read         battery field -> (entity domain, key): a number taken from
 #                that entity's state, where it has one
 #   values       battery field -> value: fixed for this device
@@ -53,6 +56,11 @@ PRESETS: dict[str, dict] = {
             CONF_BATTERY_DIRECTION_ENTITY: ("select", "battery_power_direction"),
             CONF_BATTERY_CONTROL_ENTITY: ("select", "operating_mode"),
         },
+        # Its lifetime counters, for learning the efficiency.
+        "optional": {
+            CONF_BATTERY_CHARGE_ENERGY_SENSOR: ("sensor", "cumulative_charge_energy"),
+            CONF_BATTERY_DISCHARGE_ENERGY_SENSOR: ("sensor", "cumulative_discharge_energy"),
+        },
         "read": {
             CONF_BATTERY_CAPACITY_KWH: ("sensor", "rated_energy"),
             CONF_BATTERY_FLOOR_SOC: ("number", "discharge_limit_soc"),
@@ -65,6 +73,8 @@ PRESETS: dict[str, dict] = {
             CONF_BATTERY_RELEASE_OPTION: "self_consumption",
             CONF_BATTERY_MAX_CHARGE_W: 3000.0,
             CONF_BATTERY_MAX_DISCHARGE_W: 800.0,
+            # Register 10071 is positive while discharging.
+            CONF_BATTERY_INVERT_READBACK: True,
         },
     },
 }
@@ -82,7 +92,10 @@ def resolve(hass: HomeAssistant, preset_id: str, device_id: str) -> tuple[dict, 
     for entry in er.async_entries_for_device(ent_reg, device_id, include_disabled_entities=True):
         if entry.platform != preset["integration"] or not entry.config_entry_id:
             continue
-        for wanted in (*preset["entities"].values(), *preset.get("read", {}).values()):
+        for wanted in (
+            *preset["entities"].values(), *preset.get("optional", {}).values(),
+            *preset.get("read", {}).values(),
+        ):
             unique_id = preset["unique_id"].format(entry_id=entry.config_entry_id, key=wanted[1])
             if entry.domain == wanted[0] and entry.unique_id == unique_id:
                 by_key[wanted] = entry.entity_id
@@ -93,6 +106,9 @@ def resolve(hass: HomeAssistant, preset_id: str, device_id: str) -> tuple[dict, 
             data[field] = by_key[wanted]
         else:
             missing.append(field)
+    for field, wanted in preset.get("optional", {}).items():
+        if wanted in by_key:
+            data[field] = by_key[wanted]
     for field, wanted in preset.get("read", {}).items():
         state = hass.states.get(by_key.get(wanted, ""))
         try:

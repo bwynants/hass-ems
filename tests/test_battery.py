@@ -958,3 +958,45 @@ def test_back_after_it_could_not_be_reached_it_is_written_at_once(gone):
     assert (d.power_w, d.write) == (0.0, True)
     d, _ = run(batt(soc=20.0), ctx(-500.0), state, NOW + timedelta(seconds=40))
     assert d.write is False
+
+
+# ---- a sensor that reads the device's own setpoint back -----------------------
+
+def test_with_a_readback_that_agrees_nothing_is_written_again():
+    """Not after an hour, and not while it takes less than it was told
+    (tapering off near full): the device holds what it was given."""
+    state = BatteryState()
+    run(batt(setpoint_w=1800.0), ctx(1800.0), state)
+    tapering = batt(setpoint_w=1800.0, charge_w=400.0)
+    assert _writes(state, tapering, ctx(1800.0), NOW, 2 * 3600) == 0
+
+
+def test_a_readback_that_shows_another_setpoint_is_written_after_a_minute():
+    """The device restarted and holds 0 W: written again once the sensor
+    has had time to follow, then every five minutes while it still differs."""
+    state = BatteryState()
+    run(batt(setpoint_w=0.0), ctx(1800.0), state)
+    lost = batt(setpoint_w=0.0, charge_w=1800.0)
+    d, _ = run(lost, ctx(1800.0), state, NOW + timedelta(seconds=50))
+    assert d.write is False
+    d, _ = run(lost, ctx(1800.0), state, NOW + timedelta(seconds=60))
+    assert (d.power_w, d.write) == (1800.0, True)
+    # Still another value (a device that limits what it is given): not every minute.
+    assert _writes(state, lost, ctx(1800.0), NOW + timedelta(seconds=60), 290) == 0
+    assert _writes(state, lost, ctx(1800.0), NOW + timedelta(seconds=350), 600) == 2
+    # It agrees again: nothing more, and the next loss is answered within the minute.
+    t = NOW + timedelta(seconds=950)
+    assert _writes(state, batt(setpoint_w=1800.0, charge_w=1800.0), ctx(1800.0), t, 600) == 0
+    assert state.readback_writes == 0
+
+
+def test_a_readback_within_a_few_watts_is_the_same_setpoint():
+    state = BatteryState()
+    run(batt(setpoint_w=1790.0), ctx(1800.0), state)
+    assert _writes(state, batt(setpoint_w=1790.0, charge_w=1800.0), ctx(1800.0), NOW, 3600) == 0
+
+
+def test_a_readback_that_cannot_be_read_falls_back_on_the_clock():
+    state = BatteryState()
+    run(batt(soc=20.0), ctx(-500.0), state)
+    assert _writes(state, batt(soc=20.0, setpoint_w=None), ctx(-500.0), NOW, 3600) == 1

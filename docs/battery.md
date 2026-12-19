@@ -54,6 +54,8 @@ Open the integration, **Add home battery**:
 | Maximum discharge power (W) | ❌ | Lower than the setpoint entity's maximum: 800 W on an ordinary socket, for example |
 | Discharge floor of the device (%) | ❌ | The state of charge the device itself never goes below (default 5) |
 | Round-trip efficiency (%) | ❌ | What comes back out of what goes in (default 85). See [What a stored kWh is worth](#what-a-stored-kwh-is-worth) |
+| Charge energy counter | ❌ | The battery's own lifetime counter of what it charged (kWh). With the next one, the efficiency is learnt instead of taken from the figure above. See [The efficiency, learnt](#the-efficiency-learnt) |
+| Discharge energy counter | ❌ | The battery's own lifetime counter of what it discharged (kWh) |
 | Cost per cycle (per kWh) | ❌ | The wear per kWh discharged, in the currency of your prices (default 0: left out) |
 | Minimum discharge power (W) | ❌ | A shortfall under this is not discharged for (default 100; 0 discharges for any shortfall) |
 | Charge limit of the device (%) | ❌ | The state of charge at which it stops charging (default 100). Set it to the charge limit in the battery's own app: with a higher value here, a battery that stops at its own limit is reported as not doing what EMS asked |
@@ -61,6 +63,8 @@ Open the integration, **Add home battery**:
 | Watts per unit of the setpoint | ❌ | Only for a setpoint that is not in W or kW: 230 for one in amps at 230 V, a hundredth of the rated power for one in percent |
 | Setpoint discharges on a positive value | ❌ | For a signed setpoint that works the other way round |
 | Power sensor is negative while charging | ❌ | For a single signed power sensor that works the other way round |
+| Setpoint readback sensor | ❌ | A sensor that reads the setpoint the device itself holds (W). See [The setpoint](#the-setpoint) |
+| Readback is positive while discharging | ❌ | For a readback that is positive while discharging and negative while charging |
 
 4. **With a direction or an operating-mode select, a last step asks which of its options means what.** The options are read from the entity. For the operating mode these are the option that obeys the setpoint and, optionally, the option to [give the battery back](#taking-over-and-giving-back) in.
 
@@ -79,6 +83,26 @@ Not tested on the device. The preset was written from the source of the official
 - **Maximum power:** the setpoint entity allows up to 10 kW, whatever the battery can do. The preset therefore fills in the factory defaults: 3,000 W charging and 800 W discharging. Raise the discharge power to 3,500 W only once the battery is on a dedicated circuit and that is unlocked in the Anker app.
 - **The setpoint and the direction only exist in third-party control.** In any other mode those two entities are unavailable in Home Assistant. That is expected: EMS switches the mode first and writes a cycle later.
 - Firmware up to 1.0.2.23 stops answering when the internet connection drops.
+- **Reading the setpoint back.** The integration's setpoint entity shows what was last written, not what the battery holds. Home Assistant's own `modbus` integration can read it next to the Anker integration (tested on a Solarbank Max AC); pick the sensor as *Setpoint readback sensor* and switch on *Readback is positive while discharging*:
+
+  ```yaml
+  modbus:
+    - name: anker_solix_readback
+      type: tcp
+      host: 192.168.1.50        # the battery's address
+      port: 502
+      sensors:
+        - name: Anker Setpoint Readback
+          unique_id: anker_setpoint_readback
+          device_address: 1
+          address: 10071        # + discharging, - charging
+          input_type: holding
+          data_type: int32
+          unit_of_measurement: W
+          device_class: power
+          scan_interval: 30
+  ```
+
 - Features of the Anker app (backup reserve, fast charging, storm guard) override the setpoint. EMS reports a battery that does not do what it was told, see [Repairs](#repairs).
 
 ## Taking over and giving back
@@ -132,6 +156,17 @@ Above the reserve the battery covers what the house draws beyond the sun, in the
 - **In the off-peak period as you set it**: see [The off-peak period](#the-off-peak-period).
 - **Not while its mode is charging it from the grid** (`off_peak` in the cheap period, `forced`, a one-off charge): what it gave the house it would buy back a moment later.
 - **Down to the reserve.** Having reached it, the battery discharges again once it is 2 % above.
+
+### The efficiency, learnt
+
+With the battery's two energy counters configured, EMS works the round-trip efficiency out itself and uses it in place of the configured figure.
+
+- **What it counts:** what came out, plus what is still in the battery, over what went in, since the window started.
+- **What the battery loses standing by is left out.** While it neither charges nor discharges, every percent its state of charge drops is counted as its own consumption, not as a conversion loss. That loss is there whether a kWh is stored or not, so it says nothing about what storing one costs. In winter, as a peak reserve only, it is nearly all the battery loses.
+- **It takes a while.** A figure is given once the battery has charged three times its capacity in the window (21 kWh for a 7 kWh battery). Until then the configured efficiency is used. After ten capacities the window starts again; the last figure stands meanwhile.
+- **A figure under 50 % or over 102 % is not taken:** that is a counter or a capacity that is wrong. The *Capacity* must be filled in.
+- **Where to see it:** the attributes of the battery's status sensor: `efficiency` (in use, %), `efficiency_learned`, `efficiency_charged_kwh` of `efficiency_needed_kwh`, and `standby_kwh` (lost standing by in this window).
+- **Which side the counters measure matters.** Counters on the battery's DC side leave the inverter's losses out and give too good a figure; the grid (AC) side is what a stored kWh really costs.
 
 ### What a stored kWh is worth
 
@@ -204,6 +239,7 @@ See [Peak protection](peak-protection.md) for the limits.
   - at once when the battery can be reached again after its entities were unavailable;
   - every 5 minutes while the battery does not do what it was told (its measured power more than 15 %, or 150 W, off the setpoint);
   - once an hour otherwise.
+- **With a setpoint readback sensor the device answers that itself.** The unchanged setpoint is then written again only when the sensor shows that the device holds another one: a minute after the last write at the earliest (the sensor is polled), and every 5 minutes while it keeps differing. Within 20 W, or 3 % of the setpoint, it is the same setpoint. The clock and the "does not follow" rule above no longer apply; while the sensor cannot be read they do.
 - A battery that takes less than it was offered for 30 seconds (nearly full) hands the rest on to the appliances after it.
 
 ### Which power sensor

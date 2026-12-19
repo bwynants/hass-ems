@@ -233,11 +233,15 @@
             "floor_soc": "Discharge floor of the device (%)",
             "full_soc": "Charge limit of the device (%)",
             "efficiency": "Round-trip efficiency (%)",
+            "charge_energy_sensor": "Charge energy counter",
+            "discharge_energy_sensor": "Discharge energy counter",
             "cycle_cost": "Cost per cycle (per kWh)",
             "min_discharge_w": "Minimum discharge power (W)",
             "setpoint_scale": "Watts per unit of the setpoint",
             "invert_setpoint": "Setpoint discharges on a positive value",
-            "invert_sensor": "Power sensor is negative while charging"
+            "invert_sensor": "Power sensor is negative while charging",
+            "setpoint_readback_sensor": "Setpoint readback sensor",
+            "invert_readback": "Readback is positive while discharging"
           },
           "data_description": {
             "priority": "Above its reserve the battery takes the sun in this order with the appliances: lower numbers first. Below the reserve it always comes first.",
@@ -253,11 +257,15 @@
             "floor_soc": "The state of charge the device itself never discharges below. What lies between it and the reserve is what a peak can draw on.",
             "full_soc": "The state of charge at which the device stops charging.",
             "efficiency": "What comes back out of what goes in. With the prices from the set-up it decides whether storing and discharging pay.",
+            "charge_energy_sensor": "Optional. The battery's own lifetime counter of what it charged (kWh). With the discharge counter below, EMS learns the round-trip efficiency from them and uses it instead of the figure above, once the battery has charged three times its capacity. What it loses standing by is left out.",
+            "discharge_energy_sensor": "Optional. The battery's own lifetime counter of what it discharged (kWh).",
             "cycle_cost": "The wear of the battery per kWh discharged, in the currency of your prices: purchase price ÷ (capacity × number of cycles). 0 leaves it out.",
             "min_discharge_w": "A shortfall under this, averaged over a minute, is not discharged for; once discharging, down to half of it. 0 discharges for any shortfall.",
             "setpoint_scale": "Optional. Only for a power setpoint that is not in W or kW: how many watts one unit is (230 for a setpoint in amps at 230 V, a hundredth of the rated power for one in percent).",
             "invert_setpoint": "For a signed power setpoint (no direction select) on which a positive value discharges and a negative one charges.",
-            "invert_sensor": "For a single signed power sensor that reads negative while charging and positive while discharging."
+            "invert_sensor": "For a single signed power sensor that reads negative while charging and positive while discharging.",
+            "setpoint_readback_sensor": "Optional. A sensor that reads the setpoint the device itself holds (W), for an integration whose setpoint entity only shows what was last written. EMS then writes the unchanged setpoint again only when the device holds another one, instead of once an hour. For an Anker SOLIX: a Modbus sensor on holding register 10071 (int32).",
+            "invert_readback": "For a readback that is positive while discharging and negative while charging (Anker SOLIX register 10071)."
           }
         },
         "device": {
@@ -294,11 +302,15 @@
             "floor_soc": "Discharge floor of the device (%)",
             "full_soc": "Charge limit of the device (%)",
             "efficiency": "Round-trip efficiency (%)",
+            "charge_energy_sensor": "Charge energy counter",
+            "discharge_energy_sensor": "Discharge energy counter",
             "cycle_cost": "Cost per cycle (per kWh)",
             "min_discharge_w": "Minimum discharge power (W)",
             "setpoint_scale": "Watts per unit of the setpoint",
             "invert_setpoint": "Setpoint discharges on a positive value",
-            "invert_sensor": "Power sensor is negative while charging"
+            "invert_sensor": "Power sensor is negative while charging",
+            "setpoint_readback_sensor": "Setpoint readback sensor",
+            "invert_readback": "Readback is positive while discharging"
           },
           "data_description": {
             "priority": "Above its reserve the battery takes the sun in this order with the appliances: lower numbers first. Below the reserve it always comes first.",
@@ -314,11 +326,15 @@
             "floor_soc": "The state of charge the device itself never discharges below. What lies between it and the reserve is what a peak can draw on.",
             "full_soc": "The state of charge at which the device stops charging.",
             "efficiency": "What comes back out of what goes in. With the prices from the set-up it decides whether storing and discharging pay.",
+            "charge_energy_sensor": "Optional. The battery's own lifetime counter of what it charged (kWh). With the discharge counter below, EMS learns the round-trip efficiency from them and uses it instead of the figure above, once the battery has charged three times its capacity. What it loses standing by is left out.",
+            "discharge_energy_sensor": "Optional. The battery's own lifetime counter of what it discharged (kWh).",
             "cycle_cost": "The wear of the battery per kWh discharged, in the currency of your prices: purchase price ÷ (capacity × number of cycles). 0 leaves it out.",
             "min_discharge_w": "A shortfall under this, averaged over a minute, is not discharged for; once discharging, down to half of it. 0 discharges for any shortfall.",
             "setpoint_scale": "Optional. Only for a power setpoint that is not in W or kW: how many watts one unit is (230 for a setpoint in amps at 230 V, a hundredth of the rated power for one in percent).",
             "invert_setpoint": "For a signed power setpoint (no direction select) on which a positive value discharges and a negative one charges.",
-            "invert_sensor": "For a single signed power sensor that reads negative while charging and positive while discharging."
+            "invert_sensor": "For a single signed power sensor that reads negative while charging and positive while discharging.",
+            "setpoint_readback_sensor": "Optional. A sensor that reads the setpoint the device itself holds (W), for an integration whose setpoint entity only shows what was last written. EMS then writes the unchanged setpoint again only when the device holds another one, instead of once an hour. For an Anker SOLIX: a Modbus sensor on holding register 10071 (int32).",
+            "invert_readback": "For a readback that is positive while discharging and negative while charging (Anker SOLIX register 10071)."
           }
         },
         "preset": {

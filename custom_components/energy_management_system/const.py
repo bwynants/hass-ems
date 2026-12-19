@@ -175,3 +175,13 @@ CONF_BATTERY_SETPOINT_SCALE = "setpoint_scale"
 # sensor that reads negative while charging.
 CONF_BATTERY_INVERT_SETPOINT = "invert_setpoint"
 CONF_BATTERY_INVERT_SENSOR = "invert_sensor"
+# Optional: a sensor that reads back the setpoint the device itself holds
+# (W, signed), and whether it is positive while discharging. With it the
+# unchanged setpoint is written again only when the device has lost it.
+CONF_BATTERY_READBACK_SENSOR = "setpoint_readback_sensor"
+# Optional: the device's lifetime counters for charging and discharging
+# (kWh). With both, the round-trip efficiency is learnt from them and used
+# instead of the configured one (see ems_core.efficiency).
+CONF_BATTERY_CHARGE_ENERGY_SENSOR = "charge_energy_sensor"
+CONF_BATTERY_DISCHARGE_ENERGY_SENSOR = "discharge_energy_sensor"
+CONF_BATTERY_INVERT_READBACK = "invert_readback"
