@@ -18,7 +18,7 @@
 | `house_load_sensor` | ❌ | Entity ID of your house load sensor (W) |
 | `grid_export_sensor` | ❌ | Entity ID of your net grid power sensor (W), **import positive / export negative**. The exported (negative) part is used as the surplus budget |
 | `peak_tariff_sensor` | ❌ | Binary sensor — `on` during **peak**-tariff hours (off ⇒ off-peak). Leave it unset on a single tariff: the `off_peak` mode is then not offered, see [A single tariff](modes.md#a-single-tariff). An unavailable sensor keeps its last value for 15 minutes, then counts as peak. A change of period is acted on once it has been read for 30 seconds, so a sensor that flips for a moment during a restart or reload does not switch a night charge off |
-| `workday_sensor` | ❌ | Binary sensor of Home Assistant's Workday integration — `on` on a working day. Used by the [sun hold-back](sun-holdback.md#working-days-and-holidays) to know about public holidays and days off. Without it nothing changes |
+| `workday_sensor` | ❌ | Binary sensor of Home Assistant's Workday integration — `on` on a working day. Tells the learned house load about public holidays and days off. Without it nothing changes |
 | `voltage` | ❌ | Grid voltage in Volts (default: `230`) |
 | `demand_power_current_peak_sensor` | ❌ | Sensor with the running average power over the current 15-min quarter (kW/W). Enables the quarterly-demand feature |
 | `demand_power_consumed_sensor` | ❌ | Current power-consumption sensor, used to project demand to the quarter's end |
@@ -69,9 +69,13 @@ After setup, open the EMS **Options** to add appliances one at a time.
 | `hysteresis_seconds` | ❌ | Seconds to hold state before allowing next change (default: `120`) |
 | `averaging_window_seconds` | ❌ | Rolling window in seconds for excess power averaging (default: `180`) |
 | `ev_soc_sensor` | ❌ | State-of-charge sensor (%) of the car this charger serves. Setting it makes the appliance an **EV charger**: while `connected_sensor` is on and the SoC is below the appliance's *Force charge below* number entity, it is driven as `forced` (grid + solar, still under the peak limit) and reverts to its selected mode at the threshold. No hysteresis — SoC only rises while plugged in. An `unknown`/`unavailable` SoC never forces; `unmanaged` is never overridden. With two cars on one charger, point this at a template sensor that yields the plugged-in car's SoC (and `unknown` when none is) |
+| `is_battery` ("This appliance is a battery") | ❌ | For a charger without a car battery sensor, or a second home battery: the [home battery](battery.md#discharging) never discharges for it. An appliance with an `ev_soc_sensor` counts as a battery already |
 | `ev_car_sensor` | ❌ | For a charger that serves several cars: an entity whose state is the **name of the car that is plugged in** (a template sensor, an `input_select`). EMS shows the name with the appliance's status and on the card, and treats another name as another car, also when the charger never reported "not connected" in between. See [Several cars at one charger](modes.md#electric-cars-several-cars-at-one-charger) |
-| `battery_capacity_kwh` | ❌ | For the [sun hold-back](sun-holdback.md): the usable capacity of the car's battery, in kWh |
-| `battery_capacity_sensor` | ❌ | Instead of the number, for a charger that serves several cars: an entity giving the capacity (kWh) of the car that is plugged in |
-| `needed_by` | ❌ | For the sun hold-back: a date-time or time helper (or timestamp sensor) with the moment the car must have reached its charge target; sun after it is not counted on |
 
 What an appliance does with the surplus is set by its mode: see [Runtime modes](modes.md). The entities each appliance gets are listed in [Entities](entities.md).
+
+## Adding a home battery
+
+A home battery is added separately, with **Add home battery**. Its fields, and how it is driven, are in [Home battery](battery.md).
+
+With a battery, the surplus is worked out on the grid as it would read with the battery idle: what the battery charges is taken off the reading and what it discharges is put back. The battery's share is then handed out in the priority order, with the appliances.

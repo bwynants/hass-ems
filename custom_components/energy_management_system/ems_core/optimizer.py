@@ -49,7 +49,7 @@ from .const import (
     REASON_PEAK_SHED_DEFERRED, REASON_PEAK_SHED_PENDING,
     REASON_PEAK_BLOCKED, REASON_PEAK_SHED, REASON_PEAK_LOCKOUT,
     REASON_CRITICAL_THROTTLE, REASON_CRITICAL_OFF, REASON_MEASUREMENT_LOST,
-    REASON_SUN_HOLDBACK, RESERVE_MARGIN_AMPS,
+    RESERVE_MARGIN_AMPS,
 )
 from .models import (
     ApplianceInput, ApplianceState, EnergyInput,
@@ -219,19 +219,6 @@ def track_car(state: ApplianceState, car: str | None, connected: bool) -> tuple[
     return car, swapped
 
 
-def held_back_for_sun(app: ApplianceInput) -> bool:
-    """True while the car is at or over its grid-charge limit (sun hold-back).
-
-    Needs a known state of charge: with the SoC unknown nothing is held back,
-    so a sensor dropout can only make the car fuller, never leave it short.
-    """
-    return (
-        app.grid_soc_limit is not None
-        and app.soc is not None
-        and app.soc >= app.grid_soc_limit
-    )
-
-
 def charge_once_active(app: ApplianceInput) -> bool:
     """True while a one-off charge drives the appliance as ``forced``.
 
@@ -320,11 +307,7 @@ def _basic_condition(
     # breakeven (which is meaningless, and would even go negative, once peak is
     # the cheaper rate). Off-peak-hours free-run is unchanged.
     peak_cheaper = energy.cost_peak < energy.cost_offpeak
-    # Sun hold-back: at or over its grid-charge limit the car does not run
-    # freely on the cheap tariff; it falls through to the surplus rules below
-    # and waits for the sun.
-    held_back = mode == MODE_OFF_PEAK and held_back_for_sun(app)
-    if mode == MODE_OFF_PEAK and (is_off_peak or peak_cheaper) and not held_back:
+    if mode == MODE_OFF_PEAK and (is_off_peak or peak_cheaper):
         _LOGGER.debug(
             "%s mode=off_peak run-free (is_off_peak=%s, peak_cheaper=%s: peak=%.3f offpeak=%.3f)",
             name, is_off_peak, peak_cheaper, energy.cost_peak, energy.cost_offpeak,
@@ -413,9 +396,6 @@ def _basic_condition(
         )
         if avg_excess >= be:
             return why(True, REASON_BREAKEVEN)
-        if held_back and (is_off_peak or peak_cheaper):
-            # The tariff alone would have run it: the hold-back is the reason.
-            return why(False, REASON_SUN_HOLDBACK)
         return why(False, REASON_BELOW_BREAKEVEN)
 
     return why(False, REASON_NO_SURPLUS)
@@ -490,7 +470,7 @@ def _on_grid_power(app: ApplianceInput, energy: EnergyInput) -> bool:
     """Whether the appliance's mode runs it on grid power up to the peak
     limit this cycle: ``forced`` (the car-SoC override and a one-off charge
     included), or
-    ``off_peak`` on the cheap tariff after sundown and not held back."""
+    ``off_peak`` on the cheap tariff after sundown."""
     if app.mode == MODE_UNMANAGED:
         return False
     if effective_mode(app) == MODE_FORCED:
@@ -498,7 +478,6 @@ def _on_grid_power(app: ApplianceInput, energy: EnergyInput) -> bool:
     return (
         app.mode == MODE_OFF_PEAK and energy.off_peak
         and energy.solar_w <= SUNDOWN_SOLAR_W
-        and not held_back_for_sun(app)
     )
 
 
@@ -515,6 +494,8 @@ def optimize(
     aim_amps: float | None = None,
     high_proj_amps: float | None = None,
     quarter_offset: float = 0.0,
+    claim_priority: int | None = None,
+    claim_amps: float = 0.0,
 ) -> OptimizeResult:
     """Allocate the surplus across appliances in priority order.
 
@@ -565,6 +546,13 @@ def optimize(
     dropped for that cycle and no setpoint is raised: acted on, they raise
     the setpoint at the boundary only to cut it back seconds later.
 
+    ``claim_priority`` and ``claim_amps`` stand for a consumer that is not
+    an appliance but sits in the priority order all the same: the home
+    battery (see ``ems_core.battery``). The appliances from that priority
+    on find the budget that much lower, as if the house drew it; those
+    ahead of it do not. A claim that comes before every appliance is simply
+    taken off ``excess_amps`` by the caller.
+
     ``measurement_lost`` (the grid sensor has been unavailable for a while)
     replaces all of that: the budget is not to be trusted, so nothing is
     decided on it. See ``_hold_at_min``.
@@ -574,6 +562,7 @@ def optimize(
     return _Cycle(
         appliances, states, excess_amps, peak_amps, energy, now, hold_ramp,
         proj_amps, aim_amps, high_proj_amps, quarter_offset,
+        claim_priority, claim_amps,
     ).run()
 
 
@@ -623,7 +612,14 @@ class _Cycle:
     def __init__(
         self, appliances, states, excess_amps, peak_amps, energy, now, hold_ramp,
         proj_amps, aim_amps, high_proj_amps, quarter_offset,
+        claim_priority=None, claim_amps=0.0,
     ) -> None:
+        # A consumer in the priority order that is not an appliance (the
+        # home battery): taken off the budget when its place is reached.
+        self.claim = (
+            (claim_priority, claim_amps)
+            if claim_priority is not None and claim_amps > 0 else None
+        )
         self.appliances = appliances
         self.states = states
         self.excess_amps = excess_amps
@@ -681,6 +677,13 @@ class _Cycle:
             "off" if c.peak is None else f"{c.peak:.2f} A",
         )
         for app in self.sorted_apps:
+            if self.claim is not None and app.priority >= self.claim[0]:
+                _LOGGER.debug(
+                    "  - claim ahead of %s: %.2f A off the budget", app.name, self.claim[1]
+                )
+                self.remaining -= self.claim[1]
+                self.excess_amps -= self.claim[1]
+                self.claim = None
             self._decide(app)
 
         # One pass over ALL appliances (unmanaged and peak-gated ones included) so an
@@ -791,8 +794,6 @@ class _Cycle:
         off_peak_night = (
             p.mode == MODE_OFF_PEAK and self.energy.off_peak
             and self.energy.solar_w <= SUNDOWN_SOLAR_W
-            # Held back for tomorrow's sun: no scaling up on night grid.
-            and not held_back_for_sun(app)
         )
         p.forced_additive = (p.mode == MODE_FORCED or off_peak_night) and c.peak is not None
         p.solar_avail = max(self.remaining, 0.0)

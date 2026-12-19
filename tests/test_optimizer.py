@@ -1238,18 +1238,6 @@ def test_charge_once_never_overrides_unmanaged():
     assert res.decisions[0].reason == "unmanaged"
 
 
-def test_charge_once_ignores_the_sun_hold_back():
-    # An off_peak car over its grid-charge limit, at night: held back. With
-    # a one-off charge it charges anyway.
-    night = _energy(off_peak=True)
-    car = dict(mode=MODE_OFF_PEAK, soc=70.0, grid_soc_limit=55.0)
-    res = optimize([_app(**car)], {}, excess_amps=0.0, peak_amps=20.0, energy=night, now=T0)
-    assert res.active == []
-    res = optimize([_app(**car, charge_once=True)], {}, excess_amps=0.0, peak_amps=20.0,
-                   energy=night, now=T0)
-    assert res.active == ["a"]
-
-
 def test_force_charge_partial_solar_runs_on_grid():
     # Importing (surplus -3 A): partial_solar would stay off, but the car is
     # plugged in below its threshold -> driven as forced, charges from the grid.

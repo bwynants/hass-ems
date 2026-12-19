@@ -27,6 +27,8 @@ from .energy import (
     scaled_amps,
     breakeven,
     actual_amps,
+    held_consumption_amps,
+    is_held,
     managed_consumption_amps,
     draw_ahead_amps,
     kw_to_amps,
@@ -46,12 +48,14 @@ from .optimizer import (
 from .issues import overdue, count_failures
 from .decision_log import DecisionLog, decision_dict
 from .verify import CommandVerifier
-from .profile import HourProfile, LayeredProfile
-from . import holdback
+from .profile import HourProfile
+from . import forecast
 from . import charge_once
+from . import battery
 from .solar_accuracy import ForecastAccuracy
 
 __all__ = [
+    "battery",
     "modes_for",
     "mode_for",
     "ApplianceInput",
@@ -67,6 +71,8 @@ __all__ = [
     "scaled_amps",
     "breakeven",
     "actual_amps",
+    "held_consumption_amps",
+    "is_held",
     "managed_consumption_amps",
     "draw_ahead_amps",
     "kw_to_amps",
@@ -97,8 +103,7 @@ __all__ = [
     "decision_dict",
     "CommandVerifier",
     "HourProfile",
-    "LayeredProfile",
-    "holdback",
+    "forecast",
     "charge_once",
     "ForecastAccuracy",
 ]

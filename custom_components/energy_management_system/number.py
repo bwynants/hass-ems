@@ -9,11 +9,12 @@ from homeassistant.const import PERCENTAGE, UnitOfTime
 
 from .const import (
     DOMAIN, CONF_NAME, CONF_EV_SOC_SENSOR, CONF_FORCE_CHARGE_BELOW_SOC,
-    DEFAULT_FORCE_CHARGE_BELOW_SOC, CONF_CHARGE_TARGET_SOC, DEFAULT_CHARGE_TARGET_SOC,
+    DEFAULT_FORCE_CHARGE_BELOW_SOC,
     CONF_CHARGE_ONCE_SOC, CONF_CHARGE_ONCE_HOURS,
-    get_appliances,
+    CONF_BATTERY_RESERVE_SOC, CONF_BATTERY_BOOST_SOC,
+    get_appliances, get_battery,
 )
-from .ems_core import charge_once
+from .ems_core import battery, charge_once
 from .entity import EMSApplianceEntity
 from .coordinator import SolarApplianceCoordinator
 
@@ -29,10 +30,20 @@ async def async_setup_entry(hass, entry: ConfigEntry, async_add_entities):
         if app.get(CONF_EV_SOC_SENSOR):
             entities += [
                 EVForceChargeBelowSocNumber(coordinator, app),
-                ChargeTargetSocNumber(coordinator, app),
                 ChargeOnceSocNumber(coordinator, app),
             ]
         async_add_entities(entities, config_subentry_id=app["subentry_id"])
+    batt = get_battery(entry)
+    if batt is not None:
+        async_add_entities(
+            [
+                BatteryReserveSocNumber(coordinator, batt),
+                BatteryBoostSocNumber(coordinator, batt),
+                ChargeOnceHoursNumber(coordinator, batt),
+                ChargeOnceSocNumber(coordinator, batt),
+            ],
+            config_subentry_id=batt["subentry_id"],
+        )
 
 
 class EVForceChargeBelowSocNumber(EMSApplianceEntity, NumberEntity):
@@ -76,47 +87,6 @@ class EVForceChargeBelowSocNumber(EMSApplianceEntity, NumberEntity):
             _LOGGER.warning(
                 "Could not persist force-charge threshold for %s", self._appliance_name
             )
-        self.async_write_ha_state()
-
-
-class ChargeTargetSocNumber(EMSApplianceEntity, NumberEntity):
-    """The state of charge (%) the car should reach: the sun hold-back's target.
-
-    Only the hold-back uses it: it is what the expected sun is subtracted
-    from to get the level the night may charge to from the grid. Persisted in
-    the appliance subentry and applied on the next cycle.
-    """
-
-    _attr_translation_key = "charge_target_soc"
-    _attr_native_min_value = 10
-    _attr_native_max_value = 100
-    _attr_native_step = 5
-    _attr_native_unit_of_measurement = PERCENTAGE
-    _attr_mode = NumberMode.SLIDER
-    _attr_icon = "mdi:battery-arrow-up"
-
-    def __init__(self, coordinator: SolarApplianceCoordinator, appliance):
-        super().__init__(coordinator)
-        self._appliance_id = appliance["subentry_id"]
-        self._appliance_name = appliance[CONF_NAME]
-        self._attr_unique_id = f"{DOMAIN}_{self._appliance_id}_charge_target_soc"
-
-    @property
-    def native_value(self) -> float:
-        value = self.coordinator.get_appliance_persistent_setting(
-            self._appliance_id, CONF_CHARGE_TARGET_SOC, None, DEFAULT_CHARGE_TARGET_SOC,
-        )
-        try:
-            return float(value)
-        except (TypeError, ValueError):
-            return float(DEFAULT_CHARGE_TARGET_SOC)
-
-    async def async_set_native_value(self, value: float) -> None:
-        if not await self.coordinator.async_set_appliance_persistent_setting(
-            self._appliance_id, CONF_CHARGE_TARGET_SOC, int(round(value)),
-            title=self._appliance_name,
-        ):
-            _LOGGER.warning("Could not persist the charge target for %s", self._appliance_name)
         self.async_write_ha_state()
 
 
@@ -179,3 +149,61 @@ class ChargeOnceHoursNumber(_ChargeOnceNumber):
     _attr_native_unit_of_measurement = UnitOfTime.HOURS
     _attr_mode = NumberMode.BOX
     _attr_icon = "mdi:timer-outline"
+
+
+class BatteryReserveSocNumber(_ChargeOnceNumber):
+    """The state of charge (%) the home battery keeps for a quarter-hour peak.
+
+    Below it the battery only discharges for a peak, and is charged back up
+    to it before anything else.
+    """
+
+    _conf_key = CONF_BATTERY_RESERVE_SOC
+    _default = battery.DEFAULT_RESERVE_SOC
+    _attr_translation_key = "battery_reserve_soc"
+    _attr_native_min_value = 0
+    _attr_native_max_value = 100
+    _attr_native_step = 1
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_mode = NumberMode.SLIDER
+    _attr_icon = "mdi:battery-lock"
+
+    def __init__(self, coordinator: SolarApplianceCoordinator, batt):
+        super().__init__(coordinator, batt)
+        self._attr_unique_id = f"{DOMAIN}_{self._appliance_id}_battery_reserve_soc"
+
+
+class BatteryBoostSocNumber(_ChargeOnceNumber):
+    """The state of charge (%) down to which a boost may take the battery.
+
+    A boost is a one-off charge that asked for the battery. It never goes
+    under the peak reserve, whatever is set here; unset, it is the reserve.
+    """
+
+    _conf_key = CONF_BATTERY_BOOST_SOC
+    _default = battery.DEFAULT_RESERVE_SOC
+    _attr_translation_key = "battery_boost_soc"
+    _attr_native_min_value = 0
+    _attr_native_max_value = 100
+    _attr_native_step = 5
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_mode = NumberMode.SLIDER
+    _attr_icon = "mdi:battery-arrow-down"
+
+    def __init__(self, coordinator: SolarApplianceCoordinator, batt):
+        super().__init__(coordinator, batt)
+        self._attr_unique_id = f"{DOMAIN}_{self._appliance_id}_battery_boost_soc"
+
+    @property
+    def native_value(self) -> float:
+        """What is in force: the setting, but never under the reserve."""
+        reserve = self.coordinator.get_appliance_persistent_setting(
+            self._appliance_id, CONF_BATTERY_RESERVE_SOC, None, battery.DEFAULT_RESERVE_SOC
+        )
+        value = self.coordinator.get_appliance_persistent_setting(
+            self._appliance_id, CONF_BATTERY_BOOST_SOC, None, reserve
+        )
+        try:
+            return max(float(value), float(reserve))
+        except (TypeError, ValueError):
+            return float(battery.DEFAULT_RESERVE_SOC)

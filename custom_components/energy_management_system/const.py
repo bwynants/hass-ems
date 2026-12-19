@@ -18,6 +18,7 @@ from .ems_core.const import *  # noqa: F401,F403
 DOMAIN = "energy_management_system"
 MANUFACTURER = "Energy Management System"
 SUBENTRY_TYPE_APPLIANCE = "appliance"
+SUBENTRY_TYPE_BATTERY = "battery"
 
 PLATFORMS = [
     Platform.SWITCH, Platform.SENSOR, Platform.SELECT, Platform.BINARY_SENSOR, Platform.NUMBER,
@@ -37,13 +38,26 @@ def get_appliances(entry: ConfigEntry) -> list[dict[str, Any]]:
         if subentry.subentry_type == SUBENTRY_TYPE_APPLIANCE
     ]
 
+
+
+def get_battery(entry: ConfigEntry) -> dict[str, Any] | None:
+    """Return the home battery's config (with its subentry id), or None.
+
+    One battery is supported: the first battery subentry.
+    """
+    for subentry in entry.subentries.values():
+        if subentry.subentry_type == SUBENTRY_TYPE_BATTERY:
+            return {**subentry.data, "subentry_id": subentry.subentry_id}
+    return None
+
+
 # Global configuration
 CONF_SOLAR_PRODUCTION = "solar_production_sensor"
 CONF_HOUSE_LOAD = "house_load_sensor"
 CONF_GRID_EXPORT = "grid_export_sensor"
 CONF_PEAK_TARIFF_SENSOR = "peak_tariff_sensor"
-# Optional: a Workday binary sensor (on = working day). Tells the sun hold-back
-# about a public holiday or a day's leave, which the learned habits cannot know.
+# Optional: a Workday binary sensor (on = working day). Tells the learned house
+# load about a public holiday or a day's leave, which the habits cannot know.
 CONF_WORKDAY_SENSOR = "workday_sensor"
 CONF_VOLTAGE = "voltage"
 
@@ -106,17 +120,6 @@ CONF_EV_CAR_SENSOR = "ev_car_sensor"
 # Per-appliance runtime setting (number entity), persisted in the subentry like
 # CONF_RUNTIME_MODE: force charging while the car's SoC is below this (%).
 CONF_FORCE_CHARGE_BELOW_SOC = "force_charge_below_soc"
-# Sun hold-back (see sun.py / ems_core.holdback). Config: the car's battery
-# capacity as a number, or as a sensor for a charger that serves several cars,
-# and an optional entity with the moment the car is needed. Runtime settings
-# (entities, persisted in the subentry like the mode): the hold-back mode
-# (off / shadow / on) and the charge target (%).
-CONF_BATTERY_CAPACITY_KWH = "battery_capacity_kwh"
-CONF_BATTERY_CAPACITY_SENSOR = "battery_capacity_sensor"
-CONF_NEEDED_BY = "needed_by"
-CONF_SUN_HOLDBACK = "sun_holdback"
-CONF_CHARGE_TARGET_SOC = "charge_target_soc"
-DEFAULT_CHARGE_TARGET_SOC = 80
 # Charge once (see ems_core.charge_once). Runtime settings, persisted in the
 # subentry: the state of charge (%) a one-off charge runs up to, and the
 # longest it lasts (hours, 0 = no limit). The charge itself (asked for,
@@ -127,3 +130,48 @@ CONF_CHARGE_ONCE_HOURS = "charge_once_hours"
 # Hysteresis
 CONF_HYSTERESIS_ON_OFF_SECONDS = "hysteresis_on_off_seconds"
 CONF_AVERAGING_WINDOW = "averaging_window_seconds"
+
+# Appliance: this is itself a battery (a charger without a car SoC sensor, a
+# second home battery). The home battery never discharges for it. An
+# appliance with a car SoC sensor counts as one without this.
+CONF_IS_BATTERY = "is_battery"
+
+# Home battery (see battery_control.py / ems_core.battery). Config: its
+# sensors, the entities it is driven through and its limits.
+CONF_BATTERY_SOC_SENSOR = "soc_sensor"
+CONF_BATTERY_CHARGE_POWER_SENSOR = "charge_power_sensor"
+CONF_BATTERY_DISCHARGE_POWER_SENSOR = "discharge_power_sensor"
+CONF_BATTERY_POWER_ENTITY = "power_entity"
+CONF_BATTERY_DIRECTION_ENTITY = "direction_entity"
+CONF_BATTERY_DIRECTION_CHARGE = "direction_charge"
+CONF_BATTERY_DIRECTION_DISCHARGE = "direction_discharge"
+CONF_BATTERY_CONTROL_ENTITY = "control_entity"
+CONF_BATTERY_CONTROL_OPTION = "control_option"
+CONF_BATTERY_CAPACITY_KWH = "capacity_kwh"
+CONF_BATTERY_MAX_CHARGE_W = "max_charge_w"
+CONF_BATTERY_MAX_DISCHARGE_W = "max_discharge_w"
+CONF_BATTERY_FLOOR_SOC = "floor_soc"
+CONF_BATTERY_FULL_SOC = "full_soc"
+# Runtime settings (entities, persisted in the subentry like the mode): the
+# reserve kept for peaks (%), and whether the forecast limits the grid charge.
+CONF_BATTERY_RESERVE_SOC = "reserve_soc"
+CONF_BATTERY_ROOM_FOR_SUN = "room_for_sun"
+# What a stored kWh costs: the round-trip efficiency (%) and the wear per
+# kWh discharged (currency per kWh, 0 = left out); and the deficit (W) under
+# which the battery does not discharge.
+CONF_BATTERY_EFFICIENCY = "efficiency"
+CONF_BATTERY_CYCLE_COST = "cycle_cost"
+CONF_BATTERY_MIN_DISCHARGE_W = "min_discharge_w"
+# Runtime settings: discharging in the cheap tariff period (always / smart /
+# never), and the state of charge (%) down to which a boost may take it.
+CONF_BATTERY_OFFPEAK_DISCHARGE = "offpeak_discharge"
+CONF_BATTERY_BOOST_SOC = "boost_soc"
+# The option of the operating-mode select the battery is given back in when
+# EMS lets go of it (mode set to unmanaged, battery removed).
+CONF_BATTERY_RELEASE_OPTION = "release_option"
+# Watts per unit of the setpoint entity, for one that is not in W or kW.
+CONF_BATTERY_SETPOINT_SCALE = "setpoint_scale"
+# A signed setpoint that discharges on a positive value; a signed power
+# sensor that reads negative while charging.
+CONF_BATTERY_INVERT_SETPOINT = "invert_setpoint"
+CONF_BATTERY_INVERT_SENSOR = "invert_sensor"

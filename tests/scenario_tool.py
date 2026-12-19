@@ -9,7 +9,8 @@ cut      copies the lines of a recording (``ems_cycles.jsonl`` from the Home
          Assistant config directory) whose time lies in [FROM, TO] into
          tests/scenarios/NAME.jsonl. FROM/TO are ISO times in the recording's
          own zone (UTC), e.g. 2026-12-09T13:30 2026-12-09T13:45.
-refresh  replays scenarios and overwrites the recorded decisions with what
+refresh  replays scenarios and overwrites the recorded decisions (the
+         appliances' and, where recorded, the home battery's) with what
          the code decides now. Run it when a change in behaviour is intended;
          the diff of the scenario file then shows exactly what changed.
 check    replays scenarios and prints the differences (what the test does).
@@ -58,8 +59,12 @@ def check(path) -> list[str]:
     """Differences between a scenario's recorded decisions and today's."""
     problems = []
     for number, record in enumerate(read(path), start=1):
-        for line in replay.diff(record["result"], replay.replay(record),
-                                replay.record_names(record)):
+        lines = replay.diff(record["result"], replay.replay(record),
+                            replay.record_names(record))
+        if "battery" in record:
+            lines += replay.diff_battery(record["battery"].get("result"),
+                                         replay.replay_battery(record))
+        for line in lines:
             problems.append(f"{path.name} line {number} ({record['now']}): {line}")
     return problems
 
@@ -92,9 +97,13 @@ def refresh(names) -> int:
         changed = 0
         for record in records:
             now_result = replay.replay(record)
-            if now_result != record["result"]:
-                record["result"] = now_result
-                changed += 1
+            touched = now_result != record["result"]
+            record["result"] = now_result
+            if "battery" in record:
+                now_battery = replay.replay_battery(record)
+                touched = touched or now_battery != record["battery"].get("result")
+                record["battery"]["result"] = now_battery
+            changed += touched
         write(path, records)
         print(f"{path.name}: {changed} of {len(records)} cycles changed")
     return 0

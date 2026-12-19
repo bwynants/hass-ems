@@ -3,12 +3,15 @@ from __future__ import annotations
 
 from homeassistant.components.select import SelectEntity
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import callback
+from homeassistant.helpers import entity_registry as er
 from .const import (
     DOMAIN, CONF_RUNTIME_MODE, CONF_RUNTIME_MODES, CONF_NAME,
-    CONF_EV_SOC_SENSOR, CONF_SUN_HOLDBACK, get_appliances,
+    CONF_BATTERY_ROOM_FOR_SUN, CONF_BATTERY_OFFPEAK_DISCHARGE, MODE_UNMANAGED,
+    get_appliances, get_battery,
 )
 from . import ems_core
-from .ems_core import charge_once, holdback
+from .ems_core import battery, charge_once
 from .entity import EMSApplianceEntity
 from .coordinator import SolarApplianceCoordinator
 
@@ -21,10 +24,18 @@ async def async_setup_entry(hass, entry: ConfigEntry, async_add_entities):
             SolarApplianceModeSelect(coordinator, app),
             ChargeOnceSelect(coordinator, app),
         ]
-        # EV chargers also get the sun hold-back switch (off / shadow / on).
-        if app.get(CONF_EV_SOC_SENSOR):
-            entities.append(SunHoldbackSelect(coordinator, app))
         async_add_entities(entities, config_subentry_id=app["subentry_id"])
+    batt = get_battery(entry)
+    if batt is not None:
+        async_add_entities(
+            [
+                BatteryModeSelect(coordinator, batt),
+                ChargeOnceSelect(coordinator, batt),
+                BatteryRoomForSunSelect(coordinator, batt),
+                BatteryOffpeakDischargeSelect(coordinator, batt),
+            ],
+            config_subentry_id=batt["subentry_id"],
+        )
 
 
 class SolarApplianceModeSelect(EMSApplianceEntity, SelectEntity):
@@ -80,8 +91,9 @@ class SolarApplianceModeSelect(EMSApplianceEntity, SelectEntity):
         # change is applied live via async_refresh, so a full rebuild would only
         # reset coordinator state for no reason (mirrors the coordinator's own
         # options writes).
-        if self.hass.config_entries.async_update_entry(entry, options=options):
-            self.coordinator.suppress_reloads += 1
+        self.coordinator.live_update(
+            lambda: self.hass.config_entries.async_update_entry(entry, options=options)
+        )
         await self.coordinator.async_refresh()
 
 
@@ -106,7 +118,7 @@ class ChargeOnceSelect(EMSApplianceEntity, SelectEntity):
     @property
     def options(self) -> list[str]:
         """The choices on offer; ``next_off_peak`` only with a cheap tariff period."""
-        return charge_once.choices_for(self.coordinator.dual_tariff)
+        return self.coordinator.charge_once_choices(self._appliance_id)
 
     @property
     def current_option(self) -> str:
@@ -129,34 +141,146 @@ class ChargeOnceSelect(EMSApplianceEntity, SelectEntity):
         self.async_write_ha_state()
 
 
-class SunHoldbackSelect(EMSApplianceEntity, SelectEntity):
-    """Sun hold-back for an EV charger: off, shadow (plan and review only) or on.
+class BatteryModeSelect(EMSApplianceEntity, SelectEntity):
+    """The home battery's mode (see ``ems_core.battery``).
 
-    Persisted in the appliance subentry like the mode, and applied on the
-    next cycle without a reload.
+    The same modes as an appliance, less the ones that mean nothing for this
+    battery: ``off_peak`` needs a cheap tariff period, ``partial_solar`` a
+    minimum charge power. A new battery starts ``unmanaged``: EMS then only
+    counts with it, and its status shows what EMS would do.
     """
 
-    _attr_translation_key = "sun_holdback"
-    _attr_icon = "mdi:weather-sunny-alert"
-    _attr_options = list(holdback.MODES)
+    _attr_translation_key = "battery_mode"
+    _attr_icon = "mdi:home-battery"
 
-    def __init__(self, coordinator: SolarApplianceCoordinator, appliance):
+    def __init__(self, coordinator: SolarApplianceCoordinator, batt):
         super().__init__(coordinator)
-        self._appliance_id = appliance["subentry_id"]
-        self._appliance_name = appliance[CONF_NAME]
-        self._attr_unique_id = f"{DOMAIN}_{self._appliance_id}_sun_holdback"
+        self._appliance_id = batt["subentry_id"]
+        self._appliance_name = batt[CONF_NAME]
+        self._attr_unique_id = f"{DOMAIN}_{self._appliance_id}_battery_mode"
+
+    @property
+    def _min_w(self) -> float:
+        return float((self.coordinator.battery_data or {}).get("min_w") or 0.0)
+
+    @property
+    def options(self) -> list[str]:
+        return battery.modes_for(self.coordinator.dual_tariff, self._min_w)
+
+    @property
+    def current_option(self) -> str:
+        stored = self.coordinator.get_appliance_persistent_setting(
+            self._appliance_id, CONF_RUNTIME_MODE, None, MODE_UNMANAGED
+        )
+        return battery.effective_mode(stored, self.coordinator.dual_tariff, self._min_w)
+
+    async def async_select_option(self, option: str) -> None:
+        if option not in self.options:
+            return
+        if option != self.current_option:
+            self.coordinator.cancel_charge_once(self._appliance_id, "mode chosen by hand")
+        await self.coordinator.async_set_appliance_persistent_setting(
+            self._appliance_id, CONF_RUNTIME_MODE, option, title=self._appliance_name,
+        )
+        self.async_write_ha_state()
+
+
+class BatteryRoomForSunSelect(EMSApplianceEntity, SelectEntity):
+    """Whether the solar forecast limits how far the battery charges from the grid.
+
+    It means something only in a mode that charges from the grid
+    (``battery.GRID_CHARGE_MODES``). In any other the entity is hidden (by
+    the integration, in the entity registry) and shown again when such a
+    mode is chosen. Hidden by the user, it stays as the user left it.
+    """
+
+    _attr_translation_key = "battery_room_for_sun"
+    _attr_icon = "mdi:weather-sunny-alert"
+    _attr_options = list(battery.ROOM_CHOICES)
+
+    def __init__(self, coordinator: SolarApplianceCoordinator, batt):
+        super().__init__(coordinator)
+        self._appliance_id = batt["subentry_id"]
+        self._appliance_name = batt[CONF_NAME]
+        self._attr_unique_id = f"{DOMAIN}_{self._appliance_id}_battery_room_for_sun"
 
     @property
     def current_option(self) -> str:
         value = self.coordinator.get_appliance_persistent_setting(
-            self._appliance_id, CONF_SUN_HOLDBACK, None, holdback.MODE_OFF
+            self._appliance_id, CONF_BATTERY_ROOM_FOR_SUN, None, battery.ROOM_OFF
         )
-        return value if value in holdback.MODES else holdback.MODE_OFF
+        return value if value in battery.ROOM_CHOICES else battery.ROOM_OFF
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self._sync_hidden()
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        # The mode is read each cycle: it changes from its select, and with
+        # the tariff sensor (``off_peak`` needs one).
+        self._sync_hidden()
+        super()._handle_coordinator_update()
+
+    @callback
+    def _sync_hidden(self) -> None:
+        """Hide the entity in a mode that does not charge from the grid."""
+        entry = self.registry_entry
+        if entry is None:
+            return
+        data = self.coordinator.battery_data or {}
+        mode = data.get("mode") if data.get("uid") == self._appliance_id else None
+        if mode is None:
+            stored = self.coordinator.get_appliance_persistent_setting(
+                self._appliance_id, CONF_RUNTIME_MODE, None, MODE_UNMANAGED
+            )
+            mode = battery.effective_mode(stored, self.coordinator.dual_tariff, 0.0)
+        hide = not battery.charges_from_grid(mode)
+        hider = er.RegistryEntryHider.INTEGRATION
+        if hide and entry.hidden_by is None:
+            er.async_get(self.hass).async_update_entity(self.entity_id, hidden_by=hider)
+        elif not hide and entry.hidden_by == hider:
+            er.async_get(self.hass).async_update_entity(self.entity_id, hidden_by=None)
 
     async def async_select_option(self, option: str) -> None:
-        if option not in holdback.MODES:
+        if option not in battery.ROOM_CHOICES:
             return
         await self.coordinator.async_set_appliance_persistent_setting(
-            self._appliance_id, CONF_SUN_HOLDBACK, option, title=self._appliance_name
+            self._appliance_id, CONF_BATTERY_ROOM_FOR_SUN, option, title=self._appliance_name,
+        )
+        self.async_write_ha_state()
+
+
+class BatteryOffpeakDischargeSelect(EMSApplianceEntity, SelectEntity):
+    """Whether the battery discharges for the house in the cheap tariff period.
+
+    ``always`` as in the dear period, ``never`` keeps everything for it, and
+    ``smart`` discharges only what tomorrow's sun is expected to put back.
+    Without a peak tariff sensor there is no cheap period and it does nothing.
+    """
+
+    _attr_translation_key = "battery_offpeak_discharge"
+    _attr_icon = "mdi:battery-clock"
+    _attr_options = list(battery.OFFPEAK_CHOICES)
+
+    def __init__(self, coordinator: SolarApplianceCoordinator, batt):
+        super().__init__(coordinator)
+        self._appliance_id = batt["subentry_id"]
+        self._appliance_name = batt[CONF_NAME]
+        self._attr_unique_id = f"{DOMAIN}_{self._appliance_id}_battery_offpeak_discharge"
+
+    @property
+    def current_option(self) -> str:
+        value = self.coordinator.get_appliance_persistent_setting(
+            self._appliance_id, CONF_BATTERY_OFFPEAK_DISCHARGE, None, battery.OFFPEAK_ALWAYS
+        )
+        return value if value in battery.OFFPEAK_CHOICES else battery.OFFPEAK_ALWAYS
+
+    async def async_select_option(self, option: str) -> None:
+        if option not in battery.OFFPEAK_CHOICES:
+            return
+        await self.coordinator.async_set_appliance_persistent_setting(
+            self._appliance_id, CONF_BATTERY_OFFPEAK_DISCHARGE, option,
+            title=self._appliance_name,
         )
         self.async_write_ha_state()

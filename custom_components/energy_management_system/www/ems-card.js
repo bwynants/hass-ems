@@ -50,41 +50,16 @@
       not_consuming: "Switched on but not drawing power",
       force_below: "force charge below",
       car: "Car",
+      battery_reserve: "reserve",
+      battery_would: "EMS would",
+      battery_sun: "expected sun",
+      battery_full_at: "full around",
+      battery_grid_until: "from the grid up to",
+      battery_not_followed: "The battery does not do what EMS asked",
       once_title: "Charge once",
       once_waiting_off_peak: "planned for the off-peak tariff",
       once_waiting_car: "waiting for the car",
       once_paused: "paused: tariff unknown",
-      sun_title: "Sun hold-back",
-      sun_expected: "Sun expected",
-      grid_until: "Grid charge until",
-      sun_target: "Charge target",
-      sun_need: "Needed to target",
-      sun_capacity: "Battery",
-      sun_needed_by: "Car needed by",
-      sun_share: "Share counted on",
-      sun_share_learned: "forecast, learned from {days} days",
-      sun_share_default: "default, still learning",
-      sun_share_tuned: "tuned on {nights} nights",
-      sun_tuned: "Self-tuning would use",
-      sun_tuned_level_car_day: "this car, this kind of day",
-      sun_tuned_level_car: "this car",
-      sun_tuned_level_charger: "all cars",
-      sun_tuning_learning: "self-tuning: still collecting nights, the forecast share is used",
-      sun_tuning_no_connected_sensor: "self-tuning needs a connected sensor; the forecast share is used",
-      sun_status_no_capacity: "no grid limit: battery capacity missing or no car connected",
-      sun_status_no_forecast: "no solar forecast",
-      sun_status_learning: "still learning the house load",
-      sun_details: "Details",
-      sun_hour: "Hour",
-      sun_solar: "Sun",
-      sun_house: "House",
-      sun_presence: "Car home",
-      sun_counted: "Counted",
-      sun_day: "Day",
-      sun_planned: "Planned",
-      sun_offered: "Offered",
-      sun_short: "Short",
-      sun_no_review: "No nights reviewed yet.",
       recent: "Recent decisions",
       no_log: "No decisions logged since the last restart.",
       repairs: "open repairs",
@@ -124,41 +99,16 @@
       not_consuming: "Ingeschakeld maar verbruikt niets",
       force_below: "geforceerd laden onder",
       car: "Auto",
+      battery_reserve: "reserve",
+      battery_would: "EMS zou",
+      battery_sun: "verwachte zon",
+      battery_full_at: "vol rond",
+      battery_grid_until: "uit het net tot",
+      battery_not_followed: "De batterij doet niet wat EMS vroeg",
       once_title: "Eenmalig laden",
       once_waiting_off_peak: "gepland bij daltarief",
       once_waiting_car: "wacht op de auto",
       once_paused: "gepauzeerd: tarief onbekend",
-      sun_title: "Zon-reservering",
-      sun_expected: "Verwachte zon",
-      grid_until: "Net laden tot",
-      sun_target: "Laaddoel",
-      sun_need: "Nodig tot laaddoel",
-      sun_capacity: "Batterij",
-      sun_needed_by: "Auto nodig tegen",
-      sun_share: "Aandeel dat meetelt",
-      sun_share_learned: "prognose, geleerd uit {days} dagen",
-      sun_share_default: "standaardwaarde, leert nog",
-      sun_share_tuned: "afgesteld op {nights} nachten",
-      sun_tuned: "Zelflerend zou gebruiken",
-      sun_tuned_level_car_day: "deze auto, dit soort dag",
-      sun_tuned_level_car: "deze auto",
-      sun_tuned_level_charger: "alle auto's",
-      sun_tuning_learning: "zelflerend: verzamelt nog nachten, het prognose-aandeel wordt gebruikt",
-      sun_tuning_no_connected_sensor: "zelflerend heeft een verbonden-sensor nodig; het prognose-aandeel wordt gebruikt",
-      sun_status_no_capacity: "geen netlimiet: batterijcapaciteit ontbreekt of geen auto aangesloten",
-      sun_status_no_forecast: "geen zonneprognose",
-      sun_status_learning: "huisverbruik wordt nog geleerd",
-      sun_details: "Details",
-      sun_hour: "Uur",
-      sun_solar: "Zon",
-      sun_house: "Huis",
-      sun_presence: "Auto thuis",
-      sun_counted: "Geteld",
-      sun_day: "Dag",
-      sun_planned: "Gepland",
-      sun_offered: "Aangeboden",
-      sun_short: "Tekort",
-      sun_no_review: "Nog geen nachten beoordeeld.",
       recent: "Recente beslissingen",
       no_log: "Geen beslissingen gelogd sinds de laatste herstart.",
       repairs: "open herstellingen",
@@ -191,7 +141,6 @@
     if (!reason) return "idle";
     if (reason.startsWith("critical_")) return "crit";
     if (reason.startsWith("peak_") || reason === "measurement_lost") return "peak";
-    if (reason === "sun_holdback") return "wait";
     if (reason === "start_delayed" || reason === "stop_delayed" || reason === "warming_up") return "wait";
     if (reason === "unmanaged" || reason === "auto_switching_off") return "idle";
     return on ? "on" : "off";
@@ -221,6 +170,7 @@
     .mark { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--primary-text-color); opacity: 0.55; }
     .mark.high { background: var(--warning-color, #ffa600); opacity: 1; }
     .mark.critical { background: var(--error-color, #db4437); opacity: 1; }
+    .battery { padding-bottom: 12px; border-bottom: 1px solid var(--divider-color); }
     .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; font-size: 0.85rem; color: var(--secondary-text-color); }
     .legend b { color: var(--primary-text-color); font-weight: 500; }
     .over { margin-top: 8px; padding: 8px 10px; border-radius: 8px; font-size: 0.9rem; line-height: 1.35;
@@ -250,19 +200,11 @@
     }
     .mode.active { background: var(--primary-color); border-color: var(--primary-color); color: var(--text-primary-color, #fff); }
     .extra { font-size: 0.8rem; margin: 8px 0 0 18px; }
-    .sun { margin: 10px 0 0 18px; font-size: 0.8rem; }
-    .sun .head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-    .sun .head .title { font-weight: 500; font-size: 0.85rem; margin-right: 4px; }
-    .sun .muted { color: var(--secondary-text-color); }
-    .sun .note { color: var(--secondary-text-color); margin-top: 4px; }
-    .sun .facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 4px 12px; margin-top: 6px; }
-    .sun .facts span { color: var(--secondary-text-color); display: block; }
-    .sun .facts b { font-weight: 500; }
-    .sun .toggle { border: none; background: none; padding: 0; margin-top: 6px; color: var(--primary-color); font-size: 0.8rem; cursor: pointer; }
-    .sun table { border-collapse: collapse; width: 100%; margin-top: 4px; font-variant-numeric: tabular-nums; }
-    .sun th { text-align: right; font-weight: 500; color: var(--secondary-text-color); padding: 1px 0 1px 8px; }
-    .sun td { text-align: right; padding: 1px 0 1px 8px; }
-    .sun th:first-child, .sun td:first-child { text-align: left; padding-left: 0; }
+    .once { margin: 10px 0 0 18px; font-size: 0.8rem; }
+    .once .head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+    .once .head .title { font-weight: 500; font-size: 0.85rem; margin-right: 4px; }
+    .once .muted { color: var(--secondary-text-color); }
+    .once .note { color: var(--secondary-text-color); margin-top: 4px; }
     .warn-line { color: var(--error-color, #db4437); font-size: 0.85rem; margin: 6px 0 0 18px; }
     .log { font-size: 0.85rem; }
     .log div { display: flex; gap: 8px; padding: 2px 0; }
@@ -289,7 +231,6 @@
       this._activityAt = 0;
       this._activityKey = null;
       this._busy = { layout: false, activity: false };
-      this._sunOpen = new Set();   // appliances whose sun details are unfolded
       this.shadowRoot.addEventListener("click", (event) => this._onClick(event));
     }
 
@@ -440,13 +381,6 @@
       const target = event.target.closest("[data-action]");
       if (!target || !this._hass) return;
       const action = target.dataset.action;
-      if (action === "sun-details") {
-        const id = target.dataset.app;
-        if (this._sunOpen.has(id)) this._sunOpen.delete(id);
-        else this._sunOpen.add(id);
-        this._render();
-        return;
-      }
       if (action === "mode") {
         this._hass.callService("select", "select_option", {
           entity_id: target.dataset.entity,
@@ -495,28 +429,14 @@
       return (this._hass.localize && this._hass.localize(key)) || mode;
     }
 
+    _batteryModeText(mode) {
+      const key = `component.${DOMAIN}.entity.select.battery_mode.state.${mode}`;
+      return (this._hass.localize && this._hass.localize(key)) || this._modeText(mode);
+    }
+
     _onceText(choice) {
       const key = `component.${DOMAIN}.entity.select.charge_once.state.${choice}`;
       return (this._hass.localize && this._hass.localize(key)) || choice;
-    }
-
-    _sunModeText(mode) {
-      const key = `component.${DOMAIN}.entity.select.sun_holdback.state.${mode}`;
-      return (this._hass.localize && this._hass.localize(key)) || mode;
-    }
-
-    // Weekday and clock time of a moment, e.g. "do 14:00".
-    _dayTime(iso) {
-      const date = new Date(iso);
-      if (Number.isNaN(date.getTime())) return String(iso);
-      const lang = (this._hass && this._hass.locale && this._hass.locale.language) || "en";
-      let day = "";
-      try {
-        day = date.toLocaleDateString(lang, { weekday: "short" }) + " ";
-      } catch (err) {
-        day = "";
-      }
-      return day + this._clockTime(iso);
     }
 
     _duration(seconds) {
@@ -585,6 +505,7 @@
       return [
         ["head", this._header(entry)],
         ["quarter", this._quarter(entry)],
+        ["battery", this._battery(entry)],
         ["appliances", this._appliances(entry)],
         ["log", this._config.show_log ? this._log() : ""],
         ["issues", this._issues()],
@@ -679,6 +600,101 @@
       return `<div class="over ${critical ? "critical" : "high"}"><b>${esc(label)}:</b> ${text}</div>`;
     }
 
+    // The home battery: what it does and why, its charge against the reserve,
+    // its mode, and what the sun is expected to add.
+    _battery(entry) {
+      const batt = entry.battery;
+      if (!batt) return "";
+      const t = this._t;
+      const e = batt.entities;
+      const status = this._state(e.status);
+      const attrs = (status && status.attributes) || {};
+      const known = status && status.state !== "unavailable" && status.state !== "unknown";
+      const reason = known ? status.state : null;
+      const power = Number(attrs.power);
+      let kind = "idle";
+      if (reason === "peak") kind = "peak";
+      else if (reason === "switch_delay" || reason === "reserve_wait") kind = "wait";
+      else if (known && Number.isFinite(power) && power !== 0) kind = "on";
+
+      const watts = (value) => `${value > 0 ? "+" : ""}${this._number(value / 1000, 2)} kW`;
+      let powerText = "";
+      if (known && Number.isFinite(power) && attrs.mode !== "unmanaged") powerText = watts(power);
+      else if (known && attrs.charge_power !== null && attrs.charge_power !== undefined) {
+        powerText = watts(Number(attrs.charge_power) - Number(attrs.discharge_power || 0));
+      }
+      let statusText = known ? esc(this._display(status)) : esc(t.unavailable);
+      if (known && attrs.mode === "unmanaged" && attrs.would_reason) {
+        const key = `component.${DOMAIN}.entity.sensor.battery_status.state.${attrs.would_reason}`;
+        const would = (this._hass.localize && this._hass.localize(key)) || attrs.would_reason;
+        statusText += ` <span class="muted">· ${esc(t.battery_would)}: ${esc(would)}` +
+          (Number(attrs.would_power) ? ` (${watts(Number(attrs.would_power))})` : "") + `</span>`;
+      }
+
+      // State of charge, with the floor and the reserve marked.
+      const soc = num(this._state(e.soc)) ?? (Number.isFinite(Number(attrs.state_of_charge)) && attrs.state_of_charge !== null ? Number(attrs.state_of_charge) : null);
+      const reserve = Number(attrs.reserve);
+      const floor = Number(attrs.floor);
+      let bar = "";
+      if (soc !== null) {
+        const pct = (value) => (clamp01(value / 100) * 100).toFixed(1) + "%";
+        const low = Number.isFinite(reserve) && soc < reserve;
+        const parts = [`${this._number(soc, 0)} %`];
+        if (Number.isFinite(reserve)) {
+          let text = `${esc(t.battery_reserve)} ${this._number(reserve, 0)} %`;
+          if (attrs.usable_reserve_kwh) text += ` (${this._number(attrs.usable_reserve_kwh, 1)} kWh)`;
+          parts.push(text);
+        }
+        bar = `<div class="track">
+            <div class="fill ${low ? "peak" : ""}" style="width:${pct(soc)}"></div>
+            ${Number.isFinite(floor) && floor > 0 ? `<div class="mark" style="left:${pct(floor)}"></div>` : ""}
+            ${Number.isFinite(reserve) ? `<div class="mark high" style="left:${pct(reserve)}"></div>` : ""}
+          </div>
+          <div class="amps">${parts.join(" · ")}</div>`;
+      }
+
+      let modes = "";
+      const mode = this._state(e.mode);
+      if (this._config.show_modes && mode) {
+        const options = (mode.attributes && mode.attributes.options) || [];
+        modes = `<div class="modes">${options
+          .map((option) => `<button class="mode ${option === mode.state ? "active" : ""}"
+              data-action="mode" data-entity="${esc(e.mode)}" data-mode="${esc(option)}">${esc(this._batteryModeText(option))}</button>`)
+          .join("")}</div>`;
+      }
+
+      const extras = [];
+      const sun = this._state(e.expected_sun);
+      if (sun && num(sun) !== null) {
+        let text = `${esc(t.battery_sun)} ${esc(this._display(sun))}`;
+        const sunAttrs = sun.attributes || {};
+        if (sunAttrs.full_at) {
+          const at = new Date(sunAttrs.full_at);
+          if (!Number.isNaN(at.getTime())) {
+            text += ` · ${esc(t.battery_full_at)} ${esc(at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))}`;
+          }
+        }
+        if (sunAttrs.active && sunAttrs.grid_charge_until !== null && sunAttrs.grid_charge_until !== undefined) {
+          text += ` · ${esc(t.battery_grid_until)} ${this._number(sunAttrs.grid_charge_until, 0)} %`;
+        }
+        extras.push(text);
+      }
+      const extra = extras.length ? `<div class="extra">${extras.join(" · ")}</div>` : "";
+      const warning = attrs.not_followed
+        ? `<div class="warn-line">${esc(t.battery_not_followed)}</div>`
+        : "";
+
+      return `<div class="section battery"><div class="app">
+        <div class="row">
+          <span class="dot ${kind}"></span>
+          <span class="name" data-action="more" data-entity="${esc(e.status || "")}">${esc(batt.name)}</span>
+          <span class="power">${powerText}</span>
+        </div>
+        <div class="status">${statusText}</div>
+        ${bar}${warning}${modes}${extra}${this._chargeOnce(batt)}
+      </div></div>`;
+    }
+
     _appliances(entry) {
       if (!entry.appliances.length) {
         return `<div class="section empty">${esc(this._t.no_appliances)}</div>`;
@@ -768,7 +784,7 @@
           <span class="power">${powerText}</span>
         </div>
         <div class="status">${statusText}</div>
-        ${bar}${warning}${modes}${extra}${this._chargeOnce(app)}${this._sun(app)}
+        ${bar}${warning}${modes}${extra}${this._chargeOnce(app)}
       </div>`;
     }
 
@@ -780,7 +796,7 @@
       const select = this._state(e.charge_once);
       if (!select) return "";
       const choice = select.state;
-      const asked = choice === "now" || choice === "next_off_peak";
+      const asked = choice === "now" || choice === "now_battery" || choice === "next_off_peak";
       const mode = this._state(e.mode);
       // Not offered for an appliance EMS leaves alone.
       if (mode && mode.state === "unmanaged") return "";
@@ -803,97 +819,9 @@
       } else if (asked && phase === "paused") {
         note = t.once_paused;
       }
-      return `<div class="sun">
+      return `<div class="once">
         <div class="head"><span class="title">${esc(t.once_title)}</span>${buttons}</div>
         ${note ? `<div class="note">${esc(note)}</div>` : ""}
-      </div>`;
-    }
-
-    // Sun hold-back: the switch, why there is or is no plan, the plan's
-    // figures, and (unfolded) the hour-by-hour working and the daily review.
-    _sun(app) {
-      const t = this._t;
-      const e = app.entities;
-      const sun = this._state(e.expected_sun);
-      const select = this._state(e.sun_holdback);
-      if (!sun && !select) return "";
-      const a = (sun && sun.attributes) || {};
-      const mode = (select && select.state) || a.mode || "off";
-
-      let buttons = "";
-      if (this._config.show_modes && select) {
-        const options = (select.attributes && select.attributes.options) || [];
-        buttons = options
-          .map((option) => `<button class="mode ${option === mode ? "active" : ""}"
-              data-action="mode" data-entity="${esc(e.sun_holdback)}" data-mode="${esc(option)}">${esc(this._sunModeText(option))}</button>`)
-          .join("");
-      } else if (mode !== "off") {
-        buttons = `<span class="muted">${esc(this._sunModeText(mode))}</span>`;
-      }
-      const head = `<div class="head"><span class="title">${esc(t.sun_title)}</span>${buttons}</div>`;
-      if (mode === "off" || !sun) return `<div class="sun">${head}</div>`;
-
-      // Why there is no plan; or, in `auto`, why the share is not the tuned one.
-      const note = t["sun_status_" + a.status]
-        || (mode === "auto" && a.tuning !== "ok" ? t["sun_tuning_" + a.tuning] : undefined);
-      const fact = (label, value) =>
-        value === null ? "" : `<div><span>${esc(label)}</span><b>${value}</b></div>`;
-      const has = (value) => value !== null && value !== undefined;
-      // `share` since the self-tuning; `forecast_share` from an older backend.
-      const shareNow = has(a.share) ? a.share : a.forecast_share;
-      const facts = [
-        fact(t.sun_expected, num(sun) === null ? null : `${this._number(num(sun), 1)} kWh`),
-        fact(t.grid_until, has(a.grid_charge_until) ? `${this._number(a.grid_charge_until, 0)} %` : null),
-        fact(t.sun_target, has(a.target) ? `${this._number(a.target, 0)} %` : null),
-        fact(t.sun_need, has(a.need_kwh) ? `${this._number(a.need_kwh, 1)} kWh` : null),
-        fact(t.sun_capacity, has(a.capacity_kwh) ? `${this._number(a.capacity_kwh, 1)} kWh` : null),
-        fact(t.sun_needed_by, a.needed_by ? esc(this._dayTime(a.needed_by)) : null),
-        fact(t.sun_share, has(shareNow)
-          ? `${this._number(shareNow * 100, 0)} % <span class="muted">(${esc(
-              a.share_source === "tuned"
-                ? t.sun_share_tuned.replace("{nights}", a.tuned_nights)
-                : a.forecast_share_learned
-                  ? t.sun_share_learned.replace("{days}", a.forecast_days)
-                  : t.sun_share_default)})</span>`
-          : null),
-        // In shadow and on: what the self-tuning would count on instead.
-        fact(t.sun_tuned, mode !== "auto" && has(a.tuned_share)
-          ? `${this._number(a.tuned_share * 100, 0)} % <span class="muted">(${esc(
-              t["sun_tuned_level_" + a.tuned_level] || "")})</span>`
-          : null),
-      ].join("");
-
-      const hours = (a.hours || []).filter((h) => h.solar_kwh > 0 || h.counted_kwh > 0);
-      const review = a.review || [];
-      let details = "";
-      if (hours.length || review.length) {
-        const id = app.id || app.name;
-        const open = this._sunOpen.has(id);
-        details = `<button class="toggle" data-action="sun-details" data-app="${esc(id)}">${open ? "▾" : "▸"} ${esc(t.sun_details)}</button>`;
-        if (open) {
-          if (hours.length) {
-            details += `<table><tr><th>${esc(t.sun_hour)}</th><th>${esc(t.sun_solar)}</th><th>${esc(t.sun_house)}</th><th>${esc(t.sun_presence)}</th><th>${esc(t.sun_counted)}</th></tr>${hours
-              .map((h) => `<tr><td>${esc(this._dayTime(h.hour))}</td>
-                <td>${this._number(h.solar_kwh, 2)} kWh</td>
-                <td>${has(h.house_kw) ? this._number(h.house_kw, 2) + " kW" : "–"}</td>
-                <td>${has(h.presence) ? this._number(h.presence * 100, 0) + " %" : "–"}</td>
-                <td>${this._number(h.counted_kwh, 2)} kWh</td></tr>`)
-              .join("")}</table>`;
-          }
-          details += review.length
-            ? `<table><tr><th>${esc(t.sun_day)}</th><th>${esc(t.sun_planned)}</th><th>${esc(t.sun_offered)}</th><th>${esc(t.sun_short)}</th></tr>${review
-                .map((r) => `<tr><td>${esc(r.day)}</td>
-                  <td>${this._number(r.planned_kwh, 1)} kWh</td>
-                  <td>${this._number(r.offered_kwh, 1)} kWh</td>
-                  <td>${this._number(r.short_kwh, 1)} kWh</td></tr>`)
-                .join("")}</table>`
-            : `<div class="note">${esc(t.sun_no_review)}</div>`;
-        }
-      }
-      return `<div class="sun">${head}
-        ${note ? `<div class="note">${esc(note)}</div>` : ""}
-        ${facts ? `<div class="facts">${facts}</div>` : ""}
-        ${details}
       </div>`;
     }
 

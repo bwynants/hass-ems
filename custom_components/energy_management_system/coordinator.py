@@ -16,6 +16,7 @@ from .const import (
     CONF_SOLAR_PRODUCTION, CONF_HOUSE_LOAD,
     CONF_ENTITY_ID, CONF_POWER_SENSOR, CONF_FIXED_AMPS, CONF_CONNECTED_SENSOR,
     CONF_DEMAND_POWER_CONSUMED_SENSOR, CONF_DEMAND_POWER_CURRENT_PEAK_SENSOR, MODE_UNMANAGED, STARTUP_GRACE_SECONDS,
+    CONF_DEMAND_MONTH_MAX_SENSOR,
     PEAK_ACTION_HOLD_SECONDS,
     NOT_CONSUMING_AMPS,
     ISSUE_SOURCE_UNAVAILABLE_SECONDS, ISSUE_WRITE_FAILURES,
@@ -24,18 +25,28 @@ from .const import (
     DEMAND_QUARTER_SECONDS,
     CONF_RUNTIME_MODE, CONF_RUNTIME_MODES, DEFAULT_MODE, MODE_OFF_PEAK,
     CONF_EV_SOC_SENSOR, CONF_CHARGE_ONCE_SOC, CONF_CHARGE_ONCE_HOURS,
+    get_battery, CONF_IS_BATTERY, CONF_BATTERY_SOC_SENSOR,
+    CONF_BATTERY_CHARGE_POWER_SENSOR, CONF_BATTERY_DISCHARGE_POWER_SENSOR,
+    CONF_BATTERY_POWER_ENTITY, CONF_BATTERY_CAPACITY_KWH, CONF_BATTERY_ROOM_FOR_SUN,
+    CONF_BATTERY_OFFPEAK_DISCHARGE, CONF_BATTERY_DIRECTION_ENTITY,
+    CONF_BATTERY_DIRECTION_CHARGE, CONF_BATTERY_DIRECTION_DISCHARGE,
+    CONF_BATTERY_CONTROL_ENTITY, CONF_BATTERY_CONTROL_OPTION,
+    CONF_BATTERY_RELEASE_OPTION, CONF_BATTERY_SETPOINT_SCALE,
+    CONF_BATTERY_INVERT_SETPOINT,
 )
 from .issues import (
     IssueReporter, ISSUE_GRID_STALE, ISSUE_SOURCE_UNAVAILABLE, ISSUE_WRITE_FAILED,
     ISSUE_SWITCH_NOT_FOLLOWED, ISSUE_SETPOINT_NOT_FOLLOWED,
-    ISSUE_OFF_PEAK_SINGLE_TARIFF,
+    ISSUE_OFF_PEAK_SINGLE_TARIFF, ISSUE_BATTERY_NOT_FOLLOWED,
 )
 from .ems_core.verify import SWITCH, SETPOINT
 from .ems_core import replay
 from .ems_core import charge_once
 from .helpers import read_sensor, sensors_stale, not_ready_entities, UNAVAILABLE_STATES
 from . import control
+from . import battery_control
 from . import ems_core
+from .ems_core import battery
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -58,6 +69,22 @@ _APPLIANCE_SOURCE_KEYS = (
     CONF_ENTITY_ID, CONF_POWER_SENSOR, CONF_FIXED_AMPS,
     CONF_CONNECTED_SENSOR,
 )
+# What of the battery's config is kept with the runtime state while EMS
+# drives it: enough to give it back after its subentry was removed.
+_BATTERY_DEVICE_KEYS = (
+    CONF_NAME, CONF_BATTERY_POWER_ENTITY, CONF_BATTERY_DIRECTION_ENTITY,
+    CONF_BATTERY_DIRECTION_CHARGE, CONF_BATTERY_DIRECTION_DISCHARGE,
+    CONF_BATTERY_CONTROL_ENTITY, CONF_BATTERY_CONTROL_OPTION,
+    CONF_BATTERY_RELEASE_OPTION, CONF_BATTERY_SETPOINT_SCALE,
+    CONF_BATTERY_INVERT_SETPOINT,
+)
+# How many cycles a battery whose subentry is gone is tried to be given back.
+BATTERY_RELEASE_TRIES = 30
+# A battery that does something else than it was told for this long is
+# reported (see ``_battery_followed``).
+BATTERY_NOT_FOLLOWED_SECONDS = 180
+# How far (W) off still counts as following.
+BATTERY_FOLLOW_TOLERANCE_W = 200.0
 
 
 def _parse_dt(value):
@@ -95,17 +122,18 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         self.demand_coordinator = None
         # Set by __init__.py when cycle recording is switched on.
         self.cycle_recorder = None
-        # Set by __init__.py: the sun hold-back planner (profiles, forecast,
-        # per-appliance plans).
+        # Set by __init__.py: the learned house load and the solar forecast.
         self.sun = None
         # Set by __init__.py after construction; registry id of the parent
         # "EMS" device, used as via_device_id by the per-appliance devices.
         self.main_device_id: str | None = None
         # Number of pending update-listener calls to skip (live per-appliance /
         # auto-switching setting changes applied without a full reload). A
-        # counter, not a flag: it is only incremented when the update actually
+        # counter, not a flag: it only stays raised when the update actually
         # changed something (a no-op update fires no listener and would leave a
-        # flag latched), and rapid consecutive changes each consume one.
+        # flag latched), and rapid consecutive changes each consume one. Raise
+        # it BEFORE the update: Home Assistant starts the listener at once,
+        # inside the update call (see ``live_update``).
         self.suppress_reloads = 0
         # Startup warm-up. Control is held until the source sensors report (or
         # the grace expires); ``_seed_states_from_entities`` then adopts the
@@ -151,6 +179,34 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         # uid -> the appliance's one-off charge (see ems_core.charge_once).
         # Persisted with the runtime state: it must survive a restart.
         self.charge_once: dict[str, charge_once.ChargeOnce] = {}
+        # The home battery (see ems_core.battery): its runtime state, what
+        # was decided for it last (for its entities and the card), its run
+        # of failed writes, and since when it has not done what it was told.
+        self.battery_state = battery.BatteryState()
+        self.battery_data: dict | None = None
+        self._battery_write_failures = 0
+        self._battery_mismatch_since = None
+        self._battery_not_followed: tuple[float, float] | None = None
+        # The grid reading as the meter gave it, before the battery was
+        # taken out of it.
+        self._battery_grid_w: float | None = None
+        # A boost is running: the battery discharges for a one-off charge
+        # that asked for it, and the appliances see what it gives. And what
+        # it was counted to discharge this cycle (W).
+        self._battery_boost = False
+        self._battery_discharge_w = 0.0
+        # The battery's call this cycle, (snapshot, decision), for the cycle
+        # record; the snapshot is None while recording is off.
+        self._battery_record = None
+        # How the battery's entities are read and written.
+        self.battery_driver = battery_control.BatteryDriver(hass)
+        # EMS has taken the battery over (put it in the mode that obeys the
+        # setpoint, or written one): it is given back when the mode is set
+        # to unmanaged, or once its subentry is gone. Kept with the runtime
+        # state, with what is needed to reach the device then.
+        self._battery_taken = False
+        self._battery_device: dict | None = None
+        self._battery_release_tries = 0
 
     # ---- Runtime-state persistence -------------------------------------------
 
@@ -180,6 +236,11 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             restored = charge_once.ChargeOnce.from_dict(raw, _parse_dt)
             if restored.choice != charge_once.OFF:
                 self.charge_once[uid] = restored
+        stored = data.get("battery") if isinstance(data.get("battery"), dict) else {}
+        self.battery_state = battery.BatteryState.from_dict(stored)
+        self._battery_taken = bool(stored.get("taken"))
+        device = stored.get("device")
+        self._battery_device = dict(device) if isinstance(device, dict) else None
         self._persisted_snapshot = self._state_snapshot()
         _LOGGER.debug(
             "restored runtime state for %d appliance(s)", len(self.appliance_states)
@@ -214,6 +275,16 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
                 uid: st.to_dict()
                 for uid, st in self.charge_once.items()
                 if st.choice != charge_once.OFF
+            },
+            # The battery's hysteresis flags only. What it discharged this
+            # quarter changes every cycle and would keep the save from ever
+            # being written; after a restart the quarter starts clean.
+            "battery": {
+                "restoring": self.battery_state.restoring,
+                "at_reserve": self.battery_state.at_reserve,
+                "at_floor": self.battery_state.at_floor,
+                "taken": self._battery_taken,
+                "device": self._battery_device if self._battery_taken else None,
             },
         }
 
@@ -254,16 +325,35 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         options = dict(self.entry.options)
         options[CONF_AUTO_SWITCHING] = value
         # Applied live below; skip the reload the update listener would do.
-        # Only count it when the update actually changed something — a no-op
-        # update fires no listener.
-        if self.hass.config_entries.async_update_entry(self.entry, options=options):
-            self.suppress_reloads += 1
+        self.live_update(
+            lambda: self.hass.config_entries.async_update_entry(self.entry, options=options)
+        )
         await self.async_refresh()
         _LOGGER.info("Auto switching set to %s", value)
+
+    def live_update(self, update) -> bool:
+        """Run a config-entry update that is applied live, without the reload.
+
+        ``update`` is the call to ``async_update_entry`` / ``_subentry``; its
+        result (whether anything changed) is returned. The update listener
+        is started inside that call, so the skip has to be in place before
+        it and is taken back when nothing changed (no listener fired).
+        """
+        self.suppress_reloads += 1
+        changed = False
+        try:
+            changed = bool(update())
+        finally:
+            if not changed:
+                self.suppress_reloads -= 1
+        return changed
 
     @callback
     def _on_ha_stop(self, _event: Event) -> None:
         self._stop_seen = True
+        # The battery keeps no watchdog: whatever it was last told it goes
+        # on doing while Home Assistant is down. Stop it first.
+        self.hass.async_create_task(self.async_battery_failsafe())
 
     @property
     def _shutting_down(self) -> bool:
@@ -385,13 +475,11 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             # (mode/enabled) doesn't need a full reload, which would reset state
             # and briefly disturb control. Only count the skip when the update
             # actually changed something (a no-op fires no listener).
-            if self.hass.config_entries.async_update_subentry(
-                self.entry,
-                subentry,
-                data=new_data,
-                title=title,
-            ):
-                self.suppress_reloads += 1
+            self.live_update(
+                lambda: self.hass.config_entries.async_update_subentry(
+                    self.entry, subentry, data=new_data, title=title,
+                )
+            )
             await self.async_refresh()
             return True
         except Exception as err:
@@ -404,9 +492,21 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         """The appliance's one-off charge; an idle one when none was asked."""
         return self.charge_once.get(appliance_id) or charge_once.ChargeOnce()
 
+    def charge_once_choices(self, appliance_id: str | None) -> list[str]:
+        """The one-off charges on offer for an appliance.
+
+        ``now_battery`` (a boost) needs a home battery, and is not for the
+        battery itself.
+        """
+        batt = get_battery(self.entry)
+        return charge_once.choices_for(
+            self.dual_tariff,
+            battery=batt is not None and batt["subentry_id"] != appliance_id,
+        )
+
     async def async_set_charge_once(self, appliance_id: str, choice: str) -> None:
         """The user asked for a one-off charge, or called it off."""
-        if choice not in charge_once.choices_for(self.dual_tariff):
+        if choice not in self.charge_once_choices(appliance_id):
             return
         name = self._appliance_name(appliance_id)
         if choice == charge_once.OFF:
@@ -458,7 +558,9 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         that the sources are blank, and a blank connected sensor is not an
         unplugged car.
         """
-        for uid in set(self.charge_once) - {app.uid for app in inputs}:
+        batt = get_battery(self.entry)
+        known = {app.uid for app in inputs} | ({batt["subentry_id"]} if batt else set())
+        for uid in set(self.charge_once) - known:
             del self.charge_once[uid]
         if not self.charge_once:
             return
@@ -672,6 +774,22 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
                 }
             wanted[self.issues.issue_id(key, uid)] = (key, placeholders)
             failing.add(uid)
+        # The home battery: writes that fail, and a battery that does
+        # something else than it was told.
+        batt = get_battery(self.entry)
+        if batt is not None:
+            uid, name = batt["subentry_id"], str(batt.get(CONF_NAME) or "battery")
+            if self._battery_write_failures >= ISSUE_WRITE_FAILURES:
+                wanted[self.issues.issue_id(ISSUE_WRITE_FAILED, uid)] = (
+                    ISSUE_WRITE_FAILED,
+                    {"appliance": name, "count": str(self._battery_write_failures)},
+                )
+            if self._battery_not_followed is not None:
+                expected, actual = self._battery_not_followed
+                wanted[self.issues.issue_id(ISSUE_BATTERY_NOT_FOLLOWED, uid)] = (
+                    ISSUE_BATTERY_NOT_FOLLOWED,
+                    {"battery": name, "expected": f"{expected:.0f}", "actual": f"{actual:.0f}"},
+                )
         self.issues.sync(wanted)
         self.grid_stale = grid_stale
         self.command_failing_ids = failing
@@ -719,6 +837,30 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
                 # Off: the setpoint is not EMS's to hold.
                 self._verifier.forget(app.uid, SETPOINT)
 
+    def _grid_unknown(self, config, energy) -> bool:
+        """True when this cycle has no grid reading to go by.
+
+        The grid sensor is often a template over the meter's own sensors,
+        and one written with ``| float(0)`` reads 0 W (no import) while the
+        meter is gone. Taken as a reading, that 0 is a surplus as large as
+        what the managed appliances draw: the battery charged on it from the
+        grid at night. So while the meter's power sensor is unreadable, the
+        grid sensor's figure is not believed either.
+        """
+        if not config.get(CONF_GRID_EXPORT):
+            # The solar − house estimate is the only figure there is.
+            return False
+        meter = config.get(CONF_DEMAND_POWER_CONSUMED_SENSOR)
+        if energy.grid_w is not None and meter and meter != config.get(CONF_GRID_EXPORT):
+            state = self.hass.states.get(meter)
+            if state is None or state.state in UNAVAILABLE_STATES:
+                _LOGGER.debug(
+                    "grid reading %.0f W not used: the meter's %s is %s",
+                    energy.grid_w, meter, None if state is None else state.state,
+                )
+                energy.grid_w = None
+        return energy.grid_w is None
+
     def _grid_lost(self, config, energy, now) -> bool:
         """True once the configured grid sensor has been unreadable for a while."""
         if not config.get(CONF_GRID_EXPORT) or energy.grid_w is not None:
@@ -764,6 +906,402 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         """Count this cycle's failed / succeeded commands per appliance."""
         ems_core.count_failures(self._write_failures, outcomes, ISSUE_WRITE_FAILURES)
 
+
+    # ---- Home battery --------------------------------------------------------
+
+    def _ceilings(self, now, voltage: float) -> dict:
+        """The quarter-hour ceilings (amps) the appliances are judged on.
+
+        The quarter is the meter's. Ceilings the demand side worked out in
+        another quarter than the one this cycle falls in (it runs on its own
+        timer, up to a cycle earlier) are the previous quarter's: at the
+        boundary there is no projection, and the aim is the flat rate.
+
+        With a home battery they are lowered by what it discharged this
+        quarter: energy the meter did not count, and room the appliances
+        would not have had without it (``battery.hidden_ceiling_amps``).
+        """
+        peak = self._demand_amps("high_limit", voltage)
+        proj = self._demand_amps("projected_ceiling", voltage)
+        aim = self._demand_amps("aim_ceiling", voltage)
+        high_proj = self._demand_amps("high_ceiling", voltage)
+        quarter_offset = self._quarter_offset()
+        demand = self._demand_data() or {}
+        meter_ts = now.timestamp() - quarter_offset
+        quarter = int(meter_ts // DEMAND_QUARTER_SECONDS)
+        seconds_left = DEMAND_QUARTER_SECONDS - int(meter_ts % DEMAND_QUARTER_SECONDS)
+        current = True
+        if peak is not None and demand.get("quarter") not in (None, quarter):
+            proj = high_proj = None
+            aim = self._demand_amps("aim_limit", voltage)
+            current = False
+        hidden = battery.hidden_ceiling_amps(
+            self.battery_state, quarter, seconds_left, voltage
+        )
+        if hidden > 0:
+            proj = None if proj is None else proj - hidden
+            high_proj = None if high_proj is None else high_proj - hidden
+            if aim is not None and current:
+                aim -= hidden
+        return {
+            "peak": peak, "proj": proj, "aim": aim, "high_proj": high_proj,
+            "quarter_offset": quarter_offset, "quarter": quarter,
+            "seconds_left": seconds_left, "current": current,
+        }
+
+    def _read_battery(self, now, energy):
+        """Read the battery and take its power out of the grid reading.
+
+        Returns ``(BatteryInput, raw config)``, or ``(None, None)`` without a
+        battery. ``energy.grid_w`` then reads as it would with the battery
+        idle: what it charges is taken off, what it discharges is put back.
+        That is what keeps the appliances from running on battery power, and
+        what lets the surplus be shared out by priority.
+        """
+        # The battery's call of this cycle, for the cycle record.
+        self._battery_record = None
+        raw = get_battery(self.entry)
+        if raw is None:
+            self.battery_data = None
+            return None, None
+        batt = self.battery_driver.build_input(raw, self)
+        charge_w, discharge_w = battery.readings(batt, self.battery_state, now)
+        self._battery_grid_w = energy.grid_w
+        if energy.grid_w is not None:
+            energy.grid_w += discharge_w - charge_w
+        self._battery_discharge_w = discharge_w
+        # During a boost the discharge is meant for an appliance: it is not
+        # kept from them (the flag is the previous cycle's; a boost is
+        # settled further on in this one).
+        if not self._battery_boost:
+            quarter = int((now.timestamp() - self._quarter_offset()) // DEMAND_QUARTER_SECONDS)
+            battery.note_discharge(
+                self.battery_state, quarter, discharge_w, CONTROLLER_UPDATE_INTERVAL
+            )
+        return batt, raw
+
+    def _battery_peak_need_w(self, managed_amps: float, discharge_w: float) -> float:
+        """How far the house is over what the quarter still allows (W).
+
+        Only once nothing managed is left to cut: the appliances are
+        throttled and shed first, as without a battery. Judged on the real
+        meter and against the High limit, which is where EMS would
+        otherwise have to warn.
+        """
+        demand = self._demand_data()
+        if not demand or managed_amps > NOT_CONSUMING_AMPS:
+            return 0.0
+        allowed_kw = demand.get("high_ceiling")
+        if allowed_kw is None:
+            allowed_kw = demand.get("high_limit")
+        if allowed_kw is None:
+            return 0.0
+        import_w = self._battery_grid_w
+        if import_w is None:
+            import_w = float(demand.get("power") or 0.0) * 1000.0
+        return battery.peak_need_w(import_w, discharge_w, allowed_kw * 1000.0)
+
+    def _step_battery_charge_once(self, batt, raw: dict, now) -> None:
+        """Move the battery's one-off charge a cycle on (see ``_step_charge_once``)."""
+        state = self.charge_once.get(batt.uid)
+        if state is None:
+            return
+        believed = self._tariff.value
+        event = charge_once.step(
+            state, now=now, mode=batt.mode, dual_tariff=self.dual_tariff,
+            off_peak=None if believed is None else not believed,
+            connected=None, soc=batt.soc,
+            stop_soc=_parse_number(raw.get(CONF_CHARGE_ONCE_SOC, charge_once.DEFAULT_STOP_SOC)),
+            max_hours=_parse_number(
+                raw.get(CONF_CHARGE_ONCE_HOURS, charge_once.DEFAULT_MAX_HOURS)
+            ) or 0.0,
+        )
+        if event in charge_once.END_EVENTS:
+            _LOGGER.info("%s: charge once ended (%s)", batt.name, event)
+            del self.charge_once[batt.uid]
+        elif event is not None:
+            _LOGGER.info("%s: charge once %s", batt.name, event)
+        batt.charge_once = state.active
+
+    def _battery_followed(self, batt, now) -> None:
+        """Note whether the battery does what it was last told.
+
+        A battery that charges while told to stop, runs the other way, or
+        does next to nothing on a real setpoint, for minutes: something else
+        is driving it (its own app, another mode), and EMS's figures are off.
+        Tapering off near full and stopping near empty are its own business.
+        """
+        commanded = self.battery_state.power_w
+        net = None
+        if batt.charge_w is not None and batt.discharge_w is not None:
+            net = batt.charge_w - batt.discharge_w
+        off = False
+        if commanded is not None and net is not None and batt.mode != MODE_UNMANAGED:
+            tolerance = BATTERY_FOLLOW_TOLERANCE_W
+            if commanded == 0:
+                off = abs(net) > tolerance
+            elif (commanded > 0 and net < -tolerance) or (commanded < 0 and net > tolerance):
+                off = True
+            elif abs(commanded) >= 500 and abs(net) < 0.2 * abs(commanded):
+                soc = batt.soc
+                off = soc is not None and batt.floor_soc + 5 < soc < batt.full_soc - 5
+        if not off:
+            self._battery_mismatch_since = None
+            self._battery_not_followed = None
+            return
+        if self._battery_mismatch_since is None:
+            self._battery_mismatch_since = now
+        elif (now - self._battery_mismatch_since).total_seconds() >= BATTERY_NOT_FOLLOWED_SECONDS:
+            self._battery_not_followed = (commanded, net)
+
+    async def _run_battery(
+        self, now, batt, raw, inputs, raw_by_uid, energy, gross_amps, managed_amps,
+        voltage, ceil, hold: bool, grid_unknown: bool = False,
+    ):
+        """Decide the battery for this cycle, write its power, publish it."""
+        state = self.battery_state
+        # A device that is not in the mode that obeys the setpoint is put
+        # there first; the setpoint follows next cycle, once its entity is
+        # there. Not while EMS is not controlling: then it stays as it is.
+        if batt.mode != MODE_UNMANAGED and not self.battery_driver.engaged(raw):
+            if batt.available and not hold:
+                if await self.battery_driver.async_engage(raw):
+                    self._note_battery_taken(raw)
+                    # Whatever it was told before no longer stands.
+                    state.power_w = None
+            batt.available = False
+        self._battery_followed(batt, now)
+        self._step_battery_charge_once(batt, raw, now)
+        # Room for the sun: the forecast as the last cycle left it.
+        plan = None
+        if self.sun is not None:
+            try:
+                plan = self.sun.battery_plan(
+                    now, batt.max_charge_w / 1000.0,
+                    _parse_number(raw.get(CONF_BATTERY_CAPACITY_KWH)), batt.soc, batt.full_soc,
+                )
+            except Exception:  # noqa: BLE001
+                _LOGGER.exception("battery sun plan failed; continuing without it")
+        room = raw.get(CONF_BATTERY_ROOM_FOR_SUN) == battery.ROOM_ON
+        if plan is not None:
+            limit = battery.grid_soc_limit(
+                batt.full_soc, batt.reserve_soc,
+                _parse_number(raw.get(CONF_BATTERY_CAPACITY_KWH)), plan.get("expected_kwh"),
+            )
+            plan["grid_charge_until"] = None if limit is None else round(limit, 1)
+            plan["active"] = bool(room and limit is not None)
+            if plan["active"]:
+                batt.grid_soc_limit = limit
+        # Discharging in the cheap period: everything is kept, or what the
+        # sun is not expected to put back (the same figure as the grid
+        # charge limit; everything while there is no estimate).
+        offpeak = raw.get(CONF_BATTERY_OFFPEAK_DISCHARGE, battery.OFFPEAK_ALWAYS)
+        if offpeak == battery.OFFPEAK_NEVER:
+            batt.offpeak_floor_soc = batt.full_soc
+        elif offpeak == battery.OFFPEAK_SMART:
+            keep = (plan or {}).get("grid_charge_until")
+            batt.offpeak_floor_soc = batt.full_soc if keep is None else keep
+
+        # A boost: a one-off charge that asked for the battery. It ends
+        # (the charge goes on from the grid) once the battery is down to its
+        # boost level, or is not EMS's to drive.
+        for uid, once in self.charge_once.items():
+            if once.choice != charge_once.NOW_BATTERY or uid == batt.uid:
+                continue
+            if batt.mode == MODE_UNMANAGED or (
+                batt.soc is not None and batt.soc <= batt.boost_floor_soc
+            ):
+                once.choice = charge_once.NOW
+                _LOGGER.info(
+                    "%s: battery boost ended (battery at %s%%), charging on from the grid",
+                    self._appliance_name(uid), batt.soc,
+                )
+
+        ahead_w = after_w = feedable_w = boost_w = 0.0
+        boosting = False
+        for app in inputs:
+            # A draw held over a power-sensor dropout is not counted: it is
+            # left out of the battery's surplus below as well, and nothing
+            # measured says the appliance still draws it.
+            if app.mode == MODE_UNMANAGED or not app.entity_on or ems_core.is_held(app):
+                continue
+            draw_w = ems_core.actual_amps(app) * voltage
+            if app.priority < batt.priority:
+                ahead_w += draw_w
+            else:
+                after_w += draw_w
+            conf = raw_by_uid.get(app.uid) or {}
+            once = self.charge_once.get(app.uid)
+            boosted = once is not None and once.boost
+            boosting = boosting or boosted
+            if not (conf.get(CONF_EV_SOC_SENSOR) or conf.get(CONF_IS_BATTERY)):
+                feedable_w += draw_w
+            elif boosted:
+                boost_w += draw_w
+        self._battery_boost = boosting and not hold
+        ceiling = None
+        if ceil["peak"] is not None:
+            steer = ceil["aim"] if ceil["aim"] is not None else ceil["proj"]
+            ceiling = (ceil["peak"] if steer is None else min(ceil["peak"], steer)) * voltage
+        need_w = self._battery_peak_need_w(managed_amps, state.seen_discharge_w)
+        # The appliances keep counting an unreachable appliance's last draw,
+        # so it does not vanish from their budget. The battery does not: with
+        # nobody measuring it, that add-back would be charged from the grid
+        # as if it were sun.
+        held_amps = ems_core.held_consumption_amps(inputs)
+        ctx = battery.BatteryContext(
+            surplus_w=(gross_amps - held_amps) * voltage,
+            ahead_w=ahead_w,
+            after_w=after_w,
+            feedable_w=feedable_w,
+            ceiling_w=ceiling,
+            off_peak=bool(energy.off_peak and self.dual_tariff),
+            dual_tariff=self.dual_tariff,
+            peak_need_w=need_w,
+            hold=hold,
+            grid_known=not grid_unknown,
+            cost_now=(
+                energy.cost_offpeak if energy.off_peak and self.dual_tariff
+                else energy.cost_peak
+            ),
+            cost_best=(
+                max(energy.cost_peak, energy.cost_offpeak) if self.dual_tariff
+                else energy.cost_peak
+            ),
+            gain_now=energy.gain_now,
+            # What the boosted appliance draws now. It starts on grid power;
+            # the battery follows its draw, and what the battery gives is
+            # room for it to draw more.
+            boost_w=boost_w if self._battery_boost else 0.0,
+        )
+        cost = battery.stored_cost(batt, ctx)
+        if self.battery_driver.direction_moved(raw):
+            # The setpoint in force now works the wrong way round: write it
+            # again this cycle, rather than when it is next due.
+            state.written_at = None
+        before = state.power_w
+        snapshot = (
+            replay.snapshot_battery(batt, state, ctx, now, meter_w=self._battery_grid_w)
+            if self.cycle_recorder is not None else None
+        )
+        decision = battery.decide(batt, state, ctx, now)
+        self._battery_record = (snapshot, decision)
+        if decision.reason == battery.REASON_UNMANAGED:
+            # Handed back: stop it and put it back in its own mode, once.
+            if self._battery_taken or before:
+                await self.battery_driver.async_release(raw)
+                self._battery_taken = False
+            state.power_w = None
+            self._battery_write_failures = 0
+        elif decision.write:
+            if decision.power_w != before:
+                _LOGGER.info(
+                    "%s: %s W (%s)", batt.name, round(decision.power_w), decision.reason
+                )
+            if await self.battery_driver.async_write(raw, decision.power_w):
+                self._battery_write_failures = 0
+                self._note_battery_taken(raw)
+            else:
+                # Written again next cycle.
+                state.written_at = None
+                self._battery_write_failures += 1
+        # Holding the quarter for the peak holds back its announcement, as
+        # an appliance being cut does; a battery that cannot cover the whole
+        # need is not holding it, and the warning must go out.
+        # Above the reserve it covers the house, and a peak with it, under
+        # its ordinary `discharging`: that helps as much, and needs no hold
+        # (the meter is then under the limit, so nothing is announced).
+        helping = need_w > 0 and (decision.power_w or 0.0) < 0
+        covers = helping and battery.covers_peak(decision.power_w, need_w, batt.step_w)
+        if covers and decision.reason == battery.REASON_PEAK:
+            self._note_peak_action(now)
+
+        usable = None
+        capacity = _parse_number(raw.get(CONF_BATTERY_CAPACITY_KWH))
+        if capacity:
+            usable = round(max(0.0, batt.reserve_soc - batt.floor_soc) / 100.0 * capacity, 2)
+        self.battery_data = {
+            "uid": batt.uid,
+            "name": batt.name,
+            "mode": batt.mode,
+            "reason": decision.reason,
+            "power_w": None if decision.power_w is None else round(decision.power_w),
+            "would_w": None if decision.would_w is None else round(decision.would_w),
+            "would_reason": decision.would_reason,
+            "soc": batt.soc,
+            "charge_w": None if batt.charge_w is None else round(batt.charge_w),
+            "discharge_w": None if batt.discharge_w is None else round(batt.discharge_w),
+            "claim_w": round(decision.claim_w),
+            "first": decision.first,
+            "peak_need_w": round(need_w),
+            # Discharging while the house is over what the quarter allows,
+            # and whether that covers all of it (the quarter is then held).
+            "peak": helping,
+            "covers_peak": covers,
+            "reserve_soc": batt.reserve_soc,
+            "floor_soc": batt.floor_soc,
+            "usable_reserve_kwh": usable,
+            "min_w": batt.min_w,
+            "max_charge_w": batt.max_charge_w,
+            "max_discharge_w": batt.max_discharge_w,
+            "charge_once": batt.charge_once,
+            "not_followed": self._battery_not_followed is not None,
+            "boost": self._battery_boost,
+            "boost_floor_soc": batt.boost_floor_soc,
+            "offpeak_floor_soc": batt.offpeak_floor_soc,
+            "stored_cost": None if cost is None else round(cost, 4),
+            "price_now": ctx.cost_now,
+            "plan": plan,
+        }
+        return decision
+
+    async def async_battery_failsafe(self) -> None:
+        """Stop the battery: EMS is about to stop controlling it.
+
+        The device keeps no watchdog, so a setpoint left standing goes on
+        until its own limits. Called when Home Assistant stops and when the
+        entry is unloaded. An unmanaged battery is not touched.
+        """
+        raw = get_battery(self.entry)
+        if raw is None or not self.battery_state.power_w:
+            return
+        if not self.battery_driver.engaged(raw):
+            return
+        _LOGGER.info("%s: battery set to 0 W (EMS stops controlling)", raw.get(CONF_NAME))
+        await self.battery_driver.async_write(raw, 0.0)
+        self.battery_state.power_w = 0.0
+
+    def _note_battery_taken(self, raw: dict) -> None:
+        """EMS drives the battery from here on: remember how to reach it."""
+        self._battery_taken = True
+        self._battery_device = {
+            key: raw[key] for key in _BATTERY_DEVICE_KEYS if raw.get(key) is not None
+        }
+
+    async def _release_removed_battery(self) -> None:
+        """Give back a battery whose subentry is gone while EMS still drove it.
+
+        Removing the battery reloads the entry, and by then its config is no
+        longer there: what was kept with the runtime state is used. Tried
+        for a few cycles, until the device's entities answer.
+        """
+        if not self._battery_taken or not self._battery_device:
+            self._battery_taken = False
+            self._battery_device = None
+            return
+        device = self._battery_device
+        self._battery_release_tries += 1
+        control_id = device.get(CONF_BATTERY_CONTROL_ENTITY)
+        power_id = device.get(CONF_BATTERY_POWER_ENTITY)
+        reachable = self.hass.states.get(control_id or power_id or "") is not None
+        if reachable or self._battery_release_tries >= BATTERY_RELEASE_TRIES:
+            if reachable:
+                _LOGGER.info("%s: battery removed from EMS, giving it back", device.get(CONF_NAME))
+                await self.battery_driver.async_release(device)
+            self._battery_taken = False
+            self._battery_device = None
+            self._persist_state()
+
     # ---- Startup warm-up ------------------------------------------------------
 
     def _source_entities(self, config: dict, inputs, raw_by_uid) -> list:
@@ -778,7 +1316,38 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
                 continue
             raw = raw_by_uid.get(app.uid) or {}
             ids.extend(raw.get(key) for key in _APPLIANCE_SOURCE_KEYS)
+        batt = get_battery(self.entry)
+        if batt is not None:
+            ids.extend(battery_control.source_entities(batt))
         return ids
+
+    async def _demand_not_sourced(self, config: dict) -> list:
+        """The demand sources peak control still waits on at start-up.
+
+        The demand coordinator runs on its own timer and only turns peak
+        control on once both its sources have reported (``sourced``). After a
+        restart its first refresh ran before the meter had populated, so the
+        first control cycle could see every ceiling as None. The optimizer
+        then treats the house as having no peak control at all: an off-peak
+        charge falls back to the solar budget, none at night, and the charger
+        is written down to its minimum for a cycle, then ramped back up.
+
+        Once the sources do report, refresh the demand side at once rather
+        than waiting up to a cycle for its own timer.
+        """
+        dc = self.demand_coordinator
+        ids = [
+            config.get(CONF_DEMAND_POWER_CURRENT_PEAK_SENSOR),
+            config.get(CONF_DEMAND_MONTH_MAX_SENSOR),
+        ]
+        if dc is None or not all(ids):
+            return []
+        waiting = not_ready_entities(self.hass, ids)
+        if waiting:
+            return waiting
+        if not dc.feature_active:
+            await dc.async_refresh()
+        return [] if dc.feature_active else ids
 
     def _seed_states_from_entities(self, inputs, now) -> None:
         """Adopt the appliances' real state as the controller's starting point.
@@ -866,6 +1435,12 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         energy = control.build_energy_input(
             self.hass, config, voltage, self._peak_tariff(config, now)
         )
+        grid_unknown = self._grid_unknown(config, energy)
+        # The home battery: read it, and take what it does out of the grid
+        # reading, so everything below sees the grid as it is without it.
+        batt, batt_raw = self._read_battery(now, energy)
+        if batt is None and self._battery_taken:
+            await self._release_removed_battery()
         # The core keys everything by appliance uid; map back to display names
         # for the user-facing data and logs.
         names_by_uid = {i.uid: i.name for i in inputs}
@@ -911,6 +1486,7 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             missing = not_ready_entities(
                 self.hass, self._source_entities(config, inputs, raw_by_uid)
             )
+            missing += await self._demand_not_sourced(config)
             expired = now >= self._warmup_deadline
             # Critical demand overrides the wait: the shed protects the monthly
             # peak and works off the appliances' own on/off state, not the
@@ -969,23 +1545,70 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             excess_amps, grid_surplus, managed_amps,
         )
 
+        # The quarter-hour ceilings, as they are without the battery.
+        ceil = self._ceilings(now, voltage)
+        # The home battery is decided first: what it charges is off the
+        # budget of the appliances after it in priority (all of them while it
+        # is under its reserve). ``gross_amps`` stays what the house itself
+        # leaves; ``excess_amps`` is what the appliances may use.
+        gross_amps = excess_amps
+        claim_priority, claim_amps, behind = None, 0.0, set()
+        if batt is not None:
+            decision = await self._run_battery(
+                now, batt, batt_raw, inputs, raw_by_uid, energy, gross_amps,
+                managed_amps, voltage, ceil,
+                hold=not self.enabled or measurement_lost or grid_stale,
+                grid_unknown=grid_unknown,
+            )
+            claim_amps = decision.claim_w / voltage if voltage > 0 else 0.0
+            if self._battery_boost and voltage > 0:
+                # A boost: what the battery gives is there for the appliances.
+                excess_amps += self._battery_discharge_w / voltage
+            if claim_amps > 0:
+                managed = [a for a in inputs if a.mode != MODE_UNMANAGED]
+                behind = {
+                    a.uid for a in managed
+                    if decision.first or a.priority >= batt.priority
+                }
+                if len(behind) == len(managed):
+                    excess_amps -= claim_amps
+                elif behind:
+                    claim_priority = batt.priority
+            _LOGGER.debug(
+                "battery: %s, %s W | claim %.2f A (%s)",
+                decision.reason, decision.power_w, claim_amps,
+                "all appliances" if claim_priority is None else f"from priority {claim_priority}",
+            )
+
         # Roll the excess into the averaging history on EVERY cycle — critical
         # and disabled ones included — so the rolling average stays continuous
         # and the first post-critical cycle doesn't act on stale samples.
         # Not while the grid measurement is lost: the fallback estimate would
         # sit in the averaging windows long after the reading is back.
-        if not measurement_lost:
-            ems_core.record_excess(inputs, self.appliance_states, excess_amps)
-            # Sun hold-back: learn the house load and plug-in habits from this
-            # cycle, and set the grid-charge limit on the chargers it is
-            # switched on for. A failure here must never stop control.
+        # Nor for a cycle without a grid reading: the estimate is what
+        # stands in for it until it counts as lost.
+        if not measurement_lost and not grid_unknown:
+            if claim_priority is None:
+                ems_core.record_excess(inputs, self.appliance_states, excess_amps)
+            else:
+                # The appliances after the battery see the budget less its claim.
+                ems_core.record_excess(
+                    [a for a in inputs if a.uid not in behind],
+                    self.appliance_states, excess_amps,
+                )
+                ems_core.record_excess(
+                    [a for a in inputs if a.uid in behind],
+                    self.appliance_states, excess_amps - claim_amps,
+                )
+            # Learn the house load from this cycle and keep the solar forecast
+            # current. A failure here must never stop control.
             if self.sun is not None:
                 try:
                     self.sun.update(
-                        now, inputs, raw_by_uid, self, energy, excess_amps, voltage
+                        now, inputs, raw_by_uid, self, energy, gross_amps, voltage
                     )
                 except Exception:  # noqa: BLE001
-                    _LOGGER.exception("sun hold-back planning failed; continuing without it")
+                    _LOGGER.exception("solar forecast update failed; continuing without it")
 
         # Critical demand: force everything off to protect the monthly peak.
         if self._is_demand_critical():
@@ -1005,7 +1628,9 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
                     quarter_offset=self._quarter_offset(),
                 )
                 if snapshot is not None:
-                    self.cycle_recorder.write(replay.with_result(snapshot, shed))
+                    self.cycle_recorder.write(replay.with_battery(
+                        replay.with_result(snapshot, shed), *(self._battery_record or (None, None))
+                    ))
                 self._note_command_outcomes(await control.apply_commands(
                     self.hass, shed.kept, shed.fixed_amps_commands, inputs, raw_by_uid
                 ))
@@ -1079,20 +1704,9 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
                 "managed_power": _kw(managed_amps),
             }
 
-        peak_amps = self._demand_amps("high_limit", voltage)
-        proj_amps = self._demand_amps("projected_ceiling", voltage)
-        aim_amps = self._demand_amps("aim_ceiling", voltage)
-        high_proj_amps = self._demand_amps("high_ceiling", voltage)
-        # The quarter is the meter's. Ceilings the demand side worked out in
-        # another quarter than the one this cycle falls in (it runs on its
-        # own timer, up to a cycle earlier) are the previous quarter's: at
-        # the boundary there is no projection, and the aim is the flat rate.
-        quarter_offset = self._quarter_offset()
-        demand = self._demand_data() or {}
-        this_quarter = int((now.timestamp() - quarter_offset) // DEMAND_QUARTER_SECONDS)
-        if peak_amps is not None and demand.get("quarter") not in (None, this_quarter):
-            proj_amps = high_proj_amps = None
-            aim_amps = self._demand_amps("aim_limit", voltage)
+        peak_amps, proj_amps = ceil["peak"], ceil["proj"]
+        aim_amps, high_proj_amps = ceil["aim"], ceil["high_proj"]
+        quarter_offset = ceil["quarter_offset"]
         _LOGGER.debug(
             "peak headroom: %s%s",
             "off (no demand feature)" if peak_amps is None else f"{peak_amps:.2f} A",
@@ -1106,20 +1720,24 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         snapshot = (
             replay.snapshot_optimize(
                 inputs, self.appliance_states, excess_amps, peak_amps, energy, now,
-                hold_ramp=grid_stale, proj_amps=proj_amps,
+                hold_ramp=grid_stale or grid_unknown, proj_amps=proj_amps,
                 aim_amps=aim_amps, high_proj_amps=high_proj_amps,
                 measurement_lost=measurement_lost, quarter_offset=quarter_offset,
+                claim_priority=claim_priority, claim_amps=claim_amps,
             )
             if self.cycle_recorder is not None else None
         )
         result = ems_core.optimize(
             inputs, self.appliance_states, excess_amps, peak_amps, energy, now,
-            hold_ramp=grid_stale, proj_amps=proj_amps,
+            hold_ramp=grid_stale or grid_unknown, proj_amps=proj_amps,
             aim_amps=aim_amps, high_proj_amps=high_proj_amps,
             measurement_lost=measurement_lost, quarter_offset=quarter_offset,
+            claim_priority=claim_priority, claim_amps=claim_amps,
         )
         if snapshot is not None:
-            self.cycle_recorder.write(replay.with_result(snapshot, result))
+            self.cycle_recorder.write(replay.with_battery(
+                replay.with_result(snapshot, result), *(self._battery_record or (None, None))
+            ))
         if measurement_lost:
             _LOGGER.warning(
                 "grid measurement lost for >%ds; holding running appliances at "

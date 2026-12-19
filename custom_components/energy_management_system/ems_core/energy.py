@@ -107,6 +107,25 @@ def draw_ahead_amps(appliances: list[ApplianceInput]) -> dict[str, float]:
     return ahead
 
 
+def is_held(app: ApplianceInput) -> bool:
+    """Whether the appliance's draw is a held reading, not a live one: its
+    power sensor is unavailable, and ``actual_amps`` counts what it last drew
+    (or its minimum) so it does not vanish from the appliances' budget."""
+    return app.has_power_sensor and not app.measured_live
+
+
+def held_consumption_amps(appliances: list[ApplianceInput]) -> float:
+    """The part of ``managed_consumption_amps`` that is held, not measured.
+
+    Right for the appliances, wrong for the home battery: taken for surplus,
+    a draw nobody measures would be charged from the grid as if it were sun.
+    """
+    return sum(
+        actual_amps(app) for app in appliances
+        if app.mode != MODE_UNMANAGED and app.entity_on and is_held(app)
+    )
+
+
 def managed_consumption_amps(appliances: list[ApplianceInput]) -> float:
     """Sum the amps managed, switched-on appliances are currently drawing.
 

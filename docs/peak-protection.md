@@ -199,9 +199,19 @@ The figure is against the month peak itself, not the High limit: after a High th
 
 The `Quarterly Demand Alert` event entity fires at most once per quarter for each of *high*, *critical* and a closing message (*new month peak* or *cleared*), for use in notification automations. Its timing and attributes are in [Entities](entities.md#quarter-hour-demand). The [peak announcement blueprint](blueprints.md#peak-announcement) turns it into a message without writing an automation.
 
-The announcement is held while EMS is throttling or shedding for the peak, the Critical backstop included. Acting on an appliance that draws nothing does not hold it, since that takes nothing off the meter: once everything managed is off, the announcement follows within a minute if the risk is still there.
+The announcement is held while EMS is throttling or shedding for the peak, the Critical backstop included, and while a home battery covers all of what the house is over (see [Battery](battery.md#the-quarter-hour-peak)). Acting on an appliance that draws nothing does not hold it, since that takes nothing off the meter: once everything managed is off, the announcement follows within a minute if the risk is still there.
 
 A `high` or `critical` announcement carries what to do about it: `power` (what the house draws now), `room` (what it may draw on average to the end of the quarter to stay under the month peak) and `reduce_by` (the difference).
+
+## With a home battery
+
+A [home battery](battery.md) does not change any of the above: the appliances are planned, throttled and shed as without one.
+
+- What the battery discharges is added back to the grid reading and to the quarter so far before the appliances are judged, so its help is not room for a car charger.
+- Under its reserve the battery discharges for a peak only when no managed appliance is left to cut and the house alone would end the quarter over the High limit.
+- What the battery charges from the grid to restore its reserve counts as house load: the appliances make room for it.
+
+The details are in [The quarter-hour peak](battery.md#the-quarter-hour-peak).
 
 ## When the meter stops reporting
 

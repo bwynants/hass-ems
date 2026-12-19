@@ -1,0 +1,765 @@
+"""Home battery: what it should charge or discharge this cycle — pure.
+
+A home battery is not an appliance. It can take power and give it back, it is
+always there, and it keeps a reserve for the quarter-hour peak. So it is
+decided here, outside the optimizer, and the optimizer is handed a budget
+that already accounts for it.
+
+The rules, in the order they are applied:
+
+* **Below the reserve the battery comes first.** It takes the sun before any
+  appliance, and in the cheap tariff period it charges from the grid up to
+  the reserve, under the peak limit. Its charging then counts as house load,
+  so the appliances make room for it.
+* **Above the reserve it follows its priority and its mode**, like an
+  appliance: the sun the appliances ahead of it leave, and in ``off_peak``
+  (cheap period), ``forced`` or a one-off charge also the room under the
+  peak limit.
+* **It discharges for the house**, above the reserve, whatever the tariff:
+  never more than the house draws beyond the sun, plus the managed
+  appliances that are not themselves a battery (a car charger is one). So it
+  never charges a car.
+* **For a peak it goes below the reserve**, down to the device's own floor,
+  but only by what the house is over the limit, and only once the shell
+  finds nothing left to cut (``BatteryContext.peak_need_w``).
+
+The appliances never see the discharge: the shell adds it back to the grid
+reading and to the quarter so far (``hidden_ceiling_amps``), so they are
+planned, throttled and shed exactly as without a battery.
+
+Power is signed throughout: positive charges, negative discharges.
+"""
+from __future__ import annotations
+
+from collections import deque
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timedelta
+
+from .const import (
+    MODE_FORCED, MODE_FULL_SOLAR, MODE_OFF_PEAK, MODE_PARTIAL_SOLAR, MODE_UNMANAGED,
+)
+
+# The reserve kept for peaks (%), unless the user sets another.
+DEFAULT_RESERVE_SOC = 20
+# The device's own discharge floor (%), unless configured: what is left
+# between it and the reserve is what a peak can draw on.
+DEFAULT_FLOOR_SOC = 5
+DEFAULT_FULL_SOC = 100
+# Restoring the reserve from the grid starts this far (%) under it and runs
+# up to it, so charging and discharging do not alternate at the boundary.
+RESTORE_HYSTERESIS_SOC = 3.0
+# Having discharged down to the reserve (or the floor), the battery
+# discharges again only this far (%) above it.
+RESUME_HYSTERESIS_SOC = 2.0
+# A setpoint is written only when it differs this much from the one in
+# force: WRITE_DEADBAND_W, or WRITE_DEADBAND_SHARE of it when that is more.
+# Going to zero and a peak discharge are always written.
+WRITE_DEADBAND_W = 50.0
+WRITE_DEADBAND_SHARE = 0.03
+# A setpoint that follows the sun or the house goes up at most once per this
+# many seconds; it comes down every cycle. Fewer writes, and a battery that
+# does more than it should is corrected at once.
+WRITE_UP_SECONDS = 20
+# A setpoint that follows the sun or the house moves this share of the way
+# to what is wanted per write, so a reading that lags the battery (its own
+# meter is polled more slowly than the grid's) cannot make it swing. A step
+# smaller than SMOOTH_FULL_STEP_W is taken whole.
+SMOOTHING = 0.5
+SMOOTH_FULL_STEP_W = 300.0
+# Below this (W) a charge or discharge is not worth starting.
+MIN_POWER_W = 30.0
+# Seconds the battery stays at 0 W after it last charged before it may
+# discharge, and the other way round. A peak discharge does not wait.
+DIRECTION_SECONDS = 60
+# For this long (s) after a write, and whenever the measured power is
+# within FOLLOW_TOLERANCE of the setpoint, the setpoint is counted as what
+# the battery does: its own meter lags, and may read the DC side, where the
+# conversion losses make it read a few percent off the grid side.
+SETTLE_SECONDS = 20
+FOLLOW_TOLERANCE_W = 150.0
+FOLLOW_TOLERANCE_SHARE = 0.15
+# A small deficit is covered only once it has averaged the battery's
+# minimum discharge power over this many cycles; once discharging, down to
+# half of it. At a few tens of watts a battery mostly feeds its own losses.
+DEFICIT_CYCLES = 6
+# Charging from the grid takes what is free under the quarter-hour limit
+# now, plus at most this much (W): the appliances after the battery need a
+# minute or so to make room, and until they have, the house is over the
+# limit by no more than this.
+GRID_RAMP_W = 800.0
+# The setpoint in force is written again this often, changed or not: the
+# device keeps no watchdog, and one that restarted has forgotten it.
+REWRITE_SECONDS = 300
+# A battery that takes this much (W) less than it was offered, for this long
+# (s), is tapering off near full: the rest is handed on to the appliances
+# after it.
+TAPER_MARGIN_W = 150.0
+TAPER_SECONDS = 30
+# Readings held this long (s) over a sensor dropout before the worst case is
+# assumed (see ``readings``).
+READING_HOLD_SECONDS = 60
+
+# Why the battery does what it does: the state of its status sensor.
+REASON_UNMANAGED = "unmanaged"              # EMS leaves it alone
+REASON_UNAVAILABLE = "unavailable"          # no state of charge, or it cannot be commanded
+REASON_HELD = "held"                        # EMS is not controlling: kept at 0 W
+REASON_PEAK = "peak"                        # discharging for the quarter-hour peak
+REASON_RESTORING = "restoring"              # charging from the grid up to the reserve
+REASON_RESERVE_WAIT = "reserve_wait"        # under the reserve, waiting for the cheap period
+REASON_CHARGING_SOLAR = "charging_solar"
+REASON_CHARGING_GRID = "charging_grid"      # the mode charges it from the grid
+REASON_CHARGING_ONCE = "charging_once"
+REASON_DISCHARGING = "discharging"          # covering the house
+REASON_FULL = "full"
+REASON_AT_RESERVE = "at_reserve"            # the reserve is kept for a peak
+REASON_ROOM_FOR_SUN = "room_for_sun"        # grid charge stopped: the sun is expected to fill it
+REASON_IDLE = "idle"                        # nothing to take, nothing to give
+REASON_SWITCH_DELAY = "switch_delay"        # waiting before changing direction
+REASON_DISCHARGE_NOT_WORTH = "discharge_not_worth"  # grid power is cheaper than what is stored
+REASON_CHARGE_NOT_WORTH = "charge_not_worth"        # storing costs more than it will save
+REASON_KEPT_FOR_PEAK = "kept_for_peak"      # cheap period: kept for the dear one
+REASON_BOOST = "boost"                      # discharging for a one-off charge that asked for it
+REASON_GRID_UNKNOWN = "grid_unknown"        # no grid reading this cycle: what it was told stands
+REASONS = [
+    REASON_UNMANAGED, REASON_UNAVAILABLE, REASON_HELD, REASON_PEAK, REASON_RESTORING,
+    REASON_RESERVE_WAIT, REASON_CHARGING_SOLAR, REASON_CHARGING_GRID, REASON_CHARGING_ONCE,
+    REASON_DISCHARGING, REASON_FULL, REASON_AT_RESERVE, REASON_ROOM_FOR_SUN, REASON_IDLE,
+    REASON_SWITCH_DELAY, REASON_DISCHARGE_NOT_WORTH, REASON_CHARGE_NOT_WORTH,
+    REASON_KEPT_FOR_PEAK, REASON_BOOST, REASON_GRID_UNKNOWN,
+]
+
+# Discharging for the house in the cheap tariff period.
+OFFPEAK_ALWAYS = "always"     # as in the dear period
+OFFPEAK_NEVER = "never"       # everything is kept for the dear period
+OFFPEAK_SMART = "smart"       # only what tomorrow's sun is expected to put back
+OFFPEAK_CHOICES = [OFFPEAK_ALWAYS, OFFPEAK_SMART, OFFPEAK_NEVER]
+
+# Round-trip efficiency (share) and wear per kWh discharged (currency per
+# kWh; 0 leaves it out), unless configured.
+DEFAULT_EFFICIENCY = 0.85
+DEFAULT_CYCLE_COST = 0.0
+DEFAULT_MIN_DISCHARGE_W = 100.0
+
+# "Leave room for the sun": whether the forecast limits the grid charge.
+ROOM_OFF = "off"
+ROOM_ON = "on"
+ROOM_CHOICES = [ROOM_OFF, ROOM_ON]
+
+
+# A setpoint with a minimum under this (W) has no minimum worth the name:
+# `partial_solar` is not offered for it.
+PARTIAL_SOLAR_MIN_W = 200.0
+
+
+# The modes that charge the battery from the grid above its reserve: the
+# only ones a limit on that charge (leaving room for the sun) applies to.
+GRID_CHARGE_MODES = (MODE_OFF_PEAK, MODE_FORCED)
+
+
+def charges_from_grid(mode: str) -> bool:
+    """Whether ``mode`` charges the battery from the grid above its reserve."""
+    return mode in GRID_CHARGE_MODES
+
+
+def modes_for(dual_tariff: bool, min_w: float) -> list[str]:
+    """The modes on offer for a battery.
+
+    ``off_peak`` needs a cheap tariff period. ``partial_solar`` (start on
+    part of the minimum, take the rest from the grid) needs a minimum charge
+    power: a battery that can charge at any power has nothing to top up.
+    """
+    modes = [MODE_FULL_SOLAR]
+    if min_w >= PARTIAL_SOLAR_MIN_W:
+        modes.insert(0, MODE_PARTIAL_SOLAR)
+    if dual_tariff:
+        modes.append(MODE_OFF_PEAK)
+    return modes + [MODE_FORCED, MODE_UNMANAGED]
+
+
+def effective_mode(mode: str, dual_tariff: bool, min_w: float) -> str:
+    """The mode the battery is run in: one that is not on offer runs as
+    ``full_solar``, which never charges from the grid on its own."""
+    return mode if mode in modes_for(dual_tariff, min_w) else MODE_FULL_SOLAR
+
+
+@dataclass
+class BatteryInput:
+    """A fully-resolved snapshot of the battery for one control cycle."""
+    uid: str
+    name: str
+    mode: str
+    priority: int
+    # State of charge (%); None when the sensor is unavailable.
+    soc: float | None
+    # Measured power in each direction (W, both >= 0); None when unavailable.
+    charge_w: float | None
+    discharge_w: float | None
+    max_charge_w: float
+    max_discharge_w: float
+    # The setpoint entity's own minimum and step (W).
+    min_w: float = 0.0
+    step_w: float = 1.0
+    # False when the setpoint cannot be written this cycle.
+    available: bool = True
+    reserve_soc: float = DEFAULT_RESERVE_SOC
+    floor_soc: float = DEFAULT_FLOOR_SOC
+    full_soc: float = DEFAULT_FULL_SOC
+    # Averaged surplus (W) from which `partial_solar` starts.
+    partial_min_excess_w: float = 0.0
+    # "Leave room for the sun": the state of charge (%) up to which the mode
+    # may charge from the grid. None: no limit.
+    grid_soc_limit: float | None = None
+    # A one-off charge is running: charged from the grid like `forced`.
+    charge_once: bool = False
+    # Round-trip efficiency (0-1) and wear per kWh discharged: what a stored
+    # kWh costs, weighed against the prices in the context.
+    efficiency: float = 1.0
+    cycle_cost: float = 0.0
+    # A deficit under this (W, averaged) is not discharged for. 0: no limit.
+    min_discharge_w: float = 0.0
+    # The state of charge (%) down to which it discharges for the house in
+    # the cheap tariff period. None: as in the dear one, to the reserve.
+    offpeak_floor_soc: float | None = None
+    # The state of charge (%) down to which a boost may take it; never
+    # under the reserve.
+    boost_floor_soc: float | None = None
+
+
+@dataclass
+class BatteryContext:
+    """What the battery is decided on: the house around it, this cycle."""
+    # Gross surplus (W, signed): the sun less the house, with the managed
+    # appliances and the battery itself taken out. Negative: the house draws
+    # more than the sun gives.
+    surplus_w: float
+    # What the managed appliances ahead of the battery in priority draw (W).
+    ahead_w: float = 0.0
+    # What the managed appliances after it draw (W).
+    after_w: float = 0.0
+    # What the managed appliances the battery may feed draw (W): those that
+    # are not themselves a battery.
+    feedable_w: float = 0.0
+    # Grid import (W) the quarter-hour limits allow, for the whole house,
+    # on the grid as it is without the battery. None: no demand feature.
+    ceiling_w: float | None = None
+    # The cheap tariff period is on. Always False on a single tariff.
+    off_peak: bool = False
+    dual_tariff: bool = False
+    # How far (W) the house is over what the quarter still allows, once
+    # nothing managed is left to cut. 0: no peak to answer.
+    peak_need_w: float = 0.0
+    # Set when EMS is not controlling (switched off, shutting down, the grid
+    # measurement lost): the battery is kept at 0 W.
+    hold: bool = False
+    # False for a cycle without a grid reading (the meter dropped out): the
+    # surplus is then an estimate that knows nothing of the house, and is
+    # not acted on. Until the reading is lost for good (``hold``), what the
+    # battery was last told stands.
+    grid_known: bool = True
+    # Prices per kWh, for weighing a stored kWh (see ``_worth``): what
+    # import costs now, the dearest import price of the contract, and what
+    # export pays now. None: nothing is weighed.
+    cost_now: float | None = None
+    cost_best: float | None = None
+    gain_now: float | None = None
+    # What the appliances draw (W) whose one-off charge asked for the
+    # battery (a boost). Kept apart from ``feedable_w``: it is only
+    # discharged for while the boost may run.
+    boost_w: float = 0.0
+
+
+@dataclass
+class BatteryState:
+    """Mutable runtime state of the battery, kept between cycles."""
+    # The setpoint in force (W, signed); None when none was written yet.
+    power_w: float | None = None
+    written_at: datetime | None = None
+    # The direction it last charged (+1) or discharged (-1) in, and the last
+    # cycle it did (see DIRECTION_SECONDS).
+    last_sign: int = 0
+    active_at: datetime | None = None
+    # The reserve is being restored from the grid (see RESTORE_HYSTERESIS_SOC).
+    restoring: bool = False
+    # Discharged down to the reserve: no discharge until it is well above.
+    at_reserve: bool = False
+    # Discharged down to the floor for a peak: the same, for the floor.
+    at_floor: bool = False
+    # What it discharged in the meter's current quarter (watt-seconds): what
+    # the appliances must not see (see ``hidden_ceiling_amps``).
+    quarter: int | None = None
+    discharged_ws: float = 0.0
+    # The last real readings, held over a sensor dropout.
+    seen_at: datetime | None = None
+    seen_charge_w: float = 0.0
+    seen_discharge_w: float = 0.0
+    # Since when it has taken less than it was offered (see TAPER_SECONDS).
+    under_since: datetime | None = None
+    # In the cheap period, discharged down to what is kept for the dear one.
+    at_keep: bool = False
+    # The last deficits (W), for the minimum discharge power.
+    deficits: deque = field(default_factory=lambda: deque(maxlen=DEFICIT_CYCLES))
+
+    def to_dict(self) -> dict:
+        return {
+            "restoring": self.restoring,
+            "at_reserve": self.at_reserve,
+            "at_floor": self.at_floor,
+            "quarter": self.quarter,
+            "discharged_ws": round(self.discharged_ws, 1),
+        }
+
+    @classmethod
+    def from_dict(cls, raw: dict | None) -> "BatteryState":
+        raw = raw if isinstance(raw, dict) else {}
+        state = cls(
+            restoring=bool(raw.get("restoring")),
+            at_reserve=bool(raw.get("at_reserve")),
+            at_floor=bool(raw.get("at_floor")),
+        )
+        try:
+            if raw.get("quarter") is not None:
+                state.quarter = int(raw["quarter"])
+                state.discharged_ws = max(0.0, float(raw.get("discharged_ws") or 0.0))
+        except (TypeError, ValueError):
+            state.quarter, state.discharged_ws = None, 0.0
+        return state
+
+
+@dataclass
+class BatteryDecision:
+    """What was decided for the battery this cycle, and why."""
+    uid: str
+    reason: str
+    mode: str
+    # The setpoint in force after this cycle (W, signed); None when EMS does
+    # not command the battery.
+    power_w: float | None = None
+    # True when ``power_w`` has to be written to the device.
+    write: bool = False
+    # Charging power (W) the appliances after the battery must leave alone.
+    claim_w: float = 0.0
+    # The claim comes before every appliance, whatever the priority.
+    first: bool = False
+    # What EMS would set, while the battery is `unmanaged` (W, signed).
+    would_w: float | None = None
+    would_reason: str | None = None
+
+
+def _follows(state: BatteryState, net_w: float, now: datetime) -> bool:
+    """Whether the battery is taken to do what it was last told."""
+    power = state.power_w
+    if power is None:
+        return False
+    if state.written_at is not None and now - state.written_at < timedelta(seconds=SETTLE_SECONDS):
+        return True
+    return abs(net_w - power) <= max(FOLLOW_TOLERANCE_W, FOLLOW_TOLERANCE_SHARE * abs(power))
+
+
+def readings(batt: BatteryInput, state: BatteryState, now: datetime) -> tuple[float, float]:
+    """The battery's charge and discharge power (W) to count with.
+
+    Where the battery does what it was told, the setpoint: right after a
+    write its own meter still shows the old power (it is read less often
+    than the grid's), and a meter on the DC side reads a few percent off
+    what the battery takes from the grid. Taken at its word the error would
+    feed back into the next setpoint and make it swing or drift. Where it
+    clearly does something else (tapering off near full, another mode), the
+    measured power.
+
+    Over a short dropout of the readings the last ones are held. Past that
+    the worst case for the appliances is assumed: no charging (so what it
+    takes counts as house load), and a discharge as large as the last one
+    seen or commanded (so none of it is taken for surplus).
+    """
+    if batt.charge_w is not None and batt.discharge_w is not None:
+        state.seen_at = now
+        state.seen_charge_w = max(0.0, batt.charge_w)
+        state.seen_discharge_w = max(0.0, batt.discharge_w)
+        if batt.mode != MODE_UNMANAGED and _follows(
+            state, state.seen_charge_w - state.seen_discharge_w, now
+        ):
+            return max(0.0, state.power_w), max(0.0, -state.power_w)
+        return state.seen_charge_w, state.seen_discharge_w
+    if state.seen_at is not None and (
+        now - state.seen_at <= timedelta(seconds=READING_HOLD_SECONDS)
+    ):
+        return state.seen_charge_w, state.seen_discharge_w
+    commanded = max(0.0, -(state.power_w or 0.0))
+    return 0.0, max(state.seen_discharge_w, commanded)
+
+
+def note_discharge(state: BatteryState, quarter: int, discharge_w: float, seconds: float) -> None:
+    """Add this cycle's discharge to what the meter's quarter was spared."""
+    if state.quarter != quarter:
+        state.quarter = quarter
+        state.discharged_ws = 0.0
+    state.discharged_ws += max(0.0, discharge_w) * seconds
+
+
+def hidden_ceiling_amps(
+    state: BatteryState, quarter: int, seconds_left: float, voltage: float
+) -> float:
+    """How much (A) lower a rest-of-quarter ceiling is without the battery.
+
+    A ceiling is the average draw from now to the quarter's end that ends it
+    at a limit. What the battery discharged this quarter is energy the meter
+    did not count; spread over the time left, it is the room the appliances
+    would not have had.
+    """
+    if state.quarter != quarter or voltage <= 0 or state.discharged_ws <= 0:
+        return 0.0
+    return state.discharged_ws / max(seconds_left, 1.0) / voltage
+
+
+def peak_need_w(import_w: float, discharge_w: float, allowed_w: float | None) -> float:
+    """How far (W) the house is over what the quarter still allows.
+
+    ``import_w`` is the meter's reading; the discharge is added back, so the
+    figure does not fall as the battery answers it.
+    """
+    if allowed_w is None:
+        return 0.0
+    return max(0.0, max(0.0, import_w) + max(0.0, discharge_w) - allowed_w)
+
+
+def covers_peak(power_w: float | None, need_w: float, step_w: float = 1.0) -> bool:
+    """Whether a discharge answers all of the peak need.
+
+    Only then is the battery holding the quarter under the High limit, and
+    may it hold back the High/Critical announcement as an appliance being
+    cut does. A battery at its maximum (or its floor) with the house still
+    over keeps discharging for the peak every cycle; were that to count,
+    the announcement would wait for the whole quarter while the peak is set
+    regardless. The discharge is rounded down to the setpoint's step, so
+    one step short still counts as covering.
+    """
+    if power_w is None or need_w <= 0:
+        return False
+    return -power_w >= need_w - max(step_w, 1.0)
+
+
+def grid_soc_limit(full_soc: float, reserve_soc: float, capacity_kwh: float | None,
+                   expected_kwh: float | None) -> float | None:
+    """State of charge (%) up to which the mode may charge from the grid when
+    room is left for the sun: full, less what the sun is expected to add,
+    never under the reserve. None without a capacity or an estimate."""
+    if not capacity_kwh or capacity_kwh <= 0 or expected_kwh is None:
+        return None
+    return max(reserve_soc, min(full_soc, full_soc - expected_kwh / capacity_kwh * 100.0))
+
+
+def _quantise(value: float, step: float) -> float:
+    """``value`` (>= 0) rounded down to the setpoint entity's step."""
+    if step <= 0:
+        return value
+    return int(value / step + 1e-9) * step
+
+
+def _sign(value: float | None) -> int:
+    return 0 if not value else (1 if value > 0 else -1)
+
+
+# Reasons whose setpoint is not smoothed: they are not following the sun or
+# the house, but stop or answer something that cannot wait.
+_IMMEDIATE = {
+    REASON_HELD, REASON_PEAK, REASON_FULL, REASON_AT_RESERVE, REASON_ROOM_FOR_SUN,
+    REASON_RESERVE_WAIT, REASON_SWITCH_DELAY, REASON_DISCHARGE_NOT_WORTH,
+    REASON_CHARGE_NOT_WORTH, REASON_KEPT_FOR_PEAK,
+}
+
+
+def _smooth(batt: BatteryInput, state: BatteryState, target: float, reason: str) -> float:
+    """Move a following setpoint part of the way (see SMOOTHING)."""
+    previous = state.power_w
+    if reason in _IMMEDIATE or previous is None:
+        return target
+    delta = target - previous
+    if abs(delta) <= SMOOTH_FULL_STEP_W:
+        return target
+    value = previous + SMOOTHING * delta
+    if (previous and _sign(value) != _sign(previous)) or abs(value) < MIN_POWER_W:
+        # Past zero: stop first.
+        return 0.0
+    return _sign(value) * _quantise(abs(value), batt.step_w)
+
+
+def stored_cost(batt: BatteryInput, ctx: BatteryContext) -> float | None:
+    """What a kWh out of the battery costs: the export income given up to
+    store it, through the round-trip losses, plus the wear. None without prices."""
+    if ctx.cost_now is None or ctx.gain_now is None:
+        return None
+    efficiency = batt.efficiency if 0 < batt.efficiency <= 1 else 1.0
+    return ctx.gain_now / efficiency + batt.cycle_cost
+
+
+def _worth(batt: BatteryInput, ctx: BatteryContext) -> tuple[bool, bool, bool]:
+    """Whether discharging, charging on the sun and charging from the grid
+    in the cheap period pay, on the prices of this cycle.
+
+    * Discharging: importing now costs at least what the stored kWh did.
+    * The sun: exporting it now pays less than it will save when it comes
+      back out at the dearest price, after the losses and the wear.
+    * The grid: buying it now, through the losses and with the wear, is
+      cheaper than buying at the dearest price later.
+
+    Without prices everything pays.
+    """
+    cost = stored_cost(batt, ctx)
+    if cost is None:
+        return True, True, True
+    efficiency = batt.efficiency if 0 < batt.efficiency <= 1 else 1.0
+    best = ctx.cost_best if ctx.cost_best is not None else ctx.cost_now
+    return (
+        ctx.cost_now >= cost,
+        ctx.gain_now < best * efficiency - batt.cycle_cost,
+        ctx.cost_now / efficiency + batt.cycle_cost < best,
+    )
+
+
+def _wanted(batt: BatteryInput, state: BatteryState, ctx: BatteryContext) -> tuple[float, str, bool]:
+    """The power the rules ask for (signed W), why, and whether it comes first."""
+    soc = batt.soc
+    below = soc < batt.reserve_soc
+    if soc >= batt.reserve_soc:
+        state.restoring = False
+    elif soc < batt.reserve_soc - RESTORE_HYSTERESIS_SOC or soc <= batt.floor_soc:
+        state.restoring = True
+    if soc <= batt.reserve_soc:
+        state.at_reserve = True
+    elif soc >= batt.reserve_soc + RESUME_HYSTERESIS_SOC:
+        state.at_reserve = False
+    if soc <= batt.floor_soc:
+        state.at_floor = True
+    elif soc >= batt.floor_soc + RESUME_HYSTERESIS_SOC:
+        state.at_floor = False
+
+    if batt.offpeak_floor_soc is not None:
+        if soc <= batt.offpeak_floor_soc:
+            state.at_keep = True
+        elif soc >= batt.offpeak_floor_soc + RESUME_HYSTERESIS_SOC:
+            state.at_keep = False
+    else:
+        state.at_keep = False
+
+    # What the house draws beyond the sun, with the appliances the battery
+    # may feed: the most it ever discharges.
+    deficit = max(0.0, ctx.feedable_w - ctx.surplus_w)
+    state.deficits.append(deficit)
+    mode = batt.mode
+    worth_discharge, worth_solar, worth_grid = _worth(batt, ctx)
+    # The cheap-period charge of `off_peak` is the one charge that is a
+    # calculation; `forced` and a one-off charge are asked for as they are.
+    unworthy_grid = (
+        mode == MODE_OFF_PEAK and ctx.off_peak and not batt.charge_once and not worth_grid
+    )
+    entitled = not unworthy_grid and (
+        batt.charge_once or mode == MODE_FORCED or (mode == MODE_OFF_PEAK and ctx.off_peak)
+    )
+    boost = ctx.boost_w > 0 and soc > max(
+        batt.reserve_soc, batt.boost_floor_soc if batt.boost_floor_soc is not None else 0.0
+    )
+    restore_now = state.restoring and (ctx.off_peak or not ctx.dual_tariff)
+    can_charge = soc < batt.full_soc
+    limit = batt.full_soc if batt.grid_soc_limit is None else min(batt.full_soc, batt.grid_soc_limit)
+    # A one-off charge is asked for on purpose: it charges past the room
+    # left for the sun.
+    grid_charge = can_charge and (
+        restore_now or (entitled and (batt.charge_once or soc < limit))
+    )
+
+    # ---- a peak: the reserve is there for it --------------------------------
+    peak = 0.0
+    if ctx.peak_need_w > 0 and not state.at_floor:
+        peak = min(ctx.peak_need_w, deficit, batt.max_discharge_w)
+
+    # ---- charging -----------------------------------------------------------
+    solar_room = ctx.surplus_w - (0.0 if below else ctx.ahead_w)
+    charge = 0.0
+    # Not while the house is over the limit: charging would add to the peak.
+    if can_charge and ctx.peak_need_w <= 0:
+        if grid_charge:
+            if ctx.ceiling_w is None:
+                charge = batt.max_charge_w
+            else:
+                # Its room under the limit, but no more than is free right
+                # now plus a step: the appliances it comes before are cut on
+                # a plan that takes a minute or so (see GRID_RAMP_W).
+                free_now = ctx.surplus_w + ctx.ceiling_w - ctx.ahead_w - ctx.after_w
+                charge = min(solar_room + ctx.ceiling_w, max(free_now, 0.0) + GRID_RAMP_W)
+        elif not worth_solar and not below:
+            # Exporting it pays more than storing it will save.
+            charge = 0.0
+        else:
+            charge = solar_room
+            if mode == MODE_PARTIAL_SOLAR and batt.min_w > 0 and (
+                solar_room >= max(batt.partial_min_excess_w, MIN_POWER_W)
+            ):
+                # Start on part of the minimum; the rest comes from the grid.
+                charge = max(charge, batt.min_w)
+        charge = _quantise(min(max(charge, 0.0), batt.max_charge_w), batt.step_w)
+        if charge < max(batt.min_w, MIN_POWER_W):
+            charge = 0.0
+    if charge > 0:
+        if restore_now:
+            return charge, REASON_RESTORING, True
+        if grid_charge:
+            reason = REASON_CHARGING_ONCE if batt.charge_once else REASON_CHARGING_GRID
+            return charge, reason, below
+        return charge, REASON_CHARGING_SOLAR, below
+
+    # ---- discharging --------------------------------------------------------
+    # Not while the mode is charging it from the grid: what it gave the house
+    # now it would buy back a moment later.
+    house, held_back = 0.0, None
+    if boost:
+        # Asked for by hand: no weighing, and the car's draw is covered too.
+        house = min(deficit + ctx.boost_w, batt.max_discharge_w)
+    elif not state.at_reserve and not entitled and not restore_now and deficit >= MIN_POWER_W:
+        if not worth_discharge:
+            held_back = REASON_DISCHARGE_NOT_WORTH
+        elif ctx.off_peak and state.at_keep:
+            held_back = REASON_KEPT_FOR_PEAK
+        elif batt.min_discharge_w > 0 and (
+            sum(state.deficits) / len(state.deficits)
+            < batt.min_discharge_w * (0.5 if (state.power_w or 0.0) < 0 else 1.0)
+        ):
+            # Too small to be worth running for.
+            held_back = REASON_IDLE
+        else:
+            house = min(deficit, batt.max_discharge_w)
+    discharge = _quantise(max(peak, house), batt.step_w)
+    if discharge >= MIN_POWER_W:
+        if peak >= house:
+            return -discharge, REASON_PEAK, False
+        return -discharge, (REASON_BOOST if boost else REASON_DISCHARGING), False
+
+    # ---- nothing to do: say why ---------------------------------------------
+    if not can_charge:
+        return 0.0, REASON_FULL, False
+    if entitled and not batt.charge_once and soc >= limit:
+        return 0.0, REASON_ROOM_FOR_SUN, False
+    if state.restoring and not restore_now:
+        return 0.0, REASON_RESERVE_WAIT, True
+    if held_back is not None:
+        return 0.0, held_back, below
+    if state.at_reserve and deficit >= MIN_POWER_W:
+        return 0.0, REASON_AT_RESERVE, below
+    if (unworthy_grid or (not worth_solar and not below)) and solar_room >= MIN_POWER_W:
+        return 0.0, REASON_CHARGE_NOT_WORTH, below
+    if unworthy_grid:
+        return 0.0, REASON_CHARGE_NOT_WORTH, below
+    return 0.0, REASON_IDLE, below
+
+
+def _gate(batt: BatteryInput, state: BatteryState, target: float, reason: str,
+          now: datetime) -> tuple[float, bool, str]:
+    """The setpoint in force after the write rules, and whether to write it."""
+    # Too soon to turn round: it stays at 0 W until it has not charged (or
+    # discharged) for DIRECTION_SECONDS. Counted from the last cycle it did,
+    # not from the last write, so a passing cloud cannot flip it back and
+    # forth.
+    sign = _sign(target)
+    if sign and state.last_sign and sign != state.last_sign and reason != REASON_PEAK and (
+        state.active_at is not None
+        and now - state.active_at < timedelta(seconds=DIRECTION_SECONDS)
+    ):
+        target, reason = 0.0, REASON_SWITCH_DELAY
+    else:
+        target = _smooth(batt, state, target, reason)
+    previous = state.power_w
+    if previous is None:
+        return target, True, reason
+    if target == previous:
+        due = state.written_at is None or (
+            now - state.written_at >= timedelta(seconds=REWRITE_SECONDS)
+        )
+        return target, due, reason
+    urgent = (
+        target == 0.0 or previous == 0.0 or _sign(target) != _sign(previous)
+        or reason in (REASON_PEAK, REASON_HELD)
+    )
+    if not urgent:
+        if abs(target - previous) < max(WRITE_DEADBAND_W, WRITE_DEADBAND_SHARE * abs(previous)):
+            return previous, False, reason
+        # Up at most once per WRITE_UP_SECONDS; down at once.
+        if abs(target) > abs(previous) and state.written_at is not None and (
+            now - state.written_at < timedelta(seconds=WRITE_UP_SECONDS)
+        ):
+            return previous, False, reason
+    return target, True, reason
+
+
+def decide(batt: BatteryInput, state: BatteryState, ctx: BatteryContext,
+           now: datetime) -> BatteryDecision:
+    """Decide the battery's power for this cycle. Mutates ``state``.
+
+    Call :func:`readings` first, with the same ``state``: the claim handed to
+    the appliances rests on what the battery was last seen to take.
+    """
+    if batt.mode == MODE_UNMANAGED:
+        # Left alone: what it takes counts as house load, and nothing is
+        # written. What EMS would do is still worked out, on a copy, so the
+        # status can show it before the battery is handed over.
+        decision = BatteryDecision(
+            batt.uid, REASON_UNMANAGED, batt.mode,
+            claim_w=state.seen_charge_w if state.seen_at is not None else 0.0,
+            first=True,
+        )
+        if batt.soc is not None:
+            shadow = decide(
+                replace(batt, mode=MODE_FULL_SOLAR),
+                replace(state, deficits=deque(state.deficits, maxlen=DEFICIT_CYCLES)),
+                ctx, now,
+            )
+            decision.would_w, decision.would_reason = shadow.power_w, shadow.reason
+        return decision
+
+    if ctx.hold:
+        target, reason, first = 0.0, REASON_HELD, False
+    elif not ctx.grid_known:
+        return BatteryDecision(
+            batt.uid, REASON_GRID_UNKNOWN, batt.mode, power_w=state.power_w,
+            claim_w=max(0.0, state.power_w or 0.0), first=True,
+        )
+    elif batt.soc is None:
+        # Nothing is known about it: what it was last told stands.
+        return BatteryDecision(
+            batt.uid, REASON_UNAVAILABLE, batt.mode, power_w=state.power_w,
+            claim_w=max(0.0, state.power_w or 0.0), first=True,
+        )
+    elif batt.charge_w is None or batt.discharge_w is None:
+        # What it does cannot be read: a new setpoint would rest on a guess,
+        # and the next one on the error of that. What it was told stands.
+        return BatteryDecision(
+            batt.uid, REASON_UNAVAILABLE, batt.mode, power_w=state.power_w,
+            claim_w=max(0.0, state.power_w or 0.0), first=True,
+        )
+    else:
+        target, reason, first = _wanted(batt, state, ctx)
+
+    if not batt.available:
+        # It cannot be written: what was last written stands.
+        return BatteryDecision(
+            batt.uid, REASON_UNAVAILABLE, batt.mode, power_w=state.power_w,
+            claim_w=max(0.0, state.power_w or 0.0), first=True,
+        )
+    power, write, reason = _gate(batt, state, target, reason, now)
+    if write:
+        state.power_w = power
+        state.written_at = now
+    if power:
+        state.last_sign = _sign(power)
+        state.active_at = now
+
+    claim = max(0.0, power)
+    if claim > 0 and state.seen_at is not None and state.seen_charge_w < claim - TAPER_MARGIN_W:
+        if state.under_since is None:
+            state.under_since = now
+        if now - state.under_since >= timedelta(seconds=TAPER_SECONDS):
+            # It takes less than it was offered (nearly full): hand the rest on.
+            claim = state.seen_charge_w + TAPER_MARGIN_W
+    else:
+        state.under_since = None
+    return BatteryDecision(
+        batt.uid, reason, batt.mode, power_w=power, write=write, claim_w=claim, first=first,
+    )
