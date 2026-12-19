@@ -97,6 +97,14 @@ SOLAR_START_W = 100.0
 # adding one: a refresh between two cycles (a trigger entity changed) does
 # not make the minute shorter.
 SURPLUS_SAMPLE_SECONDS = 8
+# A peak is answered once the need reaches this share of the battery's
+# discharge power, not before. The need is what the house is over, spread
+# over the rest of the quarter: left alone it grows as the quarter runs
+# out, and many a peak (an oven heating up) is gone before it gets there.
+# The other half of the battery's power is the margin for a house that
+# draws still more, and for the cycles it takes the battery to answer.
+# Once it answers it goes on until the need is gone.
+PEAK_WAIT_SHARE = 0.5
 # Charging from the grid takes what is free under the quarter-hour limit
 # now, plus at most this much (W): the appliances after the battery need a
 # minute or so to make room, and until they have, the house is over the
@@ -133,6 +141,7 @@ REASON_UNMANAGED = "unmanaged"              # EMS leaves it alone
 REASON_UNAVAILABLE = "unavailable"          # no state of charge, or it cannot be commanded
 REASON_HELD = "held"                        # EMS is not controlling: kept at 0 W
 REASON_PEAK = "peak"                        # discharging for the quarter-hour peak
+REASON_PEAK_WAIT = "peak_wait"              # over the limit, but it can still be made up later
 REASON_RESTORING = "restoring"              # charging from the grid up to the reserve
 REASON_RESERVE_WAIT = "reserve_wait"        # under the reserve, waiting for the cheap period
 REASON_CHARGING_SOLAR = "charging_solar"
@@ -150,7 +159,8 @@ REASON_KEPT_FOR_PEAK = "kept_for_peak"      # cheap period: kept for the dear on
 REASON_BOOST = "boost"                      # discharging for a one-off charge that asked for it
 REASON_GRID_UNKNOWN = "grid_unknown"        # no grid reading this cycle: what it was told stands
 REASONS = [
-    REASON_UNMANAGED, REASON_UNAVAILABLE, REASON_HELD, REASON_PEAK, REASON_RESTORING,
+    REASON_UNMANAGED, REASON_UNAVAILABLE, REASON_HELD, REASON_PEAK, REASON_PEAK_WAIT,
+    REASON_RESTORING,
     REASON_RESERVE_WAIT, REASON_CHARGING_SOLAR, REASON_CHARGING_GRID, REASON_CHARGING_ONCE,
     REASON_DISCHARGING, REASON_FULL, REASON_AT_RESERVE, REASON_ROOM_FOR_SUN, REASON_IDLE,
     REASON_SWITCH_DELAY, REASON_DISCHARGE_NOT_WORTH, REASON_CHARGE_NOT_WORTH,
@@ -339,6 +349,8 @@ class BatteryState:
     # How often in a row the setpoint was written again because the device
     # read back another one (see READBACK_SECONDS).
     readback_writes: int = 0
+    # Answering a peak: it goes on until the need is gone (see PEAK_WAIT_SHARE).
+    peaking: bool = False
 
     def to_dict(self) -> dict:
         return {
@@ -503,7 +515,8 @@ def _sign(value: float | None) -> int:
 # Reasons whose setpoint is not smoothed: they are not following the sun or
 # the house, but stop or answer something that cannot wait.
 _IMMEDIATE = {
-    REASON_HELD, REASON_PEAK, REASON_FULL, REASON_AT_RESERVE, REASON_ROOM_FOR_SUN,
+    REASON_HELD, REASON_PEAK, REASON_PEAK_WAIT, REASON_FULL, REASON_AT_RESERVE,
+    REASON_ROOM_FOR_SUN,
     REASON_RESERVE_WAIT, REASON_SWITCH_DELAY, REASON_DISCHARGE_NOT_WORTH,
     REASON_CHARGE_NOT_WORTH, REASON_KEPT_FOR_PEAK,
 }
@@ -610,9 +623,16 @@ def _wanted(batt: BatteryInput, state: BatteryState, ctx: BatteryContext,
     )
 
     # ---- a peak: the reserve is there for it --------------------------------
-    peak = 0.0
-    if ctx.peak_need_w > 0 and not state.at_floor:
-        peak = min(ctx.peak_need_w, deficit, batt.max_discharge_w)
+    peak, peak_waits = 0.0, False
+    if ctx.peak_need_w <= 0:
+        state.peaking = False
+    elif not state.at_floor:
+        if state.peaking or ctx.peak_need_w >= PEAK_WAIT_SHARE * batt.max_discharge_w:
+            state.peaking = True
+            peak = min(ctx.peak_need_w, deficit, batt.max_discharge_w)
+        else:
+            # It can still be made up later, if it is still there then.
+            peak_waits = True
 
     # ---- charging -----------------------------------------------------------
     solar_room = ctx.surplus_w - (0.0 if below else ctx.ahead_w)
@@ -688,6 +708,8 @@ def _wanted(batt: BatteryInput, state: BatteryState, ctx: BatteryContext,
         return -discharge, (REASON_BOOST if boost else REASON_DISCHARGING), False
 
     # ---- nothing to do: say why ---------------------------------------------
+    if peak_waits:
+        return 0.0, REASON_PEAK_WAIT, below
     if not can_charge:
         return 0.0, REASON_FULL, False
     if entitled and not batt.charge_once and soc >= limit:

@@ -1228,7 +1228,11 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         # (the meter is then under the limit, so nothing is announced).
         helping = need_w > 0 and (decision.power_w or 0.0) < 0
         covers = helping and battery.covers_peak(decision.power_w, need_w, batt.step_w)
-        if covers and decision.reason == battery.REASON_PEAK:
+        # Waiting with it is holding it too: the battery has the power to
+        # make it up later, which is why it waits.
+        if (covers and decision.reason == battery.REASON_PEAK) or (
+            decision.reason == battery.REASON_PEAK_WAIT
+        ):
             self._note_peak_action(now)
 
         usable = None

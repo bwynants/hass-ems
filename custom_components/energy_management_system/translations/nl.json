@@ -461,6 +461,7 @@
           "unavailable": "Niet beschikbaar",
           "held": "Gestopt – EMS stuurt niet aan",
           "peak": "Ontlaadt – kwartierpiek",
+          "peak_wait": "Wacht – de piek kan later nog opgevangen worden",
           "restoring": "Laadt – reserve herstellen",
           "reserve_wait": "Onder de reserve – wacht op daltarief",
           "charging_solar": "Laadt – zonne-overschot",

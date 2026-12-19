@@ -453,6 +453,8 @@ def set_demand(hass: HomeAssistant, average: float, power: float, month_max: flo
         )
 
 
+# The battery in the peak tests below gives 1800 W at most: the house is
+# 1 kW over, and a peak is answered from half the battery's power on.
 async def run_following(
     hass, freezer, calls, batt_calls, n: int, house: float, *, soc: float = 12.0,
     lag: bool = False,
@@ -481,7 +483,7 @@ async def test_below_the_reserve_the_battery_answers_a_house_peak(
     set_sources(hass, grid=5800.0, solar=0.0, house=5800.0)
     set_demand(hass, 3.0, 5.8, 5.0)
     set_battery(hass, soc=12.0)
-    coordinator = await setup(hass, make_entry(entry_data=DEMAND))
+    coordinator = await setup(hass, make_entry(entry_data=DEMAND, max_discharge_w=1800))
     await run_following(hass, freezer, calls, batt_calls, 3, 5800.0)   # now 10:10:00, 600 s in
 
     # About 1 kW: the demand side's figures are up to a cycle old.
@@ -509,7 +511,7 @@ async def test_a_peak_discharge_holds_while_the_power_sensor_lags_a_cycle(
     set_sources(hass, grid=5800.0, solar=0.0, house=5800.0)
     set_demand(hass, 3.0, 5.8, 5.0)
     set_battery(hass, soc=12.0)
-    coordinator = await setup(hass, make_entry(entry_data=DEMAND))
+    coordinator = await setup(hass, make_entry(entry_data=DEMAND, max_discharge_w=1800))
     await run_following(hass, freezer, calls, batt_calls, 8, 5800.0, lag=True)
 
     assert coordinator.battery_data["reason"] == "peak"
@@ -518,6 +520,24 @@ async def test_a_peak_discharge_holds_while_the_power_sensor_lags_a_cycle(
     # nothing in between.
     assert len(answers) >= 4 and all(power < 0 for power in answers), answers
     assert answers == sorted(answers), answers
+
+
+async def test_a_peak_the_battery_can_make_up_later_is_waited_for_and_held(
+    hass, freezer, calls, batt_calls
+):
+    """The house is 1 kW over and the battery can give 3.5 kW: it waits,
+    and nothing is announced meanwhile, as when it discharges for it."""
+    freezer.move_to(datetime(2026, 12, 14, 10, 9, 30, tzinfo=timezone.utc))
+    set_sources(hass, grid=5800.0, solar=0.0, house=5800.0)
+    set_demand(hass, 3.0, 5.8, 5.0)
+    set_battery(hass, soc=12.0)
+    coordinator = await setup(hass, make_entry(entry_data=DEMAND))
+    await run_cycles(hass, freezer, calls, 3)
+
+    assert coordinator.battery_data["reason"] == "peak_wait"
+    assert coordinator.battery_data["peak_need_w"] > 0
+    assert all(power == 0.0 for power in batt_calls.power)
+    assert coordinator.data["peak_action_until"] is not None
 
 
 async def test_a_grid_sensor_reading_zero_while_the_meter_is_gone_is_not_believed(
@@ -555,7 +575,7 @@ async def test_a_grid_sensor_reading_zero_while_the_meter_is_gone_is_not_believe
     assert all(power <= 0 for power in batt_calls.power)
 
 
-@pytest.mark.parametrize(("max_discharge_w", "held"), [(3500, True), (500, False)])
+@pytest.mark.parametrize(("max_discharge_w", "held"), [(1800, True), (500, False)])
 async def test_only_a_battery_that_covers_the_peak_holds_the_announcement(
     hass, freezer, calls, batt_calls, max_discharge_w, held
 ):
@@ -644,7 +664,7 @@ async def test_the_cycle_record_carries_the_battery_and_replays_it(
     set_sources(hass, grid=5800.0, solar=0.0, house=5800.0)
     set_demand(hass, 3.0, 5.8, 5.0)
     set_battery(hass, soc=12.0)
-    coordinator = await setup(hass, make_entry(entry_data=DEMAND))
+    coordinator = await setup(hass, make_entry(entry_data=DEMAND, max_discharge_w=1800))
     lines = _Lines()
     coordinator.cycle_recorder = lines
     await run_cycles(hass, freezer, calls, 3)
@@ -668,7 +688,7 @@ async def test_no_peak_discharge_while_an_appliance_can_still_be_cut(
     set_sources(hass, grid=5800.0, solar=0.0, house=4420.0, plug="on", plug_power=1380.0)
     set_demand(hass, 3.0, 5.8, 5.0)
     set_battery(hass, soc=12.0)
-    coordinator = await setup(hass, make_entry(plug_mode="forced", entry_data=DEMAND))
+    coordinator = await setup(hass, make_entry(plug_mode="forced", entry_data=DEMAND, max_discharge_w=1800))
 
     # The first cycle (run by the set-up): the plug still draws, so there is
     # no peak for the battery to answer.

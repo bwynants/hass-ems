@@ -461,6 +461,7 @@
           "unavailable": "Unavailable",
           "held": "Stopped – EMS is not controlling",
           "peak": "Discharging – quarter-hour peak",
+          "peak_wait": "Waiting – the peak can still be made up later",
           "restoring": "Charging – restoring the reserve",
           "reserve_wait": "Under the reserve – waiting for off-peak",
           "charging_solar": "Charging – solar surplus",

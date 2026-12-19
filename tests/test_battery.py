@@ -124,12 +124,49 @@ def test_discharge_is_capped_at_its_maximum():
 # ---- the peak --------------------------------------------------------------
 
 def test_goes_below_the_reserve_for_a_peak():
+    d, _ = run(batt(soc=12.0), ctx(-2600.0, peak_need_w=1800.0, dual_tariff=True))
+    assert (d.power_w, d.reason) == (-1800.0, battery.REASON_PEAK)
+
+
+def test_a_peak_that_can_still_be_made_up_later_is_waited_for():
+    """700 W over with a 3500 W battery: an oven heating up is often gone
+    before the quarter is. Nothing is charged meanwhile."""
     d, _ = run(batt(soc=12.0), ctx(-2600.0, peak_need_w=700.0, dual_tariff=True))
-    assert (d.power_w, d.reason) == (-700.0, battery.REASON_PEAK)
+    assert (d.power_w, d.reason) == (0.0, battery.REASON_PEAK_WAIT)
+    d, _ = run(batt(soc=12.0), ctx(900.0, peak_need_w=700.0))
+    assert d.power_w == 0.0
+
+
+def test_the_wait_ends_at_half_the_battery_s_power():
+    """The need is the excess spread over the rest of the quarter: left
+    alone it grows as the quarter runs out."""
+    half = battery.PEAK_WAIT_SHARE * 3500.0
+    d, _ = run(batt(soc=12.0), ctx(-2600.0, peak_need_w=half - 1.0))
+    assert d.reason == battery.REASON_PEAK_WAIT
+    d, _ = run(batt(soc=12.0), ctx(-2600.0, peak_need_w=half))
+    assert (d.power_w, d.reason) == (-half, battery.REASON_PEAK)
+    # A battery on an ordinary socket answers sooner: half of 800 W.
+    d, _ = run(batt(soc=12.0, max_discharge_w=800.0), ctx(-2600.0, peak_need_w=450.0))
+    assert (d.power_w, d.reason) == (-450.0, battery.REASON_PEAK)
+
+
+def test_once_it_answers_a_peak_it_goes_on_until_the_need_is_gone():
+    state = BatteryState()
+    run(batt(soc=12.0), ctx(-2600.0, peak_need_w=1800.0), state)
+    d, _ = run(batt(soc=12.0, discharge_w=1800.0), ctx(-2600.0, peak_need_w=900.0),
+               state, NOW + timedelta(seconds=10))
+    assert (d.power_w, d.reason) == (-900.0, battery.REASON_PEAK)
+    d, _ = run(batt(soc=12.0, discharge_w=900.0), ctx(-2600.0, peak_need_w=0.0),
+               state, NOW + timedelta(seconds=20))
+    assert d.power_w == 0.0
+    # The next one is waited for again.
+    d, _ = run(batt(soc=12.0), ctx(-2600.0, peak_need_w=900.0),
+               state, NOW + timedelta(seconds=30))
+    assert d.reason == battery.REASON_PEAK_WAIT
 
 
 def test_a_peak_discharge_never_exceeds_the_house():
-    d, _ = run(batt(soc=12.0), ctx(-400.0, peak_need_w=1500.0))
+    d, _ = run(batt(soc=12.0), ctx(-400.0, peak_need_w=2000.0))
     assert d.power_w == -400.0
 
 
@@ -141,9 +178,9 @@ def test_no_peak_discharge_at_the_floor():
 def test_a_peak_discharge_does_not_wait_to_change_direction():
     state = BatteryState()
     run(batt(soc=12.0), ctx(1000.0, dual_tariff=True), state)
-    d, _ = run(batt(soc=12.0), ctx(-2600.0, peak_need_w=700.0, dual_tariff=True),
+    d, _ = run(batt(soc=12.0), ctx(-2600.0, peak_need_w=1800.0, dual_tariff=True),
                state, NOW + timedelta(seconds=10))
-    assert d.power_w == -700.0
+    assert d.power_w == -1800.0
 
 
 def test_above_the_reserve_a_peak_is_covered_with_the_house():
@@ -664,9 +701,9 @@ def test_does_not_discharge_when_grid_power_is_cheaper_than_what_is_stored():
 
 
 def test_a_peak_is_answered_whatever_it_costs():
-    c = ctx(-2600.0, peak_need_w=700.0, cost_now=0.12, cost_best=0.40, gain_now=0.10)
+    c = ctx(-2600.0, peak_need_w=1800.0, cost_now=0.12, cost_best=0.40, gain_now=0.10)
     d, _ = run(priced(soc=12.0), c)
-    assert (d.power_w, d.reason) == (-700.0, battery.REASON_PEAK)
+    assert (d.power_w, d.reason) == (-1800.0, battery.REASON_PEAK)
 
 
 def test_does_not_store_the_sun_when_exporting_pays_more():
@@ -745,9 +782,9 @@ def test_in_the_dear_period_it_discharges_to_the_reserve_as_before():
 
 
 def test_what_is_kept_is_still_there_for_a_peak():
-    c = ctx(-2600.0, peak_need_w=700.0, off_peak=True, dual_tariff=True)
+    c = ctx(-2600.0, peak_need_w=1800.0, off_peak=True, dual_tariff=True)
     d, _ = run(batt(soc=50.0, offpeak_floor_soc=100.0), c)
-    assert (d.power_w, d.reason) == (-700.0, battery.REASON_PEAK)
+    assert (d.power_w, d.reason) == (-1800.0, battery.REASON_PEAK)
 
 
 # ---- a boost ---------------------------------------------------------------

@@ -223,6 +223,7 @@ The battery does not change how the appliances are treated: they are planned, th
 - **The appliances do not see the battery discharge.** What it gives is added back to the grid reading and to the quarter so far before the appliances are judged. A car charger gets no extra room because the battery is covering the house.
 - **Above the reserve** the battery covers the house anyway, so the meter ends the quarter lower than the appliances are planned for. That is extra margin.
 - **Below the reserve it steps in only when nothing is left to cut:** no managed appliance is drawing, and the house alone would end the quarter over the High limit. It then gives what is too much, down to the device's discharge floor, and never more than the house draws.
+- **It waits while it can still make it up.** What the house is over is spread over the rest of the quarter: that is the *need*. The battery answers once the need reaches half its discharge power (1,750 W for a 3,500 W battery), not before. A peak in the house (an oven heating up) is often gone before then, and the reserve is left alone. If it stays, the need grows as the quarter runs out and the battery answers in time, with the other half of its power as margin. Once it answers, it goes on until the need is gone. While it waits the status is *Waiting – the peak can still be made up later*, nothing is charged, and the announcements are held as when it discharges.
 - **The warnings stay on the real meter.** *Quarterly Demand High* comes on when the quarter is still heading over the limit with the battery discharging at its maximum, or empty.
 - **The announcement waits only while the battery covers the peak.** As with an appliance being cut, the *high* and *critical* announcements are held while the battery gives all that the house is over. A battery that is too small, at its maximum with the house still over, holds nothing back: the announcement goes out as without a battery, so someone can still switch something off.
 
@@ -301,6 +302,7 @@ The states of *Status*:
 | `reserve_wait` | Under the reserve, waiting for the cheap period |
 | `discharging` | Covering the house |
 | `peak` | Discharging for the quarter-hour peak |
+| `peak_wait` | The house is over what the quarter allows, but the battery can still make it up later: it waits. See [The quarter-hour peak](#the-quarter-hour-peak) |
 | `at_reserve` | The house draws more than the sun gives, and the reserve is kept |
 | `room_for_sun` | Grid charging stopped to leave room for the sun |
 | `full`, `idle` | |
