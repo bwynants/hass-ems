@@ -162,6 +162,8 @@ def _battery_call():
         active_at=T0 - timedelta(seconds=10), quarter=1996775, discharged_ws=12000.0,
     )
     state.deficits.extend([900.0, 950.0, 1000.0])
+    state.surpluses.extend([-900.0, -950.0])
+    state.surplus_at = T0 - timedelta(seconds=10)
     battery.readings(batt, state, T0)
     ctx = battery.BatteryContext(
         surplus_w=-1000.0, feedable_w=0.0, ceiling_w=3600.0, off_peak=False,
@@ -206,6 +208,9 @@ def test_the_battery_state_comes_back_with_its_times_and_history():
     assert restored.written_at == state.written_at
     assert list(restored.deficits) == list(state.deficits)
     assert restored.deficits.maxlen == battery.DEFICIT_CYCLES
+    assert list(restored.surpluses) == list(state.surpluses)
+    assert restored.surpluses.maxlen == battery.SURPLUS_CYCLES
+    assert restored.surplus_at == state.surplus_at
 
 
 def test_a_record_without_a_battery_replays_none_for_it():

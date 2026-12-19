@@ -258,8 +258,10 @@ def restore_battery(record: dict):
         return None
     raw = dict(entry.get("state") or {})
     deficits = raw.pop("deficits", [])
+    surpluses = raw.pop("surpluses", [])
     state = _load(_battery.BatteryState, raw)
     state.deficits = deque(deficits, maxlen=_battery.DEFICIT_CYCLES)
+    state.surpluses = deque(surpluses, maxlen=_battery.SURPLUS_CYCLES)
     return (
         _load(_battery.BatteryInput, entry["input"]),
         state,

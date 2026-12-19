@@ -114,6 +114,7 @@ Above the reserve the battery charges according to its mode:
 | `forced` (*Always from the grid*) | From the grid whenever there is room under the quarter-hour limit |
 | `unmanaged` | EMS does not drive the battery |
 
+- **On the minute's surplus, not the one of a moment.** On the sun the battery charges what the surplus has averaged over the last minute. It starts once that average reaches 100 W and stops when it falls under 50 W. A kettle switched on for ten seconds lowers the charge a little instead of stopping it, and a surplus of a few tens of watts does not start it. Every start and stop is a write to the device. For that minute the battery may take a little from the grid, or leave a little of the sun to the grid.
 - **The sun is shared by priority.** Appliances with a lower priority number take the surplus first; the battery takes what they leave, up to its maximum charge power; appliances after it get the rest. A full battery takes nothing.
 - **Charging from the grid stays under the quarter-hour limit**, and takes the room the appliances ahead of the battery leave.
 - **[Charge once](modes.md#charge-once)** works for the battery too: one charge from the grid, now or in the next cheap period.
@@ -196,7 +197,7 @@ See [Peak protection](peak-protection.md) for the limits.
 
 - **It moves half way.** A setpoint that follows the sun or the house moves half the way to what is wanted at each write; a step under 300 W is taken whole. The battery's own meter is read less often than the grid meter, and without this a reading that lags would make the battery swing between nothing and full power.
 - **Down at once, up at most every 20 seconds.** Less power is written in the next cycle; more power waits until 20 seconds after the last write.
-- **Small changes are not written:** under 50 W, or 3 % of the setpoint when that is more. Going to 0 W, a peak discharge and a stop because EMS is not controlling are written at once.
+- **Small changes are not written:** while charging under 100 W, while discharging under 50 W, or 3 % of the setpoint when that is more. A discharge keeps the narrow band because what it gives too much goes out to the grid at the export price. Going to 0 W, a peak discharge and a stop because EMS is not controlling are written at once.
 - **Between charging and discharging it is at 0 W for 60 seconds**, counted from the last moment it charged (or discharged). A passing cloud therefore makes it change direction at most once a minute. A peak discharge does not wait.
 - **While its power cannot be read**, nothing new is written: what it was last told stands.
 - It is written again every 5 minutes, changed or not.

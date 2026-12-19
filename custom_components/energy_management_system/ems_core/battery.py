@@ -53,8 +53,12 @@ RESTORE_HYSTERESIS_SOC = 3.0
 RESUME_HYSTERESIS_SOC = 2.0
 # A setpoint is written only when it differs this much from the one in
 # force: WRITE_DEADBAND_W, or WRITE_DEADBAND_SHARE of it when that is more.
-# Going to zero and a peak discharge are always written.
+# Going to zero and a peak discharge are always written. While charging
+# the band is CHARGE_DEADBAND_W: each write is a write to the device, and
+# 100 W either way of the sun costs next to nothing. A discharge keeps the
+# narrow band: what it gives too much goes out to the grid at export price.
 WRITE_DEADBAND_W = 50.0
+CHARGE_DEADBAND_W = 100.0
 WRITE_DEADBAND_SHARE = 0.03
 # A setpoint that follows the sun or the house goes up at most once per this
 # many seconds; it comes down every cycle. Fewer writes, and a battery that
@@ -82,6 +86,17 @@ FOLLOW_TOLERANCE_SHARE = 0.15
 # minimum discharge power over this many cycles; once discharging, down to
 # half of it. At a few tens of watts a battery mostly feeds its own losses.
 DEFICIT_CYCLES = 6
+# Charging on the sun follows the surplus averaged over this many cycles,
+# not the one of a single cycle: a kettle switched on for ten seconds, or a
+# cloud, does not stop it, and the start of a few tens of watts does not
+# start it. It starts once that average reaches SOLAR_START_W and stops when
+# it falls under half of it. Each start and stop is a write to the device.
+SURPLUS_CYCLES = 6
+SOLAR_START_W = 100.0
+# A decision this soon (s) after the last sample replaces it instead of
+# adding one: a refresh between two cycles (a trigger entity changed) does
+# not make the minute shorter.
+SURPLUS_SAMPLE_SECONDS = 8
 # Charging from the grid takes what is free under the quarter-hour limit
 # now, plus at most this much (W): the appliances after the battery need a
 # minute or so to make room, and until they have, the house is over the
@@ -298,6 +313,9 @@ class BatteryState:
     at_keep: bool = False
     # The last deficits (W), for the minimum discharge power.
     deficits: deque = field(default_factory=lambda: deque(maxlen=DEFICIT_CYCLES))
+    # The last surpluses (W) it could charge on, for charging on the sun.
+    surpluses: deque = field(default_factory=lambda: deque(maxlen=SURPLUS_CYCLES))
+    surplus_at: datetime | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -516,7 +534,8 @@ def _worth(batt: BatteryInput, ctx: BatteryContext) -> tuple[bool, bool, bool]:
     )
 
 
-def _wanted(batt: BatteryInput, state: BatteryState, ctx: BatteryContext) -> tuple[float, str, bool]:
+def _wanted(batt: BatteryInput, state: BatteryState, ctx: BatteryContext,
+            now: datetime) -> tuple[float, str, bool]:
     """The power the rules ask for (signed W), why, and whether it comes first."""
     soc = batt.soc
     below = soc < batt.reserve_soc
@@ -574,6 +593,13 @@ def _wanted(batt: BatteryInput, state: BatteryState, ctx: BatteryContext) -> tup
 
     # ---- charging -----------------------------------------------------------
     solar_room = ctx.surplus_w - (0.0 if below else ctx.ahead_w)
+    if state.surpluses and state.surplus_at is not None and (
+        now - state.surplus_at < timedelta(seconds=SURPLUS_SAMPLE_SECONDS)
+    ):
+        state.surpluses[-1] = solar_room
+    else:
+        state.surpluses.append(solar_room)
+        state.surplus_at = now
     charge = 0.0
     # Not while the house is over the limit: charging would add to the peak.
     if can_charge and ctx.peak_need_w <= 0:
@@ -590,9 +616,14 @@ def _wanted(batt: BatteryInput, state: BatteryState, ctx: BatteryContext) -> tup
             # Exporting it pays more than storing it will save.
             charge = 0.0
         else:
-            charge = solar_room
+            # On the minute's average (see SURPLUS_CYCLES): started at
+            # SOLAR_START_W, kept down to half of it.
+            room = sum(state.surpluses) / len(state.surpluses)
+            charging = (state.power_w or 0.0) > 0
+            if room >= (SOLAR_START_W / 2 if charging else SOLAR_START_W):
+                charge = room
             if mode == MODE_PARTIAL_SOLAR and batt.min_w > 0 and (
-                solar_room >= max(batt.partial_min_excess_w, MIN_POWER_W)
+                room >= max(batt.partial_min_excess_w, MIN_POWER_W)
             ):
                 # Start on part of the minimum; the rest comes from the grid.
                 charge = max(charge, batt.min_w)
@@ -679,7 +710,8 @@ def _gate(batt: BatteryInput, state: BatteryState, target: float, reason: str,
         or reason in (REASON_PEAK, REASON_HELD)
     )
     if not urgent:
-        if abs(target - previous) < max(WRITE_DEADBAND_W, WRITE_DEADBAND_SHARE * abs(previous)):
+        band = CHARGE_DEADBAND_W if target > 0 else WRITE_DEADBAND_W
+        if abs(target - previous) < max(band, WRITE_DEADBAND_SHARE * abs(previous)):
             return previous, False, reason
         # Up at most once per WRITE_UP_SECONDS; down at once.
         if abs(target) > abs(previous) and state.written_at is not None and (
@@ -708,7 +740,11 @@ def decide(batt: BatteryInput, state: BatteryState, ctx: BatteryContext,
         if batt.soc is not None:
             shadow = decide(
                 replace(batt, mode=MODE_FULL_SOLAR),
-                replace(state, deficits=deque(state.deficits, maxlen=DEFICIT_CYCLES)),
+                replace(
+                    state,
+                    deficits=deque(state.deficits, maxlen=DEFICIT_CYCLES),
+                    surpluses=deque(state.surpluses, maxlen=SURPLUS_CYCLES),
+                ),
                 ctx, now,
             )
             decision.would_w, decision.would_reason = shadow.power_w, shadow.reason
@@ -735,7 +771,7 @@ def decide(batt: BatteryInput, state: BatteryState, ctx: BatteryContext,
             claim_w=max(0.0, state.power_w or 0.0), first=True,
         )
     else:
-        target, reason, first = _wanted(batt, state, ctx)
+        target, reason, first = _wanted(batt, state, ctx, now)
 
     if not batt.available:
         # It cannot be written: what was last written stands.

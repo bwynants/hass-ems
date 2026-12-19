@@ -265,26 +265,87 @@ def test_a_small_change_is_not_written():
     run(batt(), ctx(1800.0), state)
     d, _ = run(batt(), ctx(1830.0), state, NOW + timedelta(seconds=10))
     assert (d.power_w, d.write) == (1800.0, False)
-    d, _ = run(batt(), ctx(1900.0), state, NOW + timedelta(seconds=20))
-    assert (d.power_w, d.write) == (1900.0, True)
+    # It follows the average of the last cycles: (1800 + 1830 + 2100) / 3.
+    d, _ = run(batt(), ctx(2100.0), state, NOW + timedelta(seconds=20))
+    assert (d.power_w, d.write) == (1910.0, True)
 
 
 def test_going_to_zero_is_always_written():
     state = BatteryState()
-    run(batt(), ctx(40.0), state)
-    d, _ = run(batt(), ctx(0.0), state, NOW + timedelta(seconds=10))
+    run(batt(), ctx(400.0), state)
+    d, _ = run(batt(), ctx(-1000.0), state, NOW + timedelta(seconds=10))
     assert (d.power_w, d.write) == (0.0, True)
 
 
 def test_changing_direction_stops_first():
     state = BatteryState()
-    run(batt(), ctx(1800.0), state)
-    d, _ = run(batt(), ctx(-900.0), state, NOW + timedelta(seconds=10))
-    assert (d.power_w, d.write) == (0.0, True)
-    d, _ = run(batt(), ctx(-900.0), state, NOW + timedelta(seconds=20))
+    for i in range(battery.SURPLUS_CYCLES):
+        run(batt(), ctx(1800.0), state, NOW + timedelta(seconds=10 * i))
+    t = NOW + timedelta(seconds=10 * battery.SURPLUS_CYCLES)
+    # The sun is gone: the charge winds down on the average, then stops.
+    powers = []
+    for i in range(battery.SURPLUS_CYCLES):
+        d, _ = run(batt(), ctx(-900.0), state, t + timedelta(seconds=10 * i))
+        powers.append(d.power_w)
+    assert powers == sorted(powers, reverse=True) and powers[-1] == 0.0
+    stopped = t + timedelta(seconds=10 * powers.index(0.0))
+    d, _ = run(batt(), ctx(-900.0), state, stopped + timedelta(seconds=10))
     assert (d.power_w, d.reason) == (0.0, battery.REASON_SWITCH_DELAY)
-    d, _ = run(batt(), ctx(-900.0), state, NOW + timedelta(seconds=80))
+    d, _ = run(batt(), ctx(-900.0), state, stopped + timedelta(seconds=battery.DIRECTION_SECONDS + 10))
     assert d.power_w < 0
+
+
+def test_a_few_tens_of_watts_do_not_start_it():
+    state = BatteryState()
+    for i in range(10):
+        d, _ = run(batt(), ctx(80.0), state, NOW + timedelta(seconds=10 * i))
+        assert d.power_w == 0.0
+    d, _ = run(batt(), ctx(400.0), state, NOW + timedelta(seconds=100))
+    # (5 x 80 + 400) / 6
+    assert (d.power_w, d.reason) == (pytest.approx(133.0, abs=1), battery.REASON_CHARGING_SOLAR)
+
+
+def test_one_cycle_of_import_does_not_stop_it():
+    """A kettle for ten seconds: the charge dips, it does not stop and start."""
+    state = BatteryState()
+    for i in range(battery.SURPLUS_CYCLES):
+        run(batt(), ctx(400.0), state, NOW + timedelta(seconds=10 * i))
+    t = NOW + timedelta(seconds=10 * battery.SURPLUS_CYCLES)
+    d, _ = run(batt(), ctx(-1200.0), state, t)
+    assert d.power_w > 0 and d.reason == battery.REASON_CHARGING_SOLAR
+    d, _ = run(batt(), ctx(400.0), state, t + timedelta(seconds=10))
+    assert d.power_w > 0
+
+
+def test_a_refresh_between_two_cycles_does_not_shorten_the_minute():
+    """A trigger entity changing calls the battery again a few seconds after
+    a cycle: that call replaces the cycle's sample instead of adding one."""
+    state = BatteryState()
+    for i in range(battery.SURPLUS_CYCLES):
+        run(batt(), ctx(400.0), state, NOW + timedelta(seconds=10 * i))
+        run(batt(), ctx(400.0), state, NOW + timedelta(seconds=10 * i + 3))
+    assert len(state.surpluses) == battery.SURPLUS_CYCLES
+    t = NOW + timedelta(seconds=10 * battery.SURPLUS_CYCLES)
+    run(batt(), ctx(-1000.0), state, t)
+    d, _ = run(batt(), ctx(400.0), state, t + timedelta(seconds=3))
+    # The -1000 W of the cycle was replaced: the minute is all 400 W again.
+    assert list(state.surpluses) == [400.0] * battery.SURPLUS_CYCLES
+    assert d.power_w > 0
+
+
+def test_it_stops_when_the_average_falls_under_half_the_start():
+    state = BatteryState()
+    for i in range(battery.SURPLUS_CYCLES):
+        run(batt(), ctx(120.0), state, NOW + timedelta(seconds=10 * i))
+    t = NOW + timedelta(seconds=10 * battery.SURPLUS_CYCLES)
+    for i in range(battery.SURPLUS_CYCLES):
+        d, _ = run(batt(), ctx(60.0), state, t + timedelta(seconds=10 * i))
+    # 60 W is above half of SOLAR_START_W: it keeps charging (on what was
+    # last written, the steps down being under the write deadband).
+    assert 0 < d.power_w <= 120.0 and d.reason == battery.REASON_CHARGING_SOLAR
+    for i in range(battery.SURPLUS_CYCLES):
+        d, _ = run(batt(), ctx(30.0), state, t + timedelta(seconds=60 + 10 * i))
+    assert d.power_w == 0.0
 
 
 def test_a_passing_cloud_does_not_flip_it_back_and_forth():

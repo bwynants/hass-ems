@@ -891,6 +891,11 @@ async def test_a_boost_lets_the_battery_discharge_for_the_car_until_its_level(
 
     # Down to the boost level: the charge goes on, without the battery.
     set_battery(hass, soc=40.0, discharge=1680.0)
+    await run_cycles(hass, freezer, calls, 1)
+    # The battery gives the house's 300 W again; the car's 1380 W come
+    # from the grid.
+    set_sources(hass, grid=1380.0, solar=0.0, house=300.0, plug="on", plug_power=1380.0)
+    set_battery(hass, soc=40.0, discharge=300.0)
     await run_cycles(hass, freezer, calls, 8)
     assert hass.states.get(once).state == "now"
     assert coordinator.battery_data["boost"] is False
