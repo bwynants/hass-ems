@@ -576,7 +576,7 @@
         "name": "Discharge in the off-peak period",
         "state": {
           "always": "Always",
-          "smart": "Only what the sun puts back",
+          "smart": "Smart",
           "never": "Never"
         }
       }
@@ -595,7 +595,7 @@
         "name": "Peak reserve"
       },
       "battery_boost_soc": {
-        "name": "Boost down to"
+        "name": "Boost: discharge down to"
       }
     }
   },

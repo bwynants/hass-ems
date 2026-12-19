@@ -160,10 +160,10 @@ The *Discharge in the off-peak period* select says what the battery does for the
 | Choice | In the off-peak period |
 |---|---|
 | **Always** (default) | Discharges for the house down to the reserve, as in the peak period |
-| **Only what the sun puts back** | Discharges only what tomorrow's sun is expected to refill; the rest is kept for the peak period |
+| **Smart** | Discharges only what tomorrow's sun is expected to refill; the rest is kept for the peak period |
 | **Never** | Keeps everything for the peak period |
 
-- **"Only what the sun puts back"** uses the [solar forecast](#the-solar-forecast): the battery discharges down to `charge limit − expected sun ÷ capacity × 100`, the same figure as [Leave room for the sun](#leave-room-for-the-sun). That sun would otherwise be exported. With no forecast, or no capacity configured, it keeps everything.
+- **"Smart"** uses the [solar forecast](#the-solar-forecast): the battery discharges down to `charge limit − expected sun ÷ capacity × 100`, the same figure as [Leave room for the sun](#leave-room-for-the-sun). That sun would otherwise be exported. With no forecast, or no capacity configured, it keeps everything.
 - **In the peak period nothing changes**, and a quarter-hour peak is always answered.
 - The status reads *Kept for the peak period*; the `offpeak_floor` attribute is the level it keeps.
 - It does not know when the next peak period starts or what the house will need in it: it only looks at whether the sun will refill what is discharged.
@@ -175,7 +175,7 @@ The *Discharge in the off-peak period* select says what the battery does for the
 - **The battery covers the charger's draw with the house's**, up to its maximum discharge power.
 - **The charger sees what the battery gives**, so it charges faster than the quarter-hour limit alone allows: with 3.5 kW from the battery under a limit of 3.6 kW, up to about 7 kW. The limit on the meter itself still holds.
 - **It is not weighed** against what a stored kWh costs, and ignores what is kept for the peak period: you asked for it.
-- **It stops at *Boost down to*** (a number on the battery; default the peak reserve). It never goes under the reserve, whatever is set. The charge then goes on from the grid: the select reads *Now*.
+- **It stops at *Boost: discharge down to*** (a number on the battery; default the peak reserve). It never goes under the reserve, whatever is set. The charge then goes on from the grid: the select reads *Now*.
 - **It ends with the charge:** the car is full or unplugged, another car is plugged in, the time limit passes (*Charge once for at most*), or you choose another mode. See [Charge once](modes.md#charge-once).
 - While a boost runs, every appliance sees what the battery gives, not only the one that asked.
 - The status reads *Discharging – boost for a one-off charge*.
@@ -248,7 +248,7 @@ On the battery's own device:
 | **Charge once for at most** | Number (h) | Default 8; 0 = no limit |
 | **Leave room for the sun** | Select | `off` or `on`. Hidden in a mode that does not charge from the grid |
 | **Discharge in the off-peak period** | Select | `always`, `smart` or `never`. See [The off-peak period](#the-off-peak-period) |
-| **Boost down to** | Number (%) | How far a [boost](#a-boost-the-battery-for-the-car-once) may take the battery; never under the reserve |
+| **Boost: discharge down to** | Number (%) | How far a [boost](#a-boost-the-battery-for-the-car-once) may take the battery; never under the reserve |
 | **Expected sun for the battery** | Sensor (kWh) | Attributes: `status` (`ok`, `no_forecast`, `learning`), `full_at` (the hour in which the battery is expected to be full), `room_kwh`, `grid_charge_until`, `active`, `share`, `share_learned`, `hours` |
 
 The states of *Status*:

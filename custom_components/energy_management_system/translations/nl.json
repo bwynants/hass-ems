@@ -535,7 +535,7 @@
       "charge_once": {
         "name": "Eenmalig laden",
         "state": {
-          "off": "Volgens modus",
+          "off": "Uit",
           "now": "Nu",
           "now_battery": "Nu, met batterij",
           "next_off_peak": "Bij daltarief"
@@ -576,7 +576,7 @@
         "name": "Ontladen in daltarief",
         "state": {
           "always": "Altijd",
-          "smart": "Alleen wat de zon aanvult",
+          "smart": "Slim",
           "never": "Nooit"
         }
       }
@@ -595,7 +595,7 @@
         "name": "Piekreserve"
       },
       "battery_boost_soc": {
-        "name": "Boost tot"
+        "name": "Boost: ontladen tot"
       }
     }
   },
