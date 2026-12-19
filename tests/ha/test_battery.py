@@ -453,6 +453,23 @@ def set_demand(hass: HomeAssistant, average: float, power: float, month_max: flo
         )
 
 
+async def run_following(
+    hass, freezer, calls, batt_calls, n: int, house: float, *, soc: float = 12.0,
+    lag: bool = False,
+) -> None:
+    """``n`` cycles of a house drawing ``house`` W in which the battery gives
+    what it was last told: the meter reads that much lower, and so does its
+    own sensor, unless that ``lag``s a cycle behind."""
+    before = 0.0
+    for _ in range(n):
+        given = max(0.0, -batt_calls.power[-1]) if batt_calls.power else 0.0
+        set_sources(hass, grid=house - given, solar=0.0, house=house)
+        set_demand(hass, 3.0, (house - given) / 1000.0, 5.0)
+        set_battery(hass, soc=soc, discharge=before if lag else given)
+        before = given
+        await run_cycles(hass, freezer, calls, 1)
+
+
 async def test_below_the_reserve_the_battery_answers_a_house_peak(
     hass, freezer, calls, batt_calls
 ):
@@ -465,7 +482,7 @@ async def test_below_the_reserve_the_battery_answers_a_house_peak(
     set_demand(hass, 3.0, 5.8, 5.0)
     set_battery(hass, soc=12.0)
     coordinator = await setup(hass, make_entry(entry_data=DEMAND))
-    await run_cycles(hass, freezer, calls, 3)          # now 10:10:00, 600 s in
+    await run_following(hass, freezer, calls, batt_calls, 3, 5800.0)   # now 10:10:00, 600 s in
 
     # About 1 kW: the demand side's figures are up to a cycle old.
     assert -1200.0 <= batt_calls.power[-1] <= -950.0
@@ -479,6 +496,28 @@ async def test_below_the_reserve_the_battery_answers_a_house_peak(
     await run_cycles(hass, freezer, calls, 1)
     assert -1100.0 <= batt_calls.power[-1] <= -700.0
     assert coordinator.battery_data["reason"] == "peak"
+
+
+async def test_a_peak_discharge_holds_while_the_power_sensor_lags_a_cycle(
+    hass, freezer, calls, batt_calls
+):
+    """Seen on a Solarbank read over Modbus every 10 s: the cycle after the
+    write the meter already reads 1 kW lower, but the battery's own sensor
+    still says 0 W. Judged on that, the need was gone, the discharge was
+    stopped, and the next cycle it came back: full power and nothing in turn."""
+    freezer.move_to(datetime(2026, 12, 14, 10, 9, 30, tzinfo=timezone.utc))
+    set_sources(hass, grid=5800.0, solar=0.0, house=5800.0)
+    set_demand(hass, 3.0, 5.8, 5.0)
+    set_battery(hass, soc=12.0)
+    coordinator = await setup(hass, make_entry(entry_data=DEMAND))
+    await run_following(hass, freezer, calls, batt_calls, 8, 5800.0, lag=True)
+
+    assert coordinator.battery_data["reason"] == "peak"
+    answers = batt_calls.power[batt_calls.power.index(next(p for p in batt_calls.power if p < 0)):]
+    # It keeps answering, and with less as the quarter runs out: never
+    # nothing in between.
+    assert len(answers) >= 4 and all(power < 0 for power in answers), answers
+    assert answers == sorted(answers), answers
 
 
 async def test_a_grid_sensor_reading_zero_while_the_meter_is_gone_is_not_believed(
@@ -530,7 +569,7 @@ async def test_only_a_battery_that_covers_the_peak_holds_the_announcement(
     set_battery(hass, soc=12.0)
     entry = make_entry(entry_data=DEMAND, max_discharge_w=max_discharge_w)
     coordinator = await setup(hass, entry)
-    await run_cycles(hass, freezer, calls, 3)
+    await run_following(hass, freezer, calls, batt_calls, 3, 5800.0)
 
     assert coordinator.battery_data["reason"] == "peak"
     assert batt_calls.power[-1] < 0

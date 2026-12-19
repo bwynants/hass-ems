@@ -1152,7 +1152,13 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         if ceil["peak"] is not None:
             steer = ceil["aim"] if ceil["aim"] is not None else ceil["proj"]
             ceiling = (ceil["peak"] if steer is None else min(ceil["peak"], steer)) * voltage
-        need_w = self._battery_peak_need_w(managed_amps, state.seen_discharge_w)
+        # On what the battery is counted to give (``battery.readings``: the
+        # setpoint while it follows it or has just been written), not on the
+        # bare measurement. That lags a write by up to a cycle: the meter
+        # already reads lower while the sensor still says 0 W, the need then
+        # reads as gone, the discharge is stopped, and the next cycle it is
+        # back, cycle after cycle.
+        need_w = self._battery_peak_need_w(managed_amps, self._battery_discharge_w)
         # The appliances keep counting an unreachable appliance's last draw,
         # so it does not vanish from their budget. The battery does not: with
         # nobody measuring it, that add-back would be charged from the grid
