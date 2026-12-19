@@ -905,3 +905,56 @@ def test_only_off_peak_and_forced_charge_from_the_grid():
     assert battery.charges_from_grid(MODE_FORCED)
     for mode in (MODE_FULL_SOLAR, MODE_PARTIAL_SOLAR, MODE_UNMANAGED):
         assert not battery.charges_from_grid(mode)
+
+
+# ---- writing the unchanged setpoint again ------------------------------------
+
+def _writes(state, b, c, start, seconds):
+    """How often the setpoint is written in ``seconds``, one cycle per 10 s."""
+    count = 0
+    for i in range(seconds // 10):
+        d, _ = run(b, c, state, start + timedelta(seconds=10 * (i + 1)))
+        count += d.write
+    return count
+
+
+def test_a_battery_that_does_what_it_was_told_is_written_again_once_an_hour():
+    state = BatteryState()
+    run(batt(soc=20.0), ctx(-500.0), state)      # at its reserve: 0 W
+    assert _writes(state, batt(soc=20.0), ctx(-500.0), NOW, 3590) == 0
+    d, _ = run(batt(soc=20.0), ctx(-500.0), state, NOW + timedelta(seconds=3600))
+    assert (d.power_w, d.write) == (0.0, True)
+
+
+def test_a_battery_that_does_not_follow_is_written_again_every_five_minutes():
+    """Told to charge 1800 W and taking nothing: it may have forgotten."""
+    state = BatteryState()
+    run(batt(), ctx(1800.0), state)
+    assert _writes(state, batt(charge_w=0.0), ctx(1800.0), NOW, 1800) == 6
+    # Once it takes it, no more.
+    t = NOW + timedelta(seconds=1800)
+    assert _writes(state, batt(charge_w=1800.0), ctx(1800.0), t, 1200) == 0
+
+
+def test_a_battery_that_runs_while_told_to_stop_is_written_again():
+    state = BatteryState()
+    run(batt(soc=20.0), ctx(-500.0), state)
+    busy = batt(soc=20.0, charge_w=900.0)
+    assert _writes(state, busy, ctx(-500.0), NOW, 600) == 2
+
+
+@pytest.mark.parametrize("gone", [
+    dict(soc=None), dict(charge_w=None), dict(available=False),
+])
+def test_back_after_it_could_not_be_reached_it_is_written_at_once(gone):
+    """It may have restarted, and then it has forgotten its setpoint."""
+    state = BatteryState()
+    run(batt(soc=20.0), ctx(-500.0), state)
+    d, _ = run(batt(soc=20.0), ctx(-500.0), state, NOW + timedelta(seconds=10))
+    assert d.write is False
+    d, _ = run(batt(**{"soc": 20.0, **gone}), ctx(-500.0), state, NOW + timedelta(seconds=20))
+    assert (d.reason, d.write) == (battery.REASON_UNAVAILABLE, False)
+    d, _ = run(batt(soc=20.0), ctx(-500.0), state, NOW + timedelta(seconds=30))
+    assert (d.power_w, d.write) == (0.0, True)
+    d, _ = run(batt(soc=20.0), ctx(-500.0), state, NOW + timedelta(seconds=40))
+    assert d.write is False

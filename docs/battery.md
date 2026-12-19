@@ -200,7 +200,10 @@ See [Peak protection](peak-protection.md) for the limits.
 - **Small changes are not written:** while charging under 100 W, while discharging under 50 W, or 3 % of the setpoint when that is more. A discharge keeps the narrow band because what it gives too much goes out to the grid at the export price. Going to 0 W, a peak discharge and a stop because EMS is not controlling are written at once.
 - **Between charging and discharging it is at 0 W for 60 seconds**, counted from the last moment it charged (or discharged). A passing cloud therefore makes it change direction at most once a minute. A peak discharge does not wait.
 - **While its power cannot be read**, nothing new is written: what it was last told stands.
-- It is written again every 5 minutes, changed or not.
+- **The unchanged setpoint is written again when it may have been lost.** A device that restarted has forgotten it, and not every integration can read it back (the Anker SOLIX one shows what was last written, not what the device holds). So it is written again:
+  - at once when the battery can be reached again after its entities were unavailable;
+  - every 5 minutes while the battery does not do what it was told (its measured power more than 15 %, or 150 W, off the setpoint);
+  - once an hour otherwise.
 - A battery that takes less than it was offered for 30 seconds (nearly full) hands the rest on to the appliances after it.
 
 ### Which power sensor

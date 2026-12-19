@@ -102,9 +102,15 @@ SURPLUS_SAMPLE_SECONDS = 8
 # minute or so to make room, and until they have, the house is over the
 # limit by no more than this.
 GRID_RAMP_W = 800.0
-# The setpoint in force is written again this often, changed or not: the
-# device keeps no watchdog, and one that restarted has forgotten it.
+# A device keeps no watchdog, and one that restarted has forgotten its
+# setpoint; the setpoint cannot always be read back either (the Anker SOLIX
+# integration shows what was last written, not what the device holds). So
+# the unchanged setpoint is written again on the signs that it was lost:
+# * at once when the battery could be reached again after it could not;
+# * every REWRITE_SECONDS while it does not do what it was told;
+# * every REWRITE_FOLLOWED_SECONDS otherwise, as a backstop.
 REWRITE_SECONDS = 300
+REWRITE_FOLLOWED_SECONDS = 3600
 # A battery that takes this much (W) less than it was offered, for this long
 # (s), is tapering off near full: the rest is handed on to the appliances
 # after it.
@@ -316,6 +322,9 @@ class BatteryState:
     # The last surpluses (W) it could charge on, for charging on the sun.
     surpluses: deque = field(default_factory=lambda: deque(maxlen=SURPLUS_CYCLES))
     surplus_at: datetime | None = None
+    # It could not be read or written: once it can again, the setpoint is
+    # written again (see REWRITE_SECONDS).
+    away: bool = False
 
     def to_dict(self) -> dict:
         return {
@@ -701,10 +710,14 @@ def _gate(batt: BatteryInput, state: BatteryState, target: float, reason: str,
     if previous is None:
         return target, True, reason
     if target == previous:
-        due = state.written_at is None or (
-            now - state.written_at >= timedelta(seconds=REWRITE_SECONDS)
+        if state.written_at is None:
+            return target, True, reason
+        followed = (
+            batt.charge_w is not None and batt.discharge_w is not None
+            and _follows(state, batt.charge_w - batt.discharge_w, now)
         )
-        return target, due, reason
+        every = REWRITE_FOLLOWED_SECONDS if followed else REWRITE_SECONDS
+        return target, now - state.written_at >= timedelta(seconds=every), reason
     urgent = (
         target == 0.0 or previous == 0.0 or _sign(target) != _sign(previous)
         or reason in (REASON_PEAK, REASON_HELD)
@@ -759,6 +772,7 @@ def decide(batt: BatteryInput, state: BatteryState, ctx: BatteryContext,
         )
     elif batt.soc is None:
         # Nothing is known about it: what it was last told stands.
+        state.away = True
         return BatteryDecision(
             batt.uid, REASON_UNAVAILABLE, batt.mode, power_w=state.power_w,
             claim_w=max(0.0, state.power_w or 0.0), first=True,
@@ -766,6 +780,7 @@ def decide(batt: BatteryInput, state: BatteryState, ctx: BatteryContext,
     elif batt.charge_w is None or batt.discharge_w is None:
         # What it does cannot be read: a new setpoint would rest on a guess,
         # and the next one on the error of that. What it was told stands.
+        state.away = True
         return BatteryDecision(
             batt.uid, REASON_UNAVAILABLE, batt.mode, power_w=state.power_w,
             claim_w=max(0.0, state.power_w or 0.0), first=True,
@@ -775,10 +790,15 @@ def decide(batt: BatteryInput, state: BatteryState, ctx: BatteryContext,
 
     if not batt.available:
         # It cannot be written: what was last written stands.
+        state.away = True
         return BatteryDecision(
             batt.uid, REASON_UNAVAILABLE, batt.mode, power_w=state.power_w,
             claim_w=max(0.0, state.power_w or 0.0), first=True,
         )
+    if state.away:
+        # Back after it could not be reached: it may have restarted.
+        state.away = False
+        state.written_at = None
     power, write, reason = _gate(batt, state, target, reason, now)
     if write:
         state.power_w = power
