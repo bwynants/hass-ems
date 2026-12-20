@@ -200,6 +200,9 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         # it was counted to discharge this cycle (W).
         self._battery_boost = False
         self._battery_discharge_w = 0.0
+        # What a battery EMS drives was counted to charge this cycle (W):
+        # load EMS can still take off the meter (see ``peak_sheddable_kw``).
+        self._battery_charge_w = 0.0
         # The battery's call this cycle, (snapshot, decision), for the cycle
         # record; the snapshot is None while recording is off.
         self._battery_record = None
@@ -975,6 +978,7 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         raw = get_battery(self.entry)
         if raw is None:
             self.battery_data = None
+            self._battery_charge_w = 0.0
             return None, None
         batt = self.battery_driver.build_input(raw, self)
         batt = self._learn_battery_efficiency(raw, batt)
@@ -983,6 +987,8 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         if energy.grid_w is not None:
             energy.grid_w += discharge_w - charge_w
         self._battery_discharge_w = discharge_w
+        # An unmanaged battery's charging is not EMS's to stop.
+        self._battery_charge_w = charge_w if batt.mode != MODE_UNMANAGED else 0.0
         # During a boost the discharge is meant for an appliance: it is not
         # kept from them (the flag is the previous cycle's; a boost is
         # settled further on in this one).
@@ -1614,6 +1620,11 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         # leaves; ``excess_amps`` is what the appliances may use.
         gross_amps = excess_amps
         claim_priority, claim_amps, behind = None, 0.0, set()
+        # The battery was told to charge this cycle, by a decision EMS takes
+        # back the moment the house is over what the quarter allows (see
+        # ``peak_sheddable``). Not a setpoint that merely still stands
+        # because the battery or the grid cannot be read.
+        battery_charging = False
         if batt is not None:
             decision = await self._run_battery(
                 now, batt, batt_raw, inputs, raw_by_uid, energy, gross_amps,
@@ -1622,6 +1633,10 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
                 grid_unknown=grid_unknown,
             )
             claim_amps = decision.claim_w / voltage if voltage > 0 else 0.0
+            battery_charging = (decision.power_w or 0.0) > 0 and decision.reason in (
+                battery.REASON_CHARGING_SOLAR, battery.REASON_CHARGING_GRID,
+                battery.REASON_CHARGING_ONCE, battery.REASON_RESTORING,
+            )
             if self._battery_boost and voltage > 0:
                 # A boost: what the battery gives is there for the appliances.
                 excess_amps += self._battery_discharge_w / voltage
@@ -1853,9 +1868,16 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             # warm-up, auto-switching-off and critical results: EMS is not
             # (or no longer) running anything there, so High and Critical
             # must stay able to fire.
-            "peak_sheddable": result.decided_amps > NOT_CONSUMING_AMPS,
+            # A battery EMS has charging counts as well: its charge is
+            # stopped in the cycle the house goes over what the quarter
+            # allows, which clears this at once too.
+            "peak_sheddable": result.decided_amps > NOT_CONSUMING_AMPS or battery_charging,
             # What that load draws on the meter (measured at the start of the
             # cycle): the demand side's Critical hold-back only times out
-            # once the quarter is lost even without it.
-            "peak_sheddable_kw": _kw(managed_amps),
+            # once the quarter is lost even without it. With what the battery
+            # charges: that is stopped too once the appliances are off, so
+            # the quarter is not lost while stopping it would still save it.
+            "peak_sheddable_kw": round(
+                _kw(managed_amps) + self._battery_charge_w / 1000.0, 2
+            ),
         }

@@ -57,7 +57,7 @@ def compute_demand(
     end of a quarter the difference of two of them is amps.
 
     ``sheddable_on`` is True while the controller still has a managed
-    appliance drawing power. High then never latches (and a latched High is
+    appliance drawing power, or has the home battery charging. High then never latches (and a latched High is
     released): High means "a peak risk EMS cannot remove itself", and as long
     as there is load to cut or shed the controller does that instead. Once
     nothing sheddable is left the flag latches on the next cycle if the
@@ -74,7 +74,8 @@ def compute_demand(
     the demand side — so the gate lapses: High and Critical latch together
     and the backstop sheds.
 
-    ``sheddable_kw`` is what those running appliances draw. The optimizer
+    ``sheddable_kw`` is what those running appliances draw, with what the
+    battery charges. The optimizer
     sheds as late as possible: it keeps an appliance on over an estimate far
     above the limits for as long as the house alone still ends the quarter
     under the shed limit. That is not "failing to shed", so the hold-back

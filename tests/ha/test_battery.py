@@ -719,6 +719,71 @@ async def test_no_peak_discharge_while_an_appliance_can_still_be_cut(
     assert batt_calls.power[-1] < 0
 
 
+async def test_what_the_battery_charges_is_load_that_can_still_be_shed(
+    hass, freezer, calls, batt_calls
+):
+    """The demand side is told what EMS can still take off the meter: the
+    plug's 1380 W and the 1000 W the battery charges."""
+    set_sources(hass, grid=2380.0, solar=0.0, house=0.0, plug="on", plug_power=1380.0)
+    set_battery(hass, charge=1000.0)
+    coordinator = await setup(hass, make_entry(plug_mode="forced"))
+
+    assert coordinator.data["peak_sheddable_kw"] == pytest.approx(2.38, abs=0.01)
+
+
+async def test_what_an_unmanaged_battery_charges_is_not_ems_to_shed(
+    hass, freezer, calls, batt_calls
+):
+    set_sources(hass, grid=2380.0, solar=0.0, house=0.0, plug="on", plug_power=1380.0)
+    set_battery(hass, charge=1000.0)
+    coordinator = await setup(hass, make_entry(None, plug_mode="forced"))
+
+    assert coordinator.data["peak_sheddable_kw"] == pytest.approx(1.38, abs=0.01)
+
+
+async def test_a_charging_battery_is_load_left_to_shed(hass, freezer, calls, batt_calls):
+    """Nothing but the battery runs: the demand side still hears there is
+    load EMS can take off, and High is held back as for an appliance."""
+    set_sources(hass, grid=-2000.0, solar=3000.0, house=1000.0)
+    set_battery(hass)
+    coordinator = await setup(hass, make_entry())
+    await run_cycles(hass, freezer, calls, 1)
+
+    assert batt_calls.power == [2000.0]
+    assert calls.all == []
+    assert coordinator.data["peak_sheddable"] is True
+
+
+async def test_an_unmanaged_battery_charging_is_not_load_left_to_shed(
+    hass, freezer, calls, batt_calls
+):
+    set_sources(hass, grid=0.0, solar=3000.0, house=1000.0)
+    set_battery(hass, charge=2000.0)
+    coordinator = await setup(hass, make_entry(None))
+    await run_cycles(hass, freezer, calls, 1)
+
+    assert coordinator.data["peak_sheddable"] is False
+
+
+async def test_in_a_peak_the_charge_is_stopped_and_nothing_is_left_to_shed(
+    hass, freezer, calls, batt_calls
+):
+    """A battery charging from the grid, and the house over what the quarter
+    allows: the charge is not started, so High is free to latch."""
+    freezer.move_to(datetime(2026, 12, 14, 10, 9, 30, tzinfo=timezone.utc))
+    set_sources(hass, grid=5800.0, solar=0.0, house=5800.0)
+    set_demand(hass, 3.0, 5.8, 5.0)
+    set_battery(hass, soc=60.0)
+    coordinator = await setup(hass, make_entry("forced", entry_data=DEMAND))
+    await run_cycles(hass, freezer, calls, 2)
+
+    assert coordinator.battery_data["peak_need_w"] > 0
+    assert not [p for p in batt_calls.power if p > 0]
+    # Critical by now: that result carries no flag at all, which reads as
+    # nothing left to shed.
+    assert not coordinator.data.get("peak_sheddable")
+
+
 async def test_what_the_battery_discharged_is_not_room_for_the_appliances(
     hass, freezer, calls, batt_calls
 ):
