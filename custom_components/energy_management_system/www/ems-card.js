@@ -50,6 +50,7 @@
       not_consuming: "Switched on but not drawing power",
       force_below: "force charge below",
       car: "Car",
+      battery: "Battery",
       battery_reserve: "reserve",
       battery_would: "EMS would",
       battery_sun: "expected sun",
@@ -99,6 +100,7 @@
       not_consuming: "Ingeschakeld maar verbruikt niets",
       force_below: "geforceerd laden onder",
       car: "Auto",
+      battery: "Batterij",
       battery_reserve: "reserve",
       battery_would: "EMS zou",
       battery_sun: "verwachte zon",
@@ -524,6 +526,11 @@
         if (a) parts.push(esc(this._display(a)));
         return `<span class="chip">${esc(label)} <b>${parts.join(" · ")}</b></span>`;
       };
+      // What the battery takes (+) or gives (-): it is in neither of the
+      // other two, which are about the appliances.
+      const battPower = this._batteryPower(entry.battery);
+      const battChip = battPower === null ? ""
+        : `<span class="chip">${esc(t.battery)} <b>${esc(this._signedKw(battPower))}</b></span>`;
       const auto = this._state(e.auto_switching);
       const autoButton = auto
         ? `<button class="auto ${auto.state === "on" ? "on" : ""}" data-action="auto"
@@ -533,6 +540,7 @@
         <div class="title">${esc(this._config.title || entry.title)}</div>
         ${chip(t.spare, e.spare_power, e.spare_amps)}
         ${chip(t.managed, e.managed_power, e.managed_amps)}
+        ${battChip}
         ${autoButton}
       </div>`;
     }
@@ -600,6 +608,26 @@
       return `<div class="over ${critical ? "critical" : "high"}"><b>${esc(label)}:</b> ${text}</div>`;
     }
 
+    _signedKw(value) {
+      return `${value > 0 ? "+" : ""}${this._number(value / 1000, 2)} kW`;
+    }
+
+    // The battery's power (W, + charging): what EMS set while it drives it,
+    // what the battery measures otherwise. null without a battery or while
+    // nothing is known.
+    _batteryPower(batt) {
+      if (!batt) return null;
+      const status = this._state(batt.entities.status);
+      if (!status || status.state === "unavailable" || status.state === "unknown") return null;
+      const attrs = status.attributes || {};
+      const power = Number(attrs.power);
+      if (Number.isFinite(power) && attrs.mode !== "unmanaged") return power;
+      if (attrs.charge_power !== null && attrs.charge_power !== undefined) {
+        return Number(attrs.charge_power) - Number(attrs.discharge_power || 0);
+      }
+      return null;
+    }
+
     // The home battery: what it does and why, its charge against the reserve,
     // its mode, and what the sun is expected to add.
     _battery(entry) {
@@ -617,12 +645,9 @@
       else if (reason === "switch_delay" || reason === "reserve_wait") kind = "wait";
       else if (known && Number.isFinite(power) && power !== 0) kind = "on";
 
-      const watts = (value) => `${value > 0 ? "+" : ""}${this._number(value / 1000, 2)} kW`;
-      let powerText = "";
-      if (known && Number.isFinite(power) && attrs.mode !== "unmanaged") powerText = watts(power);
-      else if (known && attrs.charge_power !== null && attrs.charge_power !== undefined) {
-        powerText = watts(Number(attrs.charge_power) - Number(attrs.discharge_power || 0));
-      }
+      const watts = (value) => this._signedKw(value);
+      const shown = this._batteryPower(batt);
+      const powerText = shown === null ? "" : watts(shown);
       let statusText = known ? esc(this._display(status)) : esc(t.unavailable);
       if (known && attrs.mode === "unmanaged" && attrs.would_reason) {
         const key = `component.${DOMAIN}.entity.sensor.battery_status.state.${attrs.would_reason}`;
