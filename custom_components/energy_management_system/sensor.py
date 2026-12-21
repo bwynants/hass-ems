@@ -389,5 +389,7 @@ class BatteryExpectedSunSensor(_BatterySensor):
             "active": plan.get("active", False),
             "share": plan["share"],
             "share_learned": plan["share_learned"],
+            "today_ratio": plan.get("today_ratio"),
+            "share_today": plan.get("share_today"),
             "hours": plan["hours"],
         }

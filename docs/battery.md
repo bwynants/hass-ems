@@ -258,11 +258,13 @@ Where the integration offers both, still pick the sensor for the AC side (what t
 
 ## The solar forecast
 
-With a solar forecast on the solar source of **Settings → Dashboards → Energy**, EMS works out what the sun is expected to offer the battery up to the end of the solar day: per hour, the forecast less the house's learned load, up to the battery's maximum charge power.
+With a solar forecast on the solar source of **Settings → Dashboards → Energy**, EMS works out what the sun is expected to offer the battery up to the end of the solar day: per hour, the part of the forecast that is counted on, less the house's learned load, up to the battery's maximum charge power.
 
-- **Only part of the forecast is counted on:** the share your panels delivered on three days in four, learned from the days before. Until five days are measured it is 70 %.
+- **Only part of the forecast is counted on:** the share your panels delivered on three days in four, learned from the days before. Until five days are measured it is 70 %. The share is taken of the production before the house's load comes off: with 4 kW forecast, a share of 70 % and a house that draws 1 kW, 1.8 kW is counted.
 - **The house's load per weekday and hour is learned** from EMS's own readings. That takes a couple of days. With a [workday sensor](configuration.md) public holidays count as days off.
 - **It is information**, on the *Expected sun for the battery* sensor and the card.
+- **Today's own sun corrects the rest of today.** What the panels produced in the last three finished hours, divided by the forecast of those hours as it stood when each began, is today's ratio (`today_ratio`). The hours of today still to come are counted at a share halfway between the learned one and that ratio, never above 1 (`share_today`): after a morning at 30 % of its forecast and a learned share of 70 %, the afternoon counts for 50 %. Tomorrow keeps the learned share. There is no ratio until an hour of sun is over, nor when those hours had under 0.5 kWh of forecast; the learned share then stands.
+- **What follows from it:** on a day far under its forecast, *Leave room for the sun* leaves less room and "Smart" discharging keeps more, from the next full hour on. At night nothing changes.
 
 ### Leave room for the sun
 
@@ -294,7 +296,7 @@ On the battery's own device:
 | **Leave room for the sun** | Select | `off` or `on`. Hidden in a mode that does not charge from the grid |
 | **Discharge for the house** | Select | `always`, `smart`, `never` (only in the peak period) or `off` (never). See [Discharging for the house: when](#discharging-for-the-house-when) |
 | **Boost: discharge down to** | Number (%) | How far a [boost](#a-boost-the-battery-for-the-car-once) may take the battery; never under the reserve |
-| **Expected sun for the battery** | Sensor (kWh) | Attributes: `status` (`ok`, `no_forecast`, `learning`), `full_at` (the hour in which the battery is expected to be full), `room_kwh`, `grid_charge_until`, `active`, `share`, `share_learned`, `hours` |
+| **Expected sun for the battery** | Sensor (kWh) | Attributes: `status` (`ok`, `no_forecast`, `learning`), `full_at` (the hour in which the battery is expected to be full), `room_kwh`, `grid_charge_until`, `active`, `share`, `share_learned`, `today_ratio`, `share_today`, `hours` |
 
 The states of *Status*:
 

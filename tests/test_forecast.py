@@ -136,21 +136,47 @@ def test_expected_sun_counts_surplus_over_the_minimum_capped_at_the_maximum():
     assert round(est.kwh, 3) == 1.9 + 3.7 + 2.5
     assert est.complete
     assert [h[0].hour for h in est.hours] == [10, 11, 12, 13]
-    # Per hour: local start, solar kWh, house kW, counted kWh.
-    assert est.hours[2] == (datetime(2026, 12, 8, 12, tzinfo=TZ), 6.0, 0.5, 3.7)
+    # Per hour: local start, solar kWh, house kW, counted kWh, share.
+    assert est.hours[2] == (datetime(2026, 12, 8, 12, tzinfo=TZ), 6.0, 0.5, 3.7, 1.0)
 
 
-def test_expected_sun_is_weighted_by_caution_and_keeps_the_raw_figure():
+def test_the_share_is_taken_of_the_sun_not_of_the_surplus():
     night = MON.replace(hour=23)
     solar = _forecast(TUE, {12: 3.5})
     est = forecast.expected_sun(night, forecast.horizon_end(night), solar,
                                 _flat(500.0), 1.4, 3.7, caution=0.7)
-    assert est.kwh == pytest.approx(3.0 * 0.7)
+    # 70 % of 3.5 kW is 2.45; the house still takes its 0.5.
+    assert est.kwh == pytest.approx(3.5 * 0.7 - 0.5)
     assert est.raw_kwh == pytest.approx(3.0)
     # The default caution.
     est = forecast.expected_sun(night, forecast.horizon_end(night), solar,
                                 _flat(500.0), 1.4, 3.7)
-    assert est.kwh == pytest.approx(3.0 * forecast.DEFAULT_CAUTION)
+    assert est.kwh == pytest.approx(3.5 * forecast.DEFAULT_CAUTION - 0.5)
+    # What is left of the sun no longer covers the minimum: nothing.
+    est = forecast.expected_sun(night, forecast.horizon_end(night), solar,
+                                _flat(500.0), 1.4, 3.7, caution=0.5)
+    assert est.kwh == 0.0 and est.raw_kwh == pytest.approx(3.0)
+    # The maximum caps what is counted, not the forecast.
+    est = forecast.expected_sun(night, forecast.horizon_end(night),
+                                _forecast(TUE, {12: 10.0}), _flat(500.0), 1.4, 3.7, caution=0.7)
+    assert est.kwh == pytest.approx(3.7)
+
+
+def test_a_day_with_a_share_of_its_own():
+    # Tuesday 11:00, a dull morning behind it; Wednesday is still a forecast.
+    wed = date(2026, 12, 9)
+    solar = {**_forecast(TUE, {12: 4.0, 13: 4.0}), **_forecast(wed, {12: 4.0})}
+    now = datetime(2026, 12, 8, 11, 0, tzinfo=TZ)
+    end = datetime(2026, 12, 9, 20, 0, tzinfo=TZ)
+    est = forecast.expected_sun(now, end, solar, _flat(1000.0), 0.0, 3.7,
+                                caution=0.8, shares={TUE: 0.4})
+    # Today: 0.4 × 4 − 1 = 0.6 kW, twice. Tomorrow: 0.8 × 4 − 1 = 2.2 kW.
+    assert est.kwh == pytest.approx(0.6 * 2 + 2.2)
+    assert [h[4] for h in est.hours] == [0.4, 0.4, 0.8]
+    # A bright day: more than the learned share, for today only.
+    est = forecast.expected_sun(now, end, solar, _flat(1000.0), 0.0, 3.7,
+                                caution=0.8, shares={TUE: 1.0})
+    assert est.kwh == pytest.approx(3.0 * 2 + 2.2)
 
 
 def test_expected_sun_stops_at_the_end_and_takes_part_of_the_running_hour():

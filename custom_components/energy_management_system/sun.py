@@ -21,6 +21,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, CONTROLLER_UPDATE_INTERVAL, CONF_WORKDAY_SENSOR
 from .ems_core import ForecastAccuracy, HourProfile, forecast
+from .ems_core.solar_accuracy import share_today
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -103,6 +104,10 @@ class SunPlanner:
         # counted on (``ForecastAccuracy.summary``).
         self.forecast_now: dict | None = None
         self.share: dict | None = None
+        # How today is going against its forecast so far
+        # (``ForecastAccuracy.today_ratio``): it moves the share for the
+        # hours of today still to come.
+        self.today: dict | None = None
 
     # ---- persistence ---------------------------------------------------------
 
@@ -244,24 +249,32 @@ class SunPlanner:
         # The share of the forecast that is counted on, learned from how the
         # forecast has matched this roof (the fixed default until it is).
         self.share = self.accuracy.summary(local_now.date())
+        self.today = self.accuracy.today_ratio(local_now)
         self.save_soon()
 
     def battery_plan(self, now, max_charge_kw: float, capacity_kwh: float | None,
                      soc: float | None, full_soc: float) -> dict:
         """What the sun is expected to offer the home battery, as of the last cycle.
 
-        Per hour up to the end of the solar day: the forecast less the
-        house's learned load, up to what the battery can take, and only the
-        share of the forecast that is counted on. ``full_at`` is the hour in
+        Per hour up to the end of the solar day: the share of the forecast
+        that is counted on, less the house's learned load, up to what the
+        battery can take. For the hours of today that share follows how
+        today's sun has gone so far. ``full_at`` is the hour in
         which that adds up to the room the battery has now; it needs a
         capacity and a state of charge.
         """
         local_now = dt_util.as_local(now)
         share = (self.share or {}).get("share", forecast.DEFAULT_CAUTION)
+        ratio = (self.today or {}).get("ratio")
+        today = share_today(share, ratio)
         plan = {
             "status": "ok", "expected_kwh": None, "full_at": None, "hours": [],
             "share": share, "share_learned": bool((self.share or {}).get("learned")),
             "room_kwh": None,
+            # What today's sun says so far, and the share the rest of today
+            # gets with it.
+            "today_ratio": ratio,
+            "share_today": round(today, 2),
         }
         if self.forecast_now is None:
             plan["status"] = "no_forecast"
@@ -270,6 +283,7 @@ class SunPlanner:
             local_now, forecast.horizon_end(local_now, self.forecast_now),
             self.forecast_now, self.house, 0.0, max(0.0, max_charge_kw),
             caution=share, workdays=dict(self.workdays),
+            shares=None if ratio is None else {local_now.date(): today},
         )
         if not estimate.complete and estimate.kwh == 0:
             plan["status"] = "learning"
@@ -278,13 +292,13 @@ class SunPlanner:
             room = max(0.0, (full_soc - soc) / 100.0 * capacity_kwh)
             plan["room_kwh"] = round(room, 2)
         total = 0.0
-        for start, solar_kwh, house_kw, counted in estimate.hours:
+        for start, solar_kwh, house_kw, counted, hour_share in estimate.hours:
             total += counted
             if room is not None and plan["full_at"] is None and room > 0 and total >= room:
                 plan["full_at"] = start.isoformat()
             plan["hours"].append({
                 "hour": start.isoformat(), "solar_kwh": solar_kwh,
-                "house_kw": house_kw, "counted_kwh": counted,
+                "house_kw": house_kw, "counted_kwh": counted, "share": hour_share,
             })
         plan["expected_kwh"] = round(estimate.kwh, 2)
         return plan
@@ -298,4 +312,6 @@ class SunPlanner:
             "workdays": {day.isoformat(): value for day, value in sorted(self.workdays.items())},
             "workdays_error": self._workdays_error,
             "forecast_accuracy": self.accuracy.summary(dt_util.now().date()),
+            "today_ratio": self.today,
+            "forecast_hourly": self.accuracy.to_dict()["hourly"],
         }

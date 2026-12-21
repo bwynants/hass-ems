@@ -134,6 +134,16 @@ python3 tools/scenario_viewer/server.py      # then open http://localhost:8765
 
 `tests/test_scenario_viewer.py` replays every scenario with it and checks the 12 December cooking evening against what EMS did.
 
+## The solar forecast, hour by hour
+
+EMS keeps, per clock hour of the last 45 days, the solar forecast as it stood when the hour began and what the panels produced in it. The hours are in the diagnostics download (`forecast_hourly`) and in `.storage/energy_management_system_sun_<entry id>`.
+
+```
+python3 tools/forecast_backtest.py <diagnostics download or .storage file>
+```
+
+replays every recorded day: at each hour it predicts the rest of the day from the ratio of the last hours, for several window lengths and weights, and prints how far each was off. Weight 0 is the forecast as it usually turns out; weight 1 is "the rest of today goes like the last hours did". The window and weight that do best are what `RATIO_HOURS` and `TODAY_WEIGHT` in `ems_core/solar_accuracy.py` should be; they are 3 hours and one half until enough days are recorded to say.
+
 ## Checks on GitHub
 
 `.github/workflows/validate.yml` runs on every push and pull request:
