@@ -242,6 +242,12 @@ PEAK_ACTION_HOLD_SECONDS = 60
 # backstop sheds regardless.
 CRITICAL_HOLD_BACK_SECONDS = 60
 
+# How long a load EMS has just switched off still counts as load it is
+# taking off the meter. The meter shows it for a cycle longer, and an
+# estimate made on that reading says the quarter is lost when the shed has
+# just saved it. Two cycles: the one of the shed, and one for the meter.
+SHED_SETTLE_SECONDS = 20
+
 # Proactive peak control. The optimizer projects the quarter: the grid draw
 # that would end the quarter at (High limit − this margin) becomes the
 # ceiling for the rest of the quarter, whenever it is lower than the

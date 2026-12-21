@@ -19,6 +19,7 @@ from .const import (
     CONF_DEMAND_POWER_CONSUMED_SENSOR, CONF_DEMAND_POWER_CURRENT_PEAK_SENSOR, MODE_UNMANAGED, STARTUP_GRACE_SECONDS,
     CONF_DEMAND_MONTH_MAX_SENSOR,
     PEAK_ACTION_HOLD_SECONDS,
+    SHED_SETTLE_SECONDS,
     NOT_CONSUMING_AMPS,
     ISSUE_SOURCE_UNAVAILABLE_SECONDS, ISSUE_WRITE_FAILURES,
     REASON_UNMANAGED, REASON_WARMING_UP, REASON_AUTO_OFF,
@@ -153,6 +154,9 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         # cutting or shedding). Published in the data; the demand coordinator
         # holds its High/Critical announcement while it is in the future.
         self._peak_action_until = None
+        # Until when the last load EMS switched off still counts as load it
+        # is taking off the meter (see ``peak_sheddable``).
+        self._shed_settle_until = None
         # Repairs issues: when each source entity was first seen unavailable,
         # and each appliance's run of failed commands.
         self.issues = IssueReporter(hass, entry.entry_id)
@@ -966,8 +970,13 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             proj = high_proj = None
             aim = self._demand_amps("aim_limit", voltage)
             current = False
+        # Spread over the time the ceilings themselves were spread over, not
+        # over what is left now: both terms grow with 1/seconds_left, and
+        # seconds before the end of a quarter a cycle's difference between
+        # them is tens of amps.
+        hidden_left = (demand.get("seconds_left") if current else None) or seconds_left
         hidden = battery.hidden_ceiling_amps(
-            self.battery_state, quarter, seconds_left, voltage
+            self.battery_state, quarter, hidden_left, voltage
         )
         if hidden > 0:
             proj = None if proj is None else proj - hidden
@@ -1899,6 +1908,13 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             active_names, forced_names, result.decided_amps, excess_amps,
         )
         _LOGGER.debug("==== EMS cycle end ====")
+        if managed_amps > NOT_CONSUMING_AMPS and result.decided_amps <= NOT_CONSUMING_AMPS:
+            # The last running load goes off this cycle; the meter has yet
+            # to show it.
+            self._shed_settle_until = now + timedelta(seconds=SHED_SETTLE_SECONDS)
+        shed_settling = (
+            self._shed_settle_until is not None and now < self._shed_settle_until
+        )
         return {
             "excess_amps": round(excess_amps, 2),
             "excess_kw": _kw(excess_amps),
@@ -1928,8 +1944,11 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             # True while a managed appliance is still drawing, i.e. there is
             # load left to cut or shed: the demand side then keeps the High
             # flag off (see compute_demand). Judged on the draw decided this
-            # cycle, so a shed clears it at once and a full car drawing
-            # nothing does not hide a real risk. Absent (= False) in the
+            # cycle, so a full car drawing nothing does not hide a real
+            # risk. A shed clears it SHED_SETTLE_SECONDS later, not at once:
+            # the meter still shows the load for a cycle, and the estimate
+            # made on that reading would latch the flags for a quarter the
+            # shed has just saved. Absent (= False) in the
             # warm-up, auto-switching-off and critical results: EMS is not
             # (or no longer) running anything there, so High and Critical
             # must stay able to fire.
@@ -1942,7 +1961,7 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             # quarter is lost even with the battery at full power.
             "peak_sheddable": (
                 result.decided_amps > NOT_CONSUMING_AMPS or battery_charging
-                or self._battery_holds_peak
+                or self._battery_holds_peak or shed_settling
             ),
             # What that load draws on the meter (measured at the start of the
             # cycle): the demand side's Critical hold-back only times out

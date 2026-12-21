@@ -52,7 +52,7 @@ What they cover, each with one on/off appliance on a switch and sensors set by t
 | `test_reload.py` | A reload keeps the runtime state and sends no command; auto switching off commands nothing; a mode change is applied without a reload |
 | `test_car.py` | The connected-car sensor: the name is published, a dropout keeps the car, another name drops the held state of charge |
 | `test_demand_room.py` | The room under the month peak, with what is drawn now and how much is too much |
-| `test_demand_alert.py` | The High / Critical announcement carries the power figures, and is not held once the shed has nothing left to do |
+| `test_demand_alert.py` | The High / Critical announcement carries the power figures, and is not held once the shed has nothing left to do; a shed is not judged before the meter has seen it |
 | `test_battery.py` | The home battery: the budget the appliances are left, a car is never fed, the reserve, a peak answered only once nothing is left to cut, the write order with a direction select, the stop on unload, the set-up flow, a stored kWh that costs too much, the off-peak choice, a boost, taking over a battery whose setpoint only exists in its control mode, giving it back, the Anker preset, the peak announcement held only while the battery covers the peak, the *Helping prevent the peak* binary sensor |
 | `test_grid_stale.py` | A meter that is quiet on a flat load is not stale while the quarter average moves; with everything silent it is |
 

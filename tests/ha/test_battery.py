@@ -908,6 +908,32 @@ async def test_what_the_battery_discharged_is_not_room_for_the_appliances(
     assert ceil["peak"] == coordinator._demand_amps("high_limit", 230.0)   # noqa: SLF001
 
 
+async def test_the_discharge_is_spread_over_the_time_the_ceiling_was_worked_out_for(
+    hass, freezer, calls, batt_calls
+):
+    """Hogeheide, 21 December 2026, 23:00. The ceilings come from the demand
+    side, up to a cycle earlier; both they and what the battery gave are
+    spread over the time left, which seconds before the end of a quarter
+    differs by half between the two. Taken at different moments the ceiling
+    came out at -69 A and a car was cut in a quarter that ended well under
+    its limit."""
+    freezer.move_to(datetime(2026, 12, 14, 10, 14, 20, tzinfo=timezone.utc))
+    set_sources(hass, grid=0.0, solar=0.0, house=2300.0)
+    set_demand(hass, 1.0, 0.0, 5.0)
+    set_battery(hass, discharge=2300.0)
+    coordinator = await setup(hass, make_entry(entry_data=DEMAND))
+    await run_cycles(hass, freezer, calls, 3)            # to 10:14:50, 10 s left
+
+    real = coordinator._demand_amps("projected_ceiling", 230.0)   # noqa: SLF001
+    state = coordinator.battery_state
+    assert state.discharged_ws > 0
+    # Six seconds on, with the demand side's figures of 10:14:50.
+    now = datetime(2026, 12, 14, 10, 14, 56, tzinfo=timezone.utc)
+    ceil = coordinator._ceilings(now, 230.0)             # noqa: SLF001
+    assert ceil["seconds_left"] == 4
+    assert ceil["proj"] == pytest.approx(real - state.discharged_ws / 10 / 230.0)
+
+
 # ---- leave room for the sun -------------------------------------------------
 
 async def _choose_mode(hass, freezer, calls, entry, mode: str) -> None:

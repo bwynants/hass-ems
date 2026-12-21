@@ -476,4 +476,7 @@ class QuarterlyDemandCoordinator(DataUpdateCoordinator):
             # does not act on ceilings from another one.
             "quarter": quarter_id,
             "quarter_offset": round(self.quarter_offset, 1),
+            # The time left that the ceilings above are spread over: what
+            # the controller takes off them is spread over the same.
+            "seconds_left": max(DEMAND_QUARTER_SECONDS - seconds_done, 1),
         }

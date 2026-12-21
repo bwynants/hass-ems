@@ -72,3 +72,62 @@ async def test_critical_is_announced_once_the_shed_has_nothing_left_to_do(hass, 
             )
     assert ("turn_off", "switch.plug") in calls.all
     assert hass.states.get(entity_id).attributes["event_type"] in ("high", "critical")
+
+
+async def test_a_shed_is_not_judged_before_the_meter_has_seen_it(hass, freezer, calls):
+    # Hogeheide, 21 December 2026, 22:41. Month peak 3.67 kW (High 3.37,
+    # Critical 3.47). A plug of 1.38 kW runs in a quiet house; then 1.6 kW
+    # comes on in the house. The plug is shed in time: the house alone ends
+    # the quarter under High. The meter shows the plug for one more cycle,
+    # though, and on that reading the quarter ends over Critical. Neither
+    # flag may come on for it.
+    freezer.move_to(datetime(2026, 12, 14, 10, 8, 0, tzinfo=timezone.utc))
+    set_sources(hass, grid=3000, house=1620, plug="on", plug_power=1380)
+
+    def meter(average: float, power: float) -> None:
+        for entity_id, value in ((AVERAGE, average), (POWER, power), (MONTH_MAX, 3.67)):
+            hass.states.async_set(
+                entity_id, str(round(value, 3)),
+                {"device_class": "power", "unit_of_measurement": "kW"},
+            )
+
+    average, power = 1.6, 3.0
+    meter(average, power)
+    entry = make_entry("forced", entry_data={
+        "demand_power_current_peak_sensor": AVERAGE,
+        "demand_power_consumed_sensor": POWER,
+        "demand_month_max_sensor": MONTH_MAX,
+        "minimal_peak_warning": 2.5,
+        "peak_high_safety": 0.3,
+        "peak_critical_safety": 0.2,
+    })
+    await setup(hass, entry)
+    registry = er.async_get(hass)
+    flags = [
+        registry.async_get_entity_id(
+            "binary_sensor", "energy_management_system",
+            f"energy_management_system_{entry.entry_id}_{key}",
+        )
+        for key in ("high", "critical")
+    ]
+    assert all(flags)
+
+    seen_on = []
+    off_for = 0
+    for cycle in range(40):                              # to 10:14:40
+        await run_cycles(hass, freezer, calls, 1)
+        seen_on += [f for f in flags if hass.states.get(f).state == "on"]
+        average += power * 10 / 900
+        if cycle == 11:                                  # 10:10:00
+            power = 4.6
+            set_sources(hass, grid=4600, house=3220, plug="on", plug_power=1380)
+        if ("turn_off", "switch.plug") in calls.all:
+            off_for += 1
+        if off_for == 2:
+            # One cycle after the plug went off, the meter follows.
+            power = 3.22
+            set_sources(hass, grid=3220, house=3220, plug="off", plug_power=0)
+        meter(average, power)
+
+    assert ("turn_off", "switch.plug") in calls.all
+    assert seen_on == []
