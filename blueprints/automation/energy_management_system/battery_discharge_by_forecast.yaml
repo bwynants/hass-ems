@@ -1,0 +1,151 @@
+blueprint:
+  name: EMS – battery discharge by the solar forecast
+  description: >-
+    Sets "Discharge for the house" of the home battery once a day from a solar
+    forecast: one choice when little sun is expected (the battery is kept for
+    the quarter-hour peak), another when there is enough to fill it again.
+  domain: automation
+  author: bwynants
+  source_url: https://github.com/bwynants/hass-ems/blob/main/blueprints/automation/energy_management_system/battery_discharge_by_forecast.yaml
+  homeassistant:
+    min_version: "2026.8.0"
+  input:
+    discharge_select:
+      name: Discharge for the house
+      description: The battery's "Discharge for the house" select.
+      selector:
+        entity:
+          filter:
+            - integration: energy_management_system
+              domain: select
+    forecast_sensor:
+      name: Solar forecast
+      description: >-
+        A sensor with the solar energy expected for the day to decide on, in
+        kWh: tomorrow's production when checked in the evening, today's when
+        checked in the morning.
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+              device_class: energy
+    check_time:
+      name: Check at
+      default: "21:00:00"
+      selector:
+        time: {}
+    low_kwh:
+      name: Little sun below
+      description: Under this forecast the "little sun" choice is set.
+      default: 5
+      selector:
+        number:
+          min: 0
+          max: 200
+          step: 0.5
+          unit_of_measurement: kWh
+          mode: box
+    high_kwh:
+      name: Enough sun from
+      description: >-
+        From this forecast the "enough sun" choice is set. Between the two
+        figures nothing changes, so a forecast near the line does not switch
+        the battery back and forth from day to day.
+      default: 10
+      selector:
+        number:
+          min: 0
+          max: 200
+          step: 0.5
+          unit_of_measurement: kWh
+          mode: box
+    option_low:
+      name: With little sun
+      default: "off"
+      selector:
+        select:
+          options:
+            - label: Off (kept for the quarter-hour peak)
+              value: "off"
+            - label: Never in the off-peak period
+              value: never
+            - label: Smart
+              value: smart
+            - label: Always
+              value: always
+    option_high:
+      name: With enough sun
+      default: always
+      selector:
+        select:
+          options:
+            - label: Always
+              value: always
+            - label: Smart
+              value: smart
+            - label: Never in the off-peak period
+              value: never
+            - label: Off (kept for the quarter-hour peak)
+              value: "off"
+    notify_targets:
+      name: Notify
+      description: Optional. Told when the choice changes.
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: notify
+    language:
+      name: Language of the message
+      default: en
+      selector:
+        select:
+          options:
+            - label: English
+              value: en
+            - label: Nederlands
+              value: nl
+
+mode: single
+
+variables:
+  language: !input language
+  notify_targets: !input notify_targets
+  discharge_select: !input discharge_select
+  forecast_sensor: !input forecast_sensor
+  low_kwh: !input low_kwh
+  high_kwh: !input high_kwh
+  option_low: !input option_low
+  option_high: !input option_high
+  forecast: "{{ states(forecast_sensor) | float(-1) }}"
+  # Nothing between the two figures, and nothing without a forecast.
+  wanted: >-
+    {% if forecast < 0 %}{% elif forecast < low_kwh %}{{ option_low }}{% elif forecast >= high_kwh %}{{ option_high }}{% endif %}
+
+triggers:
+  - trigger: time
+    at: !input check_time
+
+conditions:
+  # A choice the select does not offer (a single tariff has only two) is
+  # not written.
+  - "{{ wanted != '' and wanted != states(discharge_select) }}"
+  - "{{ wanted in (state_attr(discharge_select, 'options') or []) }}"
+
+actions:
+  - action: select.select_option
+    target:
+      entity_id: !input discharge_select
+    data:
+      option: "{{ wanted }}"
+  - if:
+      - "{{ notify_targets | length > 0 }}"
+    then:
+      - action: notify.send_message
+        target:
+          entity_id: !input notify_targets
+        data:
+          title: "{{ 'EMS: batterij' if language == 'nl' else 'EMS: battery' }}"
+          message: >-
+            {% if language == 'nl' %}Verwachte zon {{ forecast | round(1) }} kWh: ontladen voor het huis staat nu op "{{ wanted }}".{% else %}Expected sun {{ forecast | round(1) }} kWh: discharge for the house is now "{{ wanted }}".{% endif %}

@@ -1,0 +1,126 @@
+blueprint:
+  name: EMS – mode by the clock
+  description: >-
+    Puts an appliance (or the home battery) of the Energy Management System
+    in one mode at a time of day and in another at a second time, on the
+    days chosen.
+  domain: automation
+  author: bwynants
+  source_url: https://github.com/bwynants/hass-ems/blob/main/blueprints/automation/energy_management_system/mode_schedule.yaml
+  homeassistant:
+    min_version: "2026.8.0"
+  input:
+    mode_select:
+      name: Mode
+      description: The "Mode" select of the appliance or the battery.
+      selector:
+        entity:
+          filter:
+            - integration: energy_management_system
+              domain: select
+    first_time:
+      name: First time
+      default: "08:00:00"
+      selector:
+        time: {}
+    first_mode:
+      name: Mode from the first time
+      default: full_solar
+      selector:
+        select:
+          options:
+            - label: Solar only (full_solar)
+              value: full_solar
+            - label: Partial solar (partial_solar)
+              value: partial_solar
+            - label: Off-peak (off_peak)
+              value: off_peak
+            - label: Always on (forced)
+              value: forced
+            - label: Unmanaged (unmanaged)
+              value: unmanaged
+    second_time:
+      name: Second time
+      default: "22:00:00"
+      selector:
+        time: {}
+    second_mode:
+      name: Mode from the second time
+      default: off_peak
+      selector:
+        select:
+          options:
+            - label: Solar only (full_solar)
+              value: full_solar
+            - label: Partial solar (partial_solar)
+              value: partial_solar
+            - label: Off-peak (off_peak)
+              value: off_peak
+            - label: Always on (forced)
+              value: forced
+            - label: Unmanaged (unmanaged)
+              value: unmanaged
+    weekdays:
+      name: On
+      default: [mon, tue, wed, thu, fri, sat, sun]
+      selector:
+        select:
+          multiple: true
+          options:
+            - label: Monday
+              value: mon
+            - label: Tuesday
+              value: tue
+            - label: Wednesday
+              value: wed
+            - label: Thursday
+              value: thu
+            - label: Friday
+              value: fri
+            - label: Saturday
+              value: sat
+            - label: Sunday
+              value: sun
+    only_when:
+      name: Only while these are on
+      description: >-
+        Optional. Entities that must all be on for a change to be made: a
+        workday sensor, someone home, a helper to pause the schedule.
+      default: []
+      selector:
+        entity:
+          multiple: true
+
+mode: queued
+
+variables:
+  mode_select: !input mode_select
+  first_mode: !input first_mode
+  second_mode: !input second_mode
+  weekdays: !input weekdays
+  only_when: !input only_when
+  wanted: "{{ first_mode if trigger.id == 'first' else second_mode }}"
+
+triggers:
+  - trigger: time
+    at: !input first_time
+    id: first
+  - trigger: time
+    at: !input second_time
+    id: second
+
+conditions:
+  - "{{ ['mon','tue','wed','thu','fri','sat','sun'][now().weekday()] in weekdays }}"
+  - "{{ only_when | select('is_state', 'on') | list | length == only_when | length }}"
+  # A mode the select does not offer (no off-peak on a single tariff) is
+  # not written; nor is the mode it is in already. Choosing a mode ends a
+  # one-off charge, as choosing one by hand does.
+  - "{{ wanted != states(mode_select) }}"
+  - "{{ wanted in (state_attr(mode_select, 'options') or []) }}"
+
+actions:
+  - action: select.select_option
+    target:
+      entity_id: !input mode_select
+    data:
+      option: "{{ wanted }}"

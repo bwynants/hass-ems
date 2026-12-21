@@ -2,9 +2,9 @@
 
 ## In short
 
-- **Two ready-made automations** for things EMS leaves to you: passing on a peak announcement, and warning about a problem.
+- **Five ready-made automations** for things EMS leaves to you: passing on a peak announcement, warning about a problem, and three that set something for you (the battery by the solar forecast, a one-off charge on plugging in, a mode by the clock).
 - **They are not installed with the integration.** Import each one once with its button below, then make as many automations from it as you need.
-- **They only use EMS's own entities**, so they work with any appliance and any notification target.
+- **They use EMS's own entities**, and where they need something of yours (a solar forecast, the car's state of charge, the charger's connected sensor) you pick it.
 - **Messages come in English or Dutch**, chosen per automation.
 - **The "charge now" blueprint is gone.** EMS does this itself with [Charge once](modes.md#charge-once). An automation made from it keeps working, since Home Assistant keeps its own copy of an imported blueprint, but the blueprint can no longer be re-imported. Delete the automation, the blueprint and its Toggle helper once you have switched.
 
@@ -54,3 +54,55 @@ Watches EMS's [problem sensors](diagnostics-and-repairs.md#repairs): an applianc
 | Extra actions | Run with every message. `title`, `message`, `sensor` and `solved` are available |
 
 A sensor that becomes unavailable (EMS reloading, Home Assistant restarting) ends the run without a closing message. If the problem is still there afterwards, the warning comes again after the wait.
+
+## Battery discharge by the solar forecast
+
+[![Import the battery discharge by the solar forecast blueprint.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fbwynants%2Fhass-ems%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fenergy_management_system%2Fbattery_discharge_by_forecast.yaml)
+
+Sets the battery's [*Discharge for the house*](battery.md#discharging-for-the-house-when) once a day from a solar forecast. In winter the battery is worth more as a reserve for the quarter-hour peak than for the little it would give the house; with enough sun to fill it again it should cover the evening.
+
+| Setting | |
+|---|---|
+| Discharge for the house | The battery's select of that name |
+| Solar forecast | A sensor in kWh for the day to decide on: tomorrow's production when checked in the evening, today's in the morning |
+| Check at | Time of day (default 21:00) |
+| Little sun below / Enough sun from | Under the first figure the "little sun" choice is set, from the second the "enough sun" choice. In between nothing changes, so a forecast near the line does not switch the battery from day to day |
+| With little sun / With enough sun | The choices to set (default *off* and *always*) |
+| Notify | Optional: told when the choice changes |
+
+Nothing is written without a forecast reading, or for a choice the select does not offer (a single tariff has only *always* and *off*).
+
+## Charge once when plugged in
+
+[![Import the charge once when plugged in blueprint.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fbwynants%2Fhass-ems%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fenergy_management_system%2Fcharge_once_on_plug_in.yaml)
+
+Asks for a [one-off charge](modes.md#charge-once) when the car is plugged in, optionally only below a level.
+
+| Setting | |
+|---|---|
+| Car connected | The charger's connected sensor |
+| Charge once | The appliance's *Charge once* select |
+| Charge | *In the next off-peak period* (default), *Now*, or *Now, with the home battery* |
+| Car battery, Only below | Optional: only when the car reads under this level (default 50 %). Without a sensor every plug-in starts a charge |
+| Wait after plugging in | Time for the car's sensors to catch up (default 2 minutes) |
+| Notify | Optional: told when a charge is asked for |
+
+A one-off charge that is already asked for is left alone. The level it charges to and the longest it lasts are the appliance's own *Charge once* settings.
+
+## Mode by the clock
+
+[![Import the mode by the clock blueprint.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fbwynants%2Fhass-ems%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fenergy_management_system%2Fmode_schedule.yaml)
+
+Puts an appliance or the home battery in one mode at a first time of day and in another at a second.
+
+| Setting | |
+|---|---|
+| Mode | The *Mode* select of the appliance or the battery |
+| First time, Mode from the first time | Default 08:00, *full_solar* |
+| Second time, Mode from the second time | Default 22:00, *off_peak* |
+| On | The days of the week |
+| Only while these are on | Optional: entities that must all be on, such as a workday sensor or a helper to pause the schedule |
+
+- A mode the select does not offer is not written.
+- **Choosing a mode ends a one-off charge**, as choosing one by hand does. The mode is only written when it differs from the one in force.
+- The mode is set at the two times only. A mode chosen by hand in between stands until the next one.

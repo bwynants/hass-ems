@@ -77,7 +77,7 @@ After installing, go to **Settings → Devices & Services → Add Integration** 
 | [Home battery](docs/battery.md) | Setting one up, the reserve, charging and discharging, the solar forecast |
 | [Entities](docs/entities.md) | Every entity EMS creates, per appliance and EMS-wide |
 | [Dashboard card](docs/dashboard-card.md) | The built-in card and its options |
-| [Blueprints](docs/blueprints.md) | Ready-made automations: peak announcement, problem warning |
+| [Blueprints](docs/blueprints.md) | Ready-made automations: peak announcement, problem warning, battery by the solar forecast, charge once on plugging in, mode by the clock |
 | [Diagnostics and repairs](docs/diagnostics-and-repairs.md) | The status sensor, the diagnostics download, repairs, the debug log |
 | [Restarts and lost measurements](docs/restarts-and-lost-measurements.md) | Start-up, shutdown, and what happens when the meter stops reporting |
 | [Troubleshooting](docs/troubleshooting.md) | Symptoms and what to check |

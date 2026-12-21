@@ -1,0 +1,129 @@
+blueprint:
+  name: EMS – charge once when plugged in
+  description: >-
+    Starts a one-off charge of the Energy Management System when the car is
+    plugged in below a level, so it does not have to be asked for by hand.
+  domain: automation
+  author: bwynants
+  source_url: https://github.com/bwynants/hass-ems/blob/main/blueprints/automation/energy_management_system/charge_once_on_plug_in.yaml
+  homeassistant:
+    min_version: "2026.8.0"
+  input:
+    connected_sensor:
+      name: Car connected
+      description: The charger's "connected" sensor.
+      selector:
+        entity:
+          filter:
+            - domain: binary_sensor
+    charge_once_select:
+      name: Charge once
+      description: The appliance's "Charge once" select.
+      selector:
+        entity:
+          filter:
+            - integration: energy_management_system
+              domain: select
+    choice:
+      name: Charge
+      default: next_off_peak
+      selector:
+        select:
+          options:
+            - label: In the next off-peak period
+              value: next_off_peak
+            - label: Now
+              value: now
+            - label: Now, with the home battery
+              value: now_battery
+    soc_sensor:
+      name: Car battery
+      description: >-
+        Optional. The car's state of charge (%). Without it every plug-in
+        starts a charge.
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: sensor
+    below_soc:
+      name: Only below
+      default: 50
+      selector:
+        number:
+          min: 1
+          max: 100
+          step: 1
+          unit_of_measurement: "%"
+    settle:
+      name: Wait after plugging in
+      description: >-
+        Time for the car's sensors to catch up: a car sensor from the cloud
+        still shows the previous car, or no reading, for a while.
+      default:
+        minutes: 2
+      selector:
+        duration: {}
+    notify_targets:
+      name: Notify
+      description: Optional. Told when a charge is asked for.
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: notify
+    language:
+      name: Language of the message
+      default: en
+      selector:
+        select:
+          options:
+            - label: English
+              value: en
+            - label: Nederlands
+              value: nl
+
+mode: single
+
+variables:
+  language: !input language
+  notify_targets: !input notify_targets
+  charge_once_select: !input charge_once_select
+  choice: !input choice
+  soc_sensors: !input soc_sensor
+  below_soc: !input below_soc
+  soc: "{{ states(soc_sensors[0]) | float(-1) if soc_sensors | length > 0 else -1 }}"
+
+triggers:
+  - trigger: state
+    entity_id: !input connected_sensor
+    from: "off"
+    to: "on"
+    for: !input settle
+
+conditions:
+  # Not over a charge that was asked for by hand, and only a choice the
+  # select offers (no off-peak one on a single tariff).
+  - "{{ is_state(charge_once_select, 'off') }}"
+  - "{{ choice in (state_attr(charge_once_select, 'options') or []) }}"
+  # With a sensor, only on a reading below the level.
+  - "{{ soc_sensors | length == 0 or 0 <= soc < below_soc }}"
+
+actions:
+  - action: select.select_option
+    target:
+      entity_id: !input charge_once_select
+    data:
+      option: "{{ choice }}"
+  - if:
+      - "{{ notify_targets | length > 0 }}"
+    then:
+      - action: notify.send_message
+        target:
+          entity_id: !input notify_targets
+        data:
+          title: "{{ 'EMS: eenmalig laden' if language == 'nl' else 'EMS: charge once' }}"
+          message: >-
+            {% if language == 'nl' %}Auto ingeplugd{% if soc >= 0 %} op {{ soc | round(0) | int }} %{% endif %}: eenmalig laden gevraagd ({{ choice }}).{% else %}Car plugged in{% if soc >= 0 %} at {{ soc | round(0) | int }} %{% endif %}: a one-off charge was asked for ({{ choice }}).{% endif %}
