@@ -845,6 +845,40 @@ def test_what_was_bought_from_the_grid_is_not_discharged_for_less_than_it_cost()
     assert (d.power_w, d.reason) == (2000.0, battery.REASON_CHARGING_SOLAR)
 
 
+def test_what_was_bought_dear_is_still_given_back_in_the_dear_period():
+    """Charged from the grid in the dear period at 40 cents: out of the
+    battery that costs 47, more than any import price. It was never
+    discharged again, and a full battery has no room for the sun to bring
+    the average down. What it cost is spent: in the dear period it is used."""
+    b = batt(efficiency=0.85)
+    dear = ctx(-900.0, cost_now=0.40, cost_best=0.40, gain_now=0.10, dual_tariff=True)
+    assert battery.stored_cost(b, dear, BatteryState(stored_price=0.40)) > 0.40
+    d, _ = run(b, dear, BatteryState(stored_price=0.40))
+    assert (d.power_w, d.reason) == (-900.0, battery.REASON_DISCHARGING)
+    # In the cheap period it is kept for the dear one.
+    d, _ = run(b, ctx(-900.0, **TARIFF), BatteryState(stored_price=0.40))
+    assert (d.power_w, d.reason) == (0.0, battery.REASON_DISCHARGE_NOT_WORTH)
+    # Not where the wear alone is more than it saves.
+    d, _ = run(batt(efficiency=0.85, cycle_cost=0.45), dear, BatteryState(stored_price=0.40))
+    assert (d.power_w, d.reason) == (0.0, battery.REASON_DISCHARGE_NOT_WORTH)
+    # On a single tariff the price of now is all there is to go by.
+    single = ctx(-900.0, cost_now=0.40, cost_best=0.40, gain_now=0.10)
+    d, _ = run(b, single, BatteryState(stored_price=0.40))
+    assert (d.power_w, d.reason) == (0.0, battery.REASON_DISCHARGE_NOT_WORTH)
+
+
+def test_a_full_battery_that_holds_back_says_why():
+    """It read `full`, which is no reason not to discharge."""
+    b = batt(soc=100.0, efficiency=0.85)
+    d, _ = run(b, ctx(-900.0, **TARIFF), BatteryState(stored_price=0.40))
+    assert (d.power_w, d.reason) == (0.0, battery.REASON_DISCHARGE_NOT_WORTH)
+    d, _ = run(replace(b, house_discharge=False), ctx(-900.0, **TARIFF))
+    assert (d.power_w, d.reason) == (0.0, battery.REASON_HOUSE_OFF)
+    # With nothing to give it for, it is just full.
+    d, _ = run(b, ctx(2000.0, **TARIFF), BatteryState(stored_price=0.40))
+    assert (d.power_w, d.reason) == (0.0, battery.REASON_FULL)
+
+
 def test_the_price_is_kept_over_a_restart():
     state = BatteryState.from_dict(BatteryState(stored_price=0.2034).to_dict())
     assert state.stored_price == pytest.approx(0.203)

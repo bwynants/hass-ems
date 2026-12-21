@@ -646,7 +646,11 @@ def _worth(batt: BatteryInput, ctx: BatteryContext,
     in the cheap period pay, on the prices of this cycle.
 
     * Discharging: importing now costs at least what the stored kWh did,
-      whatever it was bought from (``stored_cost``).
+      whatever it was bought from (``stored_cost``). In the dear period of
+      a dual tariff it pays whatever it was bought for: that is spent, and
+      there is no dearer moment to keep it for. Held back it would stay in
+      a full battery, with no room for the sun to bring the average down.
+      Only the wear still counts: that is paid when it comes out.
     * The sun: a kWh of it stored (the export given up now, through the
       losses, plus the wear) costs less than importing one at the dearest
       price. That is about the next kWh, not about what is stored already.
@@ -660,8 +664,12 @@ def _worth(batt: BatteryInput, ctx: BatteryContext,
         return True, True, True
     efficiency = batt.efficiency if 0 < batt.efficiency <= 1 else 1.0
     best = ctx.cost_best if ctx.cost_best is not None else ctx.cost_now
+    dearest = (
+        ctx.dual_tariff and not ctx.off_peak
+        and ctx.cost_now >= best and ctx.cost_now > batt.cycle_cost
+    )
     return (
-        ctx.cost_now >= cost,
+        ctx.cost_now >= cost or dearest,
         # The wear is per kWh that comes out, as in ``stored_cost``: taken
         # per kWh that goes in it weighed (1 - efficiency) too much.
         _cost_out(batt, ctx.gain_now) < best,
@@ -812,6 +820,10 @@ def _wanted(batt: BatteryInput, state: BatteryState, ctx: BatteryContext,
     # ---- nothing to do: say why ---------------------------------------------
     if peak_waits:
         return 0.0, REASON_PEAK_WAIT, below
+    if held_back not in (None, REASON_IDLE):
+        # The house draws and the battery holds back: that is the news,
+        # also when it is full.
+        return 0.0, held_back, below
     if not can_charge:
         return 0.0, REASON_FULL, False
     if entitled and not batt.charge_once and soc >= limit:

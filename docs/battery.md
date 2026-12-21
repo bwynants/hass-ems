@@ -198,7 +198,7 @@ a stored kWh costs = what it was bought for ÷ efficiency + cost per cycle
 
 | Decision | Happens when |
 |---|---|
-| Discharging for the house | the import price now is at least what a stored kWh costs |
+| Discharging for the house | the import price now is at least what a stored kWh costs; in the peak period of a dual tariff always, unless the cost per cycle alone is more than the import price |
 | Charging on the sun | a kWh of sun stored now (export price ÷ efficiency + cost per cycle) costs less than the dearest import price |
 | Charging from the grid in `off_peak` | the import price now ÷ efficiency + cost per cycle is less than the dearest import price |
 
@@ -209,6 +209,7 @@ With the default prices (0.40 / 0.20 import, 0.10 export), 85 % and no cost per 
 - **The sun is bought at the export price** of the moment it is stored: that is the income given up. **What comes from the grid is bought at the import price** of that moment. The sun's part of a charge is the surplus the battery is entitled to, after the appliances ahead of it; the rest is the grid's.
 - **Each charge is mixed in by its energy.** 2 kWh of sun at 0.10 and 2 kWh from the grid at 0.20 make 4 kWh at 0.15.
 - **So a kWh charged in the cheap period is not given back in it.** At 0.20 and 85 % it costs 0.235 out of the battery: more than the 0.20 it would save there, less than the 0.40 of the dear period. That matters after `off_peak`, `forced` or a one-off charge.
+- **What was bought in the peak period is still given back in it.** At 0.40 and 85 % it costs 0.47 out of the battery, more than any import price. But what it cost is spent, and there is no dearer moment to keep it for: held back it would sit in a full battery, with no room for the sun to bring the average down. On a single tariff the price of the moment is all there is to go by, and the rule above stands.
 - **It is one average, not a layer per source.** A battery that is half sun and half grid is discharged in the cheap period too (0.15 ÷ 0.85 is under 0.20), the grid's half with it.
 - **Discharging leaves the average as it is**, and so does standing by. Down at the reserve nothing bought is left, and it starts again. The reserve itself is not in it: that is there for the quarter-hour peak, which is never weighed.
 - **Where nothing is known** (just after this was added, or without a *capacity*) what is stored counts as sun at the export price of now. The average is kept over a restart, to the cent.
