@@ -313,6 +313,13 @@ class BatteryContext:
     # what the quarter still allows: the charge stops. Not a peak to answer
     # by itself: the house alone may well fit (see ``peak_need_w``).
     meter_over: bool = False
+    # The meter is over what the quarter still allows while a managed
+    # appliance draws: ``peak_need_w`` and ``meter_over`` are then both
+    # nothing (the appliances are cut first), but it is no moment to START
+    # charging. The battery came on with a grid charge in a quarter the
+    # car was being shed for. A charge that runs goes on: the appliances
+    # are making room for it, which takes them a minute.
+    quarter_over: bool = False
     # Set when EMS is not controlling (switched off, shutting down, the grid
     # measurement lost): the battery is kept at 0 W.
     hold: bool = False
@@ -753,7 +760,8 @@ def _wanted(batt: BatteryInput, state: BatteryState, ctx: BatteryContext,
     charge = 0.0
     # Not while the house is over the limit, alone or with what the battery
     # charges: charging would add to the peak.
-    if can_charge and ctx.peak_need_w <= 0 and not ctx.meter_over:
+    starting_over = ctx.quarter_over and (state.power_w or 0.0) <= 0
+    if can_charge and ctx.peak_need_w <= 0 and not ctx.meter_over and not starting_over:
         if grid_charge:
             if ctx.ceiling_w is None:
                 charge = batt.max_charge_w

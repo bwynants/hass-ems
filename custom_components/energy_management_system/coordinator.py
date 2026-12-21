@@ -1012,7 +1012,8 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         return batt, raw
 
     def _battery_peak_need_w(
-        self, managed_amps: float, discharge_w: float, charge_w: float = 0.0
+        self, managed_amps: float, discharge_w: float, charge_w: float = 0.0,
+        appliances_first: bool = True,
     ) -> float:
         """How far the house is over what the quarter still allows (W).
 
@@ -1021,9 +1022,13 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         meter and against the High limit, which is where EMS would
         otherwise have to warn. ``charge_w`` is what the battery itself is
         charging, which is taken out: see ``battery.peak_need_w``.
+
+        ``appliances_first`` False asks for the meter as it is, whatever
+        still runs: not a peak for the battery to answer, but no moment for
+        it to start charging either.
         """
         demand = self._demand_data()
-        if not demand or managed_amps > NOT_CONSUMING_AMPS:
+        if not demand or (appliances_first and managed_amps > NOT_CONSUMING_AMPS):
             return 0.0
         allowed_kw = demand.get("high_ceiling")
         if allowed_kw is None:
@@ -1196,6 +1201,11 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             managed_amps, self._battery_discharge_w, self._battery_charge_w
         )
         meter_over = self._battery_peak_need_w(managed_amps, self._battery_discharge_w) > 0
+        # The same with an appliance still drawing: it is cut first, and
+        # the battery does not come on top of it with a charge.
+        quarter_over = self._battery_peak_need_w(
+            managed_amps, self._battery_discharge_w, appliances_first=False
+        ) > 0
         # The appliances keep counting an unreachable appliance's last draw,
         # so it does not vanish from their budget. The battery does not: with
         # nobody measuring it, that add-back would be charged from the grid
@@ -1211,6 +1221,7 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             dual_tariff=self.dual_tariff,
             peak_need_w=need_w,
             meter_over=meter_over,
+            quarter_over=quarter_over,
             hold=hold,
             grid_known=not grid_unknown,
             cost_now=(

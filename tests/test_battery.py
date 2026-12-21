@@ -566,6 +566,33 @@ def test_a_house_that_fits_stops_the_charge_and_is_not_discharged_for():
     assert (d.power_w, d.reason) == (200.0, battery.REASON_RESTORING)
 
 
+def test_no_charge_is_started_in_a_quarter_an_appliance_is_being_cut_for():
+    """Seen on a device: the meter 1.2 kW over what the quarter allowed, the
+    car at its minimum and about to be shed, and the battery, under its
+    reserve in the cheap period, came on with a grid charge. With an
+    appliance drawing there is no peak for the battery, so nothing told it."""
+    under = dict(off_peak=True, dual_tariff=True, ceiling_w=3060.0)
+    b = batt(soc=14.0)
+    idle = BatteryState(power_w=0.0, written_at=NOW - timedelta(minutes=5), restoring=True)
+    readings(b, idle, NOW)
+    d = decide(b, idle, ctx(-2990.0, quarter_over=True, **under), NOW)
+    assert d.power_w == 0.0
+    # The same moment with the meter under: it charges in the room there is.
+    idle = BatteryState(power_w=0.0, written_at=NOW - timedelta(minutes=5), restoring=True)
+    readings(b, idle, NOW)
+    d = decide(b, idle, ctx(-2990.0, **under), NOW)
+    assert d.power_w > 0 and d.reason == battery.REASON_RESTORING
+    # A charge that runs goes on: the appliances are making room for it.
+    b = batt(soc=14.0, charge_w=1000.0)
+    running = BatteryState(
+        power_w=1000.0, written_at=NOW - timedelta(minutes=5), restoring=True,
+        last_sign=1, active_at=NOW - timedelta(seconds=10),
+    )
+    readings(b, running, NOW)
+    d = decide(b, running, ctx(-1500.0, quarter_over=True, **under), NOW)
+    assert d.power_w > 0 and d.reason == battery.REASON_RESTORING
+
+
 def test_only_a_discharge_that_covers_the_need_holds_the_peak():
     # Covering it all: the battery holds the quarter, the warning may wait.
     assert battery.covers_peak(-900.0, 900.0)

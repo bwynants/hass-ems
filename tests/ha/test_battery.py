@@ -815,6 +815,32 @@ async def test_a_house_that_fits_without_the_charge_is_not_a_peak(
     assert 0 < batt_calls.power[-1] < 2400.0
 
 
+async def test_no_grid_charge_is_started_while_an_appliance_is_cut_for_the_quarter(
+    hass, freezer, calls, batt_calls
+):
+    """The plug draws and the meter is over what the quarter allows: the
+    plug is what gets cut, so there is no peak for the battery. It used to
+    come on with a grid charge in the room the house alone leaves, on top
+    of the quarter the plug was about to be shed for."""
+    freezer.move_to(datetime(2026, 12, 14, 10, 9, 30, tzinfo=timezone.utc))
+    set_sources(hass, grid=4380.0, solar=0.0, house=3000.0, plug="on", plug_power=1380.0)
+    set_demand(hass, 3.1, 4.38, 5.0)
+    set_battery(hass, soc=60.0)
+    coordinator = await setup(hass, make_entry("forced", plug_mode="forced", entry_data=DEMAND))
+
+    assert coordinator.battery_data["peak_need_w"] == 0
+    assert coordinator.battery_data["power_w"] == 0
+    await run_cycles(hass, freezer, calls, 1)
+    assert coordinator.battery_data["power_w"] == 0
+    assert not [p for p in batt_calls.power if p > 0]
+
+    # The plug is off and the house fits: now it charges.
+    set_sources(hass, grid=3000.0, solar=0.0, house=3000.0)
+    set_demand(hass, 3.1, 3.0, 5.0)
+    await run_cycles(hass, freezer, calls, 2)
+    assert batt_calls.power[-1] > 0
+
+
 async def test_what_the_battery_discharged_is_not_room_for_the_appliances(
     hass, freezer, calls, batt_calls
 ):
