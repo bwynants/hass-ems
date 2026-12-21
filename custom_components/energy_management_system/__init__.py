@@ -13,6 +13,7 @@ from .sun import SunPlanner
 from .const import (
     DOMAIN, MANUFACTURER, PLATFORMS, SUBENTRY_TYPE_APPLIANCE,
     CONF_DEBUG_LOG, DEFAULT_DEBUG_LOG, CONF_RECORD_CYCLES, DEFAULT_RECORD_CYCLES, CONF_EV_SOC_SENSOR, CONF_POWER_SENSOR,
+    CONF_FIXED_AMPS, CONF_MIN_AMPS, CONF_MAX_AMPS,
     get_appliances,
 )
 
@@ -46,6 +47,11 @@ _REMOVED_APPLIANCE_KEYS = (
     "sun_holdback", "charge_target_soc",
     "battery_capacity_kwh", "battery_capacity_sensor", "needed_by",
 )
+# Left behind by the form of before the "ampere to use" entity's own bounds
+# were the appliance's minimum and maximum: no longer shown, but still read
+# while that entity could not be. Dropped where there is such an entity; an
+# on/off appliance from then without a fixed current still runs on them.
+_SUPERSEDED_SETPOINT_KEYS = (CONF_MIN_AMPS, CONF_MAX_AMPS)
 
 # Dedicated debug log file, written to the HA config dir so it can be read
 # over the (SMB) config share. Self-contained; remove this block to disable.
@@ -199,7 +205,9 @@ def _cleanup_conditional_appliance_entities(hass: HomeAssistant, entry: ConfigEn
 
 
 def _cleanup_removed_appliance_features(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Drop what the removed sun hold-back left behind, per appliance.
+    """Drop what the removed sun hold-back left behind, per appliance, and
+    the minimum and maximum amps an older form stored beside a setpoint
+    entity (see ``_SUPERSEDED_SETPOINT_KEYS``).
 
     Its entities would linger as unavailable rows in the registry, and its
     settings as dead keys in the subentry. Runs before the update listener is
@@ -216,10 +224,12 @@ def _cleanup_removed_appliance_features(hass: HomeAssistant, entry: ConfigEntry)
             if entity_id:
                 _PKG_LOGGER.info("Removing %s (feature removed)", entity_id)
                 ent_reg.async_remove(entity_id)
-        if any(key in subentry.data for key in _REMOVED_APPLIANCE_KEYS):
+        dead = set(_REMOVED_APPLIANCE_KEYS)
+        if subentry.data.get(CONF_FIXED_AMPS):
+            dead.update(_SUPERSEDED_SETPOINT_KEYS)
+        if any(key in subentry.data for key in dead):
             data = {
-                key: value for key, value in subentry.data.items()
-                if key not in _REMOVED_APPLIANCE_KEYS
+                key: value for key, value in subentry.data.items() if key not in dead
             }
             hass.config_entries.async_update_subentry(entry, subentry, data=data)
 

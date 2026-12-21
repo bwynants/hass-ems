@@ -145,3 +145,67 @@ async def test_warm_up_refreshes_the_demand_side_once_its_sources_report(hass, c
     await hass.async_block_till_done()
     assert coordinator.demand_coordinator.feature_active
     assert not coordinator.data.get("warming_up")
+
+
+AMPS = "number.charger_amps"
+
+
+def _set_amps(hass, value, low=6, high=32):
+    hass.states.async_set(AMPS, str(value), {"min": low, "max": high, "step": 0.1})
+
+
+async def test_setup_drops_the_stored_amps_beside_a_setpoint_entity(hass, calls):
+    """An older form stored a minimum and maximum next to the "ampere to
+    use" entity. The entity's own bounds replaced them, the form no longer
+    shows them, and they were only read while the entity could not be."""
+    set_sources(hass)
+    _set_amps(hass, 6)
+    entry = make_entry("forced", fixed_amps=AMPS, min_amps=6, max_amps=20)
+    entry.add_to_hass(hass)
+    (uid,) = entry.subentries
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    data = entry.subentries[uid].data
+    assert "min_amps" not in data and "max_amps" not in data
+    assert data["fixed_amps"] == AMPS
+
+
+async def test_setup_keeps_the_stored_amps_of_an_on_off_appliance(hass, calls):
+    # Without a setpoint entity they are all an old on/off appliance has.
+    set_sources(hass)
+    entry = make_entry("forced", fixed_current=None, min_amps=8, max_amps=8)
+    entry.add_to_hass(hass)
+    (uid,) = entry.subentries
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.subentries[uid].data["min_amps"] == 8
+
+
+async def test_the_setpoint_bounds_stand_while_the_entity_cannot_be_read(hass, freezer, calls):
+    """The charger drops off the network: its number entity is unavailable.
+    The appliance keeps the bounds it had (6 to 32 A), not a stored 20 A
+    and not the defaults, so it does not change size over a dropout."""
+    from custom_components.energy_management_system import control
+    from custom_components.energy_management_system.const import get_appliances
+
+    set_sources(hass)
+    _set_amps(hass, 6)
+    entry = make_entry("unmanaged", fixed_amps=AMPS, min_amps=6, max_amps=20)
+    coordinator = await setup(hass, entry)
+
+    def bounds():
+        inputs, _ = control.build_appliance_inputs(
+            hass, get_appliances(entry), coordinator, 230.0
+        )
+        return inputs[0].min_amps, inputs[0].max_amps
+
+    assert bounds() == (6.0, 32.0)
+    hass.states.async_set(AMPS, STATE_UNAVAILABLE)
+    assert bounds() == (6.0, 32.0)
+    # Back with other bounds: those count.
+    _set_amps(hass, 6, low=6, high=16)
+    assert bounds() == (6.0, 16.0)
+    # Never read: the defaults.
+    coordinator.setpoint_bounds.clear()
+    hass.states.async_set(AMPS, STATE_UNAVAILABLE)
+    assert bounds() == (6, 16)

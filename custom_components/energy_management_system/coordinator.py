@@ -118,6 +118,9 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         self.entry = entry
         # appliance uid (config subentry id) -> ems_core.ApplianceState
         self.appliance_states: dict[str, ems_core.ApplianceState] = {}
+        # appliance uid -> (setpoint entity, (min, max)) as last read: what
+        # stands while the entity cannot be read (see control.build_appliance_inputs).
+        self.setpoint_bounds: dict[str, tuple[str, tuple[float, float]]] = {}
         self._enabled = entry.options.get(CONF_AUTO_SWITCHING, DEFAULT_AUTO_SWITCHING)
         # Set by __init__.py after construction; the fast quarter-hour demand
         # coordinator, read here for peak-aware control.

@@ -159,18 +159,27 @@ def build_appliance_inputs(hass, appliances, coordinator, voltage: float):
         uid = app["subentry_id"]
         fixed_entity = app.get(CONF_FIXED_AMPS)
         # The "amps to use" (number/input_number) entity carries its own min/max
-        # bounds, so those are used as the appliance's min/max amps rather than
-        # separate config fields. Fall back to the configured values (or
-        # defaults) for on/off appliances, or if the entity omits bounds.
+        # bounds: those are the appliance's min/max amps. While it cannot be
+        # read (a charger off the network) the bounds it last had stand, so
+        # the appliance does not change size over a dropout. Before it has
+        # ever been read, the defaults.
         bounds = read_number_bounds(hass, fixed_entity) if fixed_entity else None
+        known = coordinator.setpoint_bounds
+        if bounds is not None:
+            known[uid] = (fixed_entity, bounds)
+        elif fixed_entity and known.get(uid, (None,))[0] == fixed_entity:
+            bounds = known[uid][1]
         fixed_current = app.get(CONF_FIXED_CURRENT)
         if bounds is not None:
             min_amps, max_amps = bounds
+        elif fixed_entity:
+            min_amps, max_amps = DEFAULT_MIN_AMPS, DEFAULT_MAX_AMPS
         elif not fixed_entity and fixed_current:
             # An on/off appliance with a known draw: it needs exactly that
             # much to start and cannot be throttled.
             min_amps = max_amps = float(fixed_current)
         else:
+            # An on/off appliance from before the fixed current was asked.
             min_amps = app.get(CONF_MIN_AMPS, DEFAULT_MIN_AMPS)
             max_amps = app.get(CONF_MAX_AMPS, DEFAULT_MAX_AMPS)
         # ...and its own step is the setpoint granularity, so EMS writes values
