@@ -1,10 +1,11 @@
-"""The EMS dashboard card: served by the integration, with its data API.
+"""The EMS dashboard cards: served by the integration, with their data API.
 
-The card (``www/ems-card.js``) is loaded into every frontend page through
-``add_extra_js_url``, so installing the integration is all it takes — there is
-no dashboard resource to add. It needs no configuration either: the
-``layout`` command below tells it which entities belong to an EMS entry, by
-their registry ids, so renamed entities keep working.
+The cards (``www/ems-card.js`` and ``www/ems-flow-card.js``) are loaded into
+every frontend page through ``add_extra_js_url``, so installing the
+integration is all it takes — there is no dashboard resource to add. They
+need no configuration either: the ``layout`` command below tells them which
+entities belong to an EMS entry, by their registry ids, so renamed entities
+keep working.
 """
 from __future__ import annotations
 
@@ -23,12 +24,17 @@ from .const import (
     DOMAIN, CONF_NAME, CONF_PRIORITY, CONF_ENTITY_ID, CONF_FIXED_AMPS, CONF_FIXED_CURRENT,
     CONF_POWER_SENSOR, CONF_EV_SOC_SENSOR, CONF_CONNECTED_SENSOR,
     CONF_PEAK_TARIFF_SENSOR, DEFAULT_PRIORITY, get_appliances, get_battery,
-    CONF_BATTERY_SOC_SENSOR,
+    CONF_BATTERY_SOC_SENSOR, CONF_SOLAR_PRODUCTION, CONF_GRID_EXPORT, CONF_VOLTAGE,
+    DEFAULT_VOLTAGE,
 )
 from . import ems_core
 
-CARD_URL = f"/{DOMAIN}/ems-card.js"
-_CARD_FILE = Path(__file__).parent / "www" / "ems-card.js"
+_WWW = Path(__file__).parent / "www"
+# url -> file, for every card the integration ships.
+CARD_FILES = {
+    f"/{DOMAIN}/ems-card.js": _WWW / "ems-card.js",
+    f"/{DOMAIN}/ems-flow-card.js": _WWW / "ems-flow-card.js",
+}
 _SETUP_FLAG = f"{DOMAIN}_card_registered"
 
 # (key the card uses, entity domain, unique-id suffix) of the entry-wide
@@ -87,13 +93,15 @@ async def async_setup_card(hass: HomeAssistant) -> None:
         return
     hass.data[_SETUP_FLAG] = True
 
-    await hass.http.async_register_static_paths(
-        [StaticPathConfig(CARD_URL, str(_CARD_FILE), cache_headers=False)]
-    )
-    # The version in the URL makes browsers fetch the card again after an
+    await hass.http.async_register_static_paths([
+        StaticPathConfig(url, str(path), cache_headers=False)
+        for url, path in CARD_FILES.items()
+    ])
+    # The version in the URL makes browsers fetch a card again after an
     # update instead of running a cached copy against a newer backend.
     integration = await async_get_integration(hass, DOMAIN)
-    frontend.add_extra_js_url(hass, f"{CARD_URL}?v={integration.version}")
+    for url in CARD_FILES:
+        frontend.add_extra_js_url(hass, f"{url}?v={integration.version}")
 
     websocket_api.async_register_command(hass, ws_layout)
     websocket_api.async_register_command(hass, ws_activity)
@@ -145,12 +153,24 @@ def build_layout(hass: HomeAssistant) -> list[dict[str, Any]]:
                 "priority": batt.get(CONF_PRIORITY, DEFAULT_PRIORITY),
                 "entities": entities,
             }
+        config = {**entry.data, **entry.options}
         entries.append({
             "entry_id": entry.entry_id,
             "title": entry.title,
-            "modes": ems_core.modes_for(bool(
-                {**entry.data, **entry.options}.get(CONF_PEAK_TARIFF_SENSOR)
-            )),
+            "modes": ems_core.modes_for(bool(config.get(CONF_PEAK_TARIFF_SENSOR))),
+            # The meter's own sensors, for the flow card: what the panels
+            # produce and what the house takes from the grid (+) or gives (-).
+            "sources": {
+                key: config[conf_key]
+                for key, conf_key in (
+                    ("solar", CONF_SOLAR_PRODUCTION), ("grid", CONF_GRID_EXPORT),
+                    ("voltage", CONF_VOLTAGE),
+                )
+                if config.get(conf_key)
+            },
+            # For an appliance without a power sensor: its current times the
+            # voltage, this one where no voltage sensor is configured.
+            "voltage": DEFAULT_VOLTAGE,
             "entities": _registered(ent_reg, _ENTRY_ENTITIES, entry.entry_id),
             "appliances": appliances,
             "battery": battery,
