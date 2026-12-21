@@ -784,6 +784,37 @@ async def test_in_a_peak_the_charge_is_stopped_and_nothing_is_left_to_shed(
     assert not coordinator.data.get("peak_sheddable")
 
 
+async def test_a_house_that_fits_without_the_charge_is_not_a_peak(
+    hass, freezer, calls, batt_calls
+):
+    """The battery charges 2.4 kW from the grid and the house draws 3 kW:
+    5.4 kW on the meter against some 4.8 kW allowed. The house alone fits,
+    so the charge stops and nothing is discharged. The need used to be read
+    off the meter with the charge in it, and the battery (800 W, so half of
+    that is soon reached) discharged for a peak that was its own charging."""
+    freezer.move_to(datetime(2026, 12, 14, 10, 9, 30, tzinfo=timezone.utc))
+    set_sources(hass, grid=5400.0, solar=0.0, house=3000.0)
+    set_demand(hass, 3.0, 5.4, 5.0)
+    set_battery(hass, soc=60.0, charge=2400.0)
+    coordinator = await setup(
+        hass, make_entry("forced", entry_data=DEMAND, max_discharge_w=800)
+    )
+    await run_cycles(hass, freezer, calls, 1)
+
+    assert coordinator.battery_data["peak_need_w"] == 0
+    assert batt_calls.power and batt_calls.power[0] == 0.0
+    assert not [p for p in batt_calls.power if p < 0]
+
+    # With the charge off the meter it charges on, in the room that is left.
+    set_sources(hass, grid=3000.0, solar=0.0, house=3000.0)
+    set_demand(hass, 3.0, 3.0, 5.0)
+    set_battery(hass, soc=60.0)
+    await run_cycles(hass, freezer, calls, 2)
+
+    assert not [p for p in batt_calls.power if p < 0]
+    assert 0 < batt_calls.power[-1] < 2400.0
+
+
 async def test_what_the_battery_discharged_is_not_room_for_the_appliances(
     hass, freezer, calls, batt_calls
 ):
@@ -968,6 +999,42 @@ async def test_no_discharge_when_the_stored_kwh_costs_more_than_grid_power(
     assert set(batt_calls.power) == {0.0}
     assert coordinator.battery_data["reason"] == "discharge_not_worth"
     assert coordinator.battery_data["stored_cost"] == pytest.approx(0.10 / 0.85 + 0.5, abs=0.001)
+
+
+async def test_what_was_charged_from_the_grid_is_not_given_back_for_less(
+    hass, freezer, calls, batt_calls
+):
+    """`forced` charges the battery from the grid in the cheap period, at 20
+    cents. Back in `full_solar` that kWh costs 0.20 / 0.85 = 23.5 out of the
+    battery: not given to the house in the cheap period (20), and given in
+    the dear one (40). It used to count as sun, at 11.8, in both."""
+    set_sources(hass, grid=4400.0, solar=0.0, house=900.0, peak=False)
+    set_battery(hass, soc=20.2, charge=3500.0)
+    entry = make_entry("forced")
+    coordinator = await setup(hass, entry)
+    await run_cycles(hass, freezer, calls, 12)
+    assert coordinator.battery_data["reason"] == "charging_grid"
+    assert coordinator.battery_state.stored_price == pytest.approx(0.20, abs=0.005)
+
+    await _choose_mode(hass, freezer, calls, entry, "full_solar")
+    set_sources(hass, grid=900.0, solar=0.0, house=900.0, peak=False)
+    set_battery(hass, soc=60.0)
+    await run_cycles(hass, freezer, calls, 8)
+    assert coordinator.battery_data["reason"] == "discharge_not_worth"
+    assert coordinator.battery_data["stored_cost"] == pytest.approx(0.20 / 0.85, abs=0.006)
+    assert not [p for p in batt_calls.power if p < 0]
+
+    # Kept over a reload, to the cent.
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    coordinator = hass.data[DOMAIN][entry.entry_id]
+    assert coordinator.battery_state.stored_price == pytest.approx(0.20, abs=0.006)
+
+    # The dear period: it pays, and the battery covers the house.
+    set_sources(hass, grid=900.0, solar=0.0, house=900.0, peak=True)
+    await run_cycles(hass, freezer, calls, 12)
+    assert coordinator.battery_data["reason"] == "discharging"
+    assert batt_calls.power[-1] < 0
 
 
 async def test_nothing_is_discharged_in_the_cheap_period_when_set_to_never(

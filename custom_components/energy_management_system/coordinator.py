@@ -203,6 +203,7 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         # What a battery EMS drives was counted to charge this cycle (W):
         # load EMS can still take off the meter (see ``peak_sheddable_kw``).
         self._battery_charge_w = 0.0
+        self._battery_counted_charge_w = 0.0
         # The battery's call this cycle, (snapshot, decision), for the cycle
         # record; the snapshot is None while recording is off.
         self._battery_record = None
@@ -292,6 +293,12 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
                 "restoring": self.battery_state.restoring,
                 "at_reserve": self.battery_state.at_reserve,
                 "at_floor": self.battery_state.at_floor,
+                # To the cent: it moves a little every cycle while charging,
+                # and a save that is asked again is put off again.
+                "stored_price": (
+                    None if self.battery_state.stored_price is None
+                    else round(self.battery_state.stored_price, 2)
+                ),
                 "taken": self._battery_taken,
                 "device": self._battery_device if self._battery_taken else None,
                 # The window the efficiency is being learnt over, and the result.
@@ -987,6 +994,8 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         if energy.grid_w is not None:
             energy.grid_w += discharge_w - charge_w
         self._battery_discharge_w = discharge_w
+        # What it charges whoever drives it: what is stored was bought.
+        self._battery_counted_charge_w = charge_w
         # An unmanaged battery's charging is not EMS's to stop.
         self._battery_charge_w = charge_w if batt.mode != MODE_UNMANAGED else 0.0
         # During a boost the discharge is meant for an appliance: it is not
@@ -999,13 +1008,16 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             )
         return batt, raw
 
-    def _battery_peak_need_w(self, managed_amps: float, discharge_w: float) -> float:
+    def _battery_peak_need_w(
+        self, managed_amps: float, discharge_w: float, charge_w: float = 0.0
+    ) -> float:
         """How far the house is over what the quarter still allows (W).
 
         Only once nothing managed is left to cut: the appliances are
         throttled and shed first, as without a battery. Judged on the real
         meter and against the High limit, which is where EMS would
-        otherwise have to warn.
+        otherwise have to warn. ``charge_w`` is what the battery itself is
+        charging, which is taken out: see ``battery.peak_need_w``.
         """
         demand = self._demand_data()
         if not demand or managed_amps > NOT_CONSUMING_AMPS:
@@ -1018,7 +1030,7 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         import_w = self._battery_grid_w
         if import_w is None:
             import_w = float(demand.get("power") or 0.0) * 1000.0
-        return battery.peak_need_w(import_w, discharge_w, allowed_kw * 1000.0)
+        return battery.peak_need_w(import_w, discharge_w, allowed_kw * 1000.0, charge_w)
 
     def _step_battery_charge_once(self, batt, raw: dict, now) -> None:
         """Move the battery's one-off charge a cycle on (see ``_step_charge_once``)."""
@@ -1173,7 +1185,14 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         # already reads lower while the sensor still says 0 W, the need then
         # reads as gone, the discharge is stopped, and the next cycle it is
         # back, cycle after cycle.
-        need_w = self._battery_peak_need_w(managed_amps, self._battery_discharge_w)
+        # Without what the battery itself charges (0 for an unmanaged one,
+        # whose charging is the house's as far as EMS can help it): a house
+        # that fits under the limit is no peak, and stopping the charge is
+        # all there is to do. With it, the meter says whether to stop.
+        need_w = self._battery_peak_need_w(
+            managed_amps, self._battery_discharge_w, self._battery_charge_w
+        )
+        meter_over = self._battery_peak_need_w(managed_amps, self._battery_discharge_w) > 0
         # The appliances keep counting an unreachable appliance's last draw,
         # so it does not vanish from their budget. The battery does not: with
         # nobody measuring it, that add-back would be charged from the grid
@@ -1188,6 +1207,7 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             off_peak=bool(energy.off_peak and self.dual_tariff),
             dual_tariff=self.dual_tariff,
             peak_need_w=need_w,
+            meter_over=meter_over,
             hold=hold,
             grid_known=not grid_unknown,
             cost_now=(
@@ -1204,7 +1224,13 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             # room for it to draw more.
             boost_w=boost_w if self._battery_boost else 0.0,
         )
-        cost = battery.stored_cost(batt, ctx)
+        # What it charged this cycle was bought at this cycle's prices: the
+        # sun's part at the export price, the rest at the import price.
+        battery.note_charge(
+            batt, state, ctx, self._battery_counted_charge_w, CONTROLLER_UPDATE_INTERVAL,
+            _parse_number(raw.get(CONF_BATTERY_CAPACITY_KWH)),
+        )
+        cost = battery.stored_cost(batt, ctx, state)
         if self.battery_driver.direction_moved(raw):
             # The setpoint in force now works the wrong way round: write it
             # again this cycle, rather than when it is next due.

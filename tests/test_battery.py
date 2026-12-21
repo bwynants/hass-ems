@@ -524,6 +524,48 @@ def test_peak_need_does_not_fall_as_the_battery_answers():
     assert battery.peak_need_w(9000.0, 0.0, None) == 0.0
 
 
+def test_peak_need_leaves_out_what_the_battery_itself_charges():
+    # Restoring at 2.4 kW with the house at 3 kW: the meter reads 5.4 kW
+    # against 3.3 kW allowed, but the house alone fits.
+    assert battery.peak_need_w(5400.0, 0.0, 3300.0, charge_w=2400.0) == 0.0
+    # A house that is over by itself is over by that much, not by the charge too.
+    assert battery.peak_need_w(6400.0, 0.0, 3300.0, charge_w=2400.0) == 700.0
+    # Exporting but for the charge: nothing imported to be over with.
+    assert battery.peak_need_w(1000.0, 0.0, 3300.0, charge_w=2400.0) == 0.0
+
+
+def test_a_house_that_fits_stops_the_charge_and_is_not_discharged_for():
+    """Seen in the formulas, not on a device: restoring from the grid at
+    2.4 kW, the house jumps to 3 kW. The need was read off the meter with
+    the charge in it (2.1 kW over), and the battery went from charging
+    straight to discharging its reserve for a peak that was not there."""
+    restoring = BatteryState(
+        power_w=2400.0, written_at=NOW - timedelta(minutes=5), restoring=True,
+        last_sign=1, active_at=NOW - timedelta(seconds=10),
+    )
+    b = batt(soc=15.0, charge_w=2400.0)
+    charge_w, discharge_w = readings(b, restoring, NOW)
+    meter_w, allowed_w = 3000.0 + charge_w, 3300.0
+    need = battery.peak_need_w(meter_w, discharge_w, allowed_w, charge_w)
+    over = battery.peak_need_w(meter_w, discharge_w, allowed_w) > 0
+    assert (need, over) == (0.0, True)
+    d = decide(b, restoring, ctx(
+        -(meter_w - charge_w), ceiling_w=3200.0, off_peak=True, dual_tariff=True,
+        peak_need_w=need, meter_over=over,
+    ), NOW)
+    # The charge stops at once; nothing is discharged.
+    assert d.power_w == 0.0 and d.write
+    assert d.reason != battery.REASON_PEAK
+    # Once the meter is under again it charges on, in the room that is left.
+    later = NOW + timedelta(seconds=10)
+    b = batt(soc=15.0)
+    readings(b, restoring, later)
+    d = decide(b, restoring, ctx(
+        -3000.0, ceiling_w=3200.0, off_peak=True, dual_tariff=True,
+    ), later)
+    assert (d.power_w, d.reason) == (200.0, battery.REASON_RESTORING)
+
+
 def test_only_a_discharge_that_covers_the_need_holds_the_peak():
     # Covering it all: the battery holds the quarter, the warning may wait.
     assert battery.covers_peak(-900.0, 900.0)
@@ -707,9 +749,107 @@ def test_a_peak_is_answered_whatever_it_costs():
 
 
 def test_does_not_store_the_sun_when_exporting_pays_more():
-    # Export pays 30 cents; stored it saves 0.40 x 0.85 - 0.05 = 29.
+    # Export pays 30 cents: the stored kWh costs 0.30 / 0.85 + 0.05 = 40.3,
+    # more than the 40 it saves.
     d, _ = run(priced(), ctx(2000.0, cost_now=0.40, cost_best=0.40, gain_now=0.30))
     assert (d.power_w, d.reason) == (0.0, battery.REASON_CHARGE_NOT_WORTH)
+
+
+def test_the_wear_is_weighed_per_kwh_that_comes_out_for_the_sun_too():
+    # Export pays 29.5 cents: the stored kWh costs 0.295 / 0.85 + 0.05 = 39.7,
+    # under the 40 it saves, so the sun is stored. The wear used to be taken
+    # per kWh going in (0.40 x 0.85 - 0.05 = 29), and it was exported.
+    c = ctx(2000.0, cost_now=0.40, cost_best=0.40, gain_now=0.295)
+    assert battery.stored_cost(priced(), c) < 0.40
+    d, _ = run(priced(), c)
+    assert (d.power_w, d.reason) == (2000.0, battery.REASON_CHARGING_SOLAR)
+
+
+# ---- what the stored energy was bought for ----------------------------------
+
+TARIFF = dict(cost_now=0.20, cost_best=0.40, gain_now=0.10, off_peak=True, dual_tariff=True)
+
+
+def bought(charge_w, c, state=None, b=None, capacity=7.0, cycles=1):
+    state = state if state is not None else BatteryState()
+    for _ in range(cycles):
+        battery.note_charge(b or priced(), state, c, charge_w, 10.0, capacity)
+    return state
+
+
+def test_the_sun_is_bought_at_the_export_price_and_the_grid_at_the_import_price():
+    assert bought(2000.0, ctx(2500.0, **TARIFF)).stored_price == pytest.approx(0.10)
+    # Nothing known of what was there: it counts as sun, and the grid's kWh
+    # are mixed into it by their energy. 30 % above the reserve of 7 kWh is
+    # 2.1 kWh; ten seconds at 2.1 kW from the grid add 5.8 Wh at 20 cents.
+    held, added = 2.1, 2100.0 * 10.0 / 3_600_000.0
+    state = bought(2100.0, ctx(-900.0, **TARIFF))
+    assert state.stored_price == pytest.approx((0.10 * held + 0.20 * added) / (held + added))
+    # Kept up, the grid's price takes over.
+    assert bought(2100.0, ctx(-900.0, **TARIFF), cycles=5000).stored_price == pytest.approx(
+        0.20, abs=0.001
+    )
+    # Half sun, half grid: half of each price.
+    state = bought(2000.0, ctx(1000.0, **TARIFF), cycles=5000)
+    assert state.stored_price == pytest.approx(0.15, abs=0.001)
+
+
+def test_the_sun_the_appliances_ahead_take_is_not_the_batterys():
+    # 2 kW of sun, 1.5 kW of it drawn by an appliance ahead: 0.5 kW of the
+    # 2 kW the battery charges is sun, the rest is bought from the grid.
+    state = bought(2000.0, ctx(2000.0, ahead_w=1500.0, **TARIFF), cycles=5000)
+    assert state.stored_price == pytest.approx(0.25 * 0.10 + 0.75 * 0.20, abs=0.001)
+    # An unmanaged battery is base load: it comes before every appliance.
+    state = bought(2000.0, ctx(2000.0, ahead_w=1500.0, **TARIFF),
+                   b=priced(mode=MODE_UNMANAGED), cycles=5000)
+    assert state.stored_price == pytest.approx(0.10)
+
+
+def test_down_at_the_reserve_nothing_bought_is_left():
+    state = BatteryState(stored_price=0.20)
+    battery.note_charge(priced(soc=20.0), state, ctx(-900.0, **TARIFF), 0.0, 10.0, 7.0)
+    assert state.stored_price is None
+    # Charging under the reserve is the reserve: not kept either.
+    battery.note_charge(priced(soc=12.0), state, ctx(-900.0, **TARIFF), 2400.0, 10.0, 7.0)
+    assert state.stored_price is None
+
+
+def test_discharging_and_standing_by_leave_the_price_as_it_is():
+    state = BatteryState(stored_price=0.20)
+    battery.note_charge(priced(soc=60.0), state, ctx(-900.0, **TARIFF), 0.0, 10.0, 7.0)
+    assert state.stored_price == 0.20
+
+
+def test_without_prices_or_a_capacity_nothing_is_kept():
+    assert bought(2000.0, ctx(-900.0)).stored_price is None
+    assert bought(2000.0, ctx(-900.0, **TARIFF), capacity=None).stored_price is None
+    # A cycle without a grid reading says nothing of where it came from.
+    assert bought(2000.0, ctx(-900.0, grid_known=False, **TARIFF)).stored_price is None
+
+
+def test_what_was_bought_from_the_grid_is_not_discharged_for_less_than_it_cost():
+    """Charged in the cheap period at 20 cents: out of the battery that kWh
+    costs 0.20 / 0.85 = 23.5. It used to count as sun (11.8), and was given
+    to the house in the cheap period, at 20."""
+    state = BatteryState(stored_price=0.20)
+    b = batt(efficiency=0.85)
+    assert battery.stored_cost(b, ctx(0.0, **TARIFF), state) == pytest.approx(0.20 / 0.85)
+    d, _ = run(b, ctx(-900.0, **TARIFF), state)
+    assert (d.power_w, d.reason) == (0.0, battery.REASON_DISCHARGE_NOT_WORTH)
+    # In the dear period it pays.
+    dear = ctx(-900.0, cost_now=0.40, cost_best=0.40, gain_now=0.10, dual_tariff=True)
+    d, _ = run(b, dear, BatteryState(stored_price=0.20))
+    assert (d.power_w, d.reason) == (-900.0, battery.REASON_DISCHARGING)
+    # What is stored says nothing about storing the next kWh of sun.
+    d, _ = run(b, ctx(2000.0, **TARIFF), BatteryState(stored_price=0.39))
+    assert (d.power_w, d.reason) == (2000.0, battery.REASON_CHARGING_SOLAR)
+
+
+def test_the_price_is_kept_over_a_restart():
+    state = BatteryState.from_dict(BatteryState(stored_price=0.2034).to_dict())
+    assert state.stored_price == pytest.approx(0.203)
+    assert BatteryState.from_dict({"stored_price": "nonsense"}).stored_price is None
+    assert BatteryState.from_dict({}).stored_price is None
 
 
 def test_under_the_reserve_the_sun_is_stored_whatever_it_pays():

@@ -7,7 +7,7 @@ A Home Assistant custom integration (**EMS**) that switches and throttles househ
 - **Runs appliances on your own solar power**, in priority order, and sets the current of appliances that can be throttled, such as a car charger.
 - **Protects the monthly peak** of the Belgian *capaciteitstarief*: it lowers an appliance's current as a quarter hour fills up and switches it off only as a last resort.
 - **Five modes per appliance**: `partial_solar`, `full_solar`, `forced`, `off_peak` and `unmanaged`.
-- **Drives a home battery**: it stores the sun for the house, keeps a reserve for the peak, and never charges a car.
+- **Drives a home battery**: it stores the sun for the house, keeps a reserve for the peak, and never charges another battery (a car, for one) unless you ask for it.
 - **Tells you why**: every appliance has a status that says why it is on or off, there is a dashboard card, and problems show up under Settings → Repairs.
 - **Works on any entities**: a switch, a number for the current, and your meter's sensors. No device-specific support is needed.
 

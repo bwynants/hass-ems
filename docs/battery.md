@@ -7,7 +7,7 @@
 - **A preset fills in the entities** of a battery EMS knows: for now the Anker SOLIX Solarbank Max AC.
 - **Below its reserve the battery comes first.** It takes the sun before any appliance, and is charged back up from the grid in the cheap tariff period.
 - **Above its reserve it follows its priority and its mode**, like an appliance.
-- **It never charges a car**, unless you ask for it once: a [boost](#a-boost-the-battery-for-the-car-once). It discharges for the house and for appliances that are not themselves a battery.
+- **It never charges another battery** (a car, for one), unless you ask for it once: a [boost](#a-boost-the-battery-for-the-car-once). It discharges for the house and for appliances that are not themselves a battery.
 - **It weighs what a stored kWh costs** against your prices: storing and discharging happen when they pay.
 - **A new battery starts `unmanaged`.** EMS counts with it but does not drive it, and its status says what EMS would do. Choose another mode when that looks right.
 - **One battery** per EMS entry.
@@ -150,7 +150,7 @@ In `full_solar` in winter there is little surplus, and the battery is then only 
 Above the reserve the battery covers what the house draws beyond the sun, in the peak and the off-peak period alike.
 
 - **Never more than the house draws.** Counted are the house itself and the managed appliances that are not a battery. An appliance with a car battery sensor is a battery; so is one with *This appliance is a battery* switched on.
-- **So it never charges a car.** A car on grid power draws from the grid, whatever the battery does. The one exception is a [boost](#a-boost-the-battery-for-the-car-once).
+- **So it never charges another battery.** A car on grid power draws from the grid, whatever the battery does. The one exception is a [boost](#a-boost-the-battery-for-the-car-once).
 - **Not for a small shortfall.** Under the *minimum discharge power* (100 W), averaged over a minute, the battery stays off; once discharging it goes on down to half of that. At a few tens of watts a battery mostly feeds its own losses.
 - **Only when it pays**: see [What a stored kWh is worth](#what-a-stored-kwh-is-worth).
 - **When you let it**: see [Discharging for the house: when](#discharging-for-the-house-when).
@@ -173,16 +173,25 @@ With the battery's two energy counters configured, EMS works the round-trip effi
 EMS weighs every kWh against the four prices of the set-up (import and export, peak and off-peak; see [Configuration](configuration.md)), the battery's *round-trip efficiency* and its *cost per cycle*.
 
 ```
-a stored kWh costs = export price ÷ efficiency + cost per cycle
+a stored kWh costs = what it was bought for ÷ efficiency + cost per cycle
 ```
 
 | Decision | Happens when |
 |---|---|
 | Discharging for the house | the import price now is at least what a stored kWh costs |
-| Charging on the sun | the export price now is less than (dearest import price × efficiency) − cost per cycle |
+| Charging on the sun | a kWh of sun stored now (export price ÷ efficiency + cost per cycle) costs less than the dearest import price |
 | Charging from the grid in `off_peak` | the import price now ÷ efficiency + cost per cycle is less than the dearest import price |
 
-With the default prices (0.40 / 0.20 import, 0.10 export), 85 % and no cost per cycle, all three always pay, and nothing changes. It starts to matter with a cost per cycle, with a high export price, and with dynamic prices: at an import price of 0.10 the battery leaves the house on the grid.
+With the default prices (0.40 / 0.20 import, 0.10 export), 85 % and no cost per cycle, a battery that only charges on the sun always pays on all three, and nothing changes. It starts to matter with a cost per cycle, with a high export price, with dynamic prices (at an import price of 0.10 the battery leaves the house on the grid), and for what was charged from the grid.
+
+**What it was bought for** is kept as one average for the energy above the reserve:
+
+- **The sun is bought at the export price** of the moment it is stored: that is the income given up. **What comes from the grid is bought at the import price** of that moment. The sun's part of a charge is the surplus the battery is entitled to, after the appliances ahead of it; the rest is the grid's.
+- **Each charge is mixed in by its energy.** 2 kWh of sun at 0.10 and 2 kWh from the grid at 0.20 make 4 kWh at 0.15.
+- **So a kWh charged in the cheap period is not given back in it.** At 0.20 and 85 % it costs 0.235 out of the battery: more than the 0.20 it would save there, less than the 0.40 of the dear period. That matters after `off_peak`, `forced` or a one-off charge.
+- **It is one average, not a layer per source.** A battery that is half sun and half grid is discharged in the cheap period too (0.15 ÷ 0.85 is under 0.20), the grid's half with it.
+- **Discharging leaves the average as it is**, and so does standing by. Down at the reserve nothing bought is left, and it starts again. The reserve itself is not in it: that is there for the quarter-hour peak, which is never weighed.
+- **Where nothing is known** (just after this was added, or without a *capacity*) what is stored counts as sun at the export price of now. The average is kept over a restart, to the cent.
 
 - **The cost per cycle** is the purchase price ÷ (capacity × number of cycles). 2,000 for 7 kWh and 6,000 cycles is about 0.05 per kWh.
 - **Never weighed:** restoring the reserve, a discharge for the quarter-hour peak, `forced`, a one-off charge and a boost. Those are safety or your own choice.
@@ -227,6 +236,7 @@ The battery does not change how the appliances are treated: they are planned, th
 - **The appliances do not see the battery discharge.** What it gives is added back to the grid reading and to the quarter so far before the appliances are judged. A car charger gets no extra room because the battery is covering the house.
 - **Above the reserve** the battery covers the house anyway, so the meter ends the quarter lower than the appliances are planned for. That is extra margin.
 - **Below the reserve it steps in only when nothing is left to cut:** no managed appliance is drawing, and the house alone would end the quarter over the High limit. It then gives what is too much, down to the device's discharge floor, and never more than the house draws.
+- **Its own charging is not the house.** What the battery charges from the grid is on the meter too, but it is left out of what the house is over: stopping the charge is all it takes. So a house that fits under the limit by itself only stops the charge; the battery does not discharge for it. A battery that is `unmanaged` is not EMS's to stop, and what it charges counts as the house.
 - **It waits while it can still make it up.** What the house is over is spread over the rest of the quarter: that is the *need*. The battery answers once the need reaches half its discharge power (1,750 W for a 3,500 W battery), not before. A peak in the house (an oven heating up) is often gone before then, and the reserve is left alone. If it stays, the need grows as the quarter runs out and the battery answers in time, with the other half of its power as margin. Once it answers, it goes on until the need is gone. While it waits the status is *Waiting – the peak can still be made up later*, nothing is charged, and the announcements are held as when it discharges.
 - **The warnings stay on the real meter.** *Quarterly Demand High* comes on when the quarter is still heading over the limit with the battery discharging at its maximum, or empty.
 - **The announcement waits only while the battery covers the peak.** As with an appliance being cut, the *high* and *critical* announcements are held while the battery gives all that the house is over. A battery that is too small, at its maximum with the house still over, holds nothing back: the announcement goes out as without a battery, so someone can still switch something off.
@@ -286,7 +296,7 @@ On the battery's own device:
 
 | Entity | Type | |
 |---|---|---|
-| **Status** | Sensor (enum) | What the battery is doing and why. Attributes: `mode`, `power` (the setpoint in force; positive charging), `would_power` and `would_reason` (what EMS would do, while `unmanaged`), `state_of_charge`, `charge_power`, `discharge_power`, `claimed_power` (what the appliances after it must leave), `before_appliances`, `peak_need`, `reserve`, `floor`, `usable_reserve_kwh`, `max_charge_power`, `max_discharge_power`, `charge_once`, `not_followed`, `boost`, `boost_floor`, `offpeak_floor`, `stored_cost` (what a kWh out of the battery costs) and `price_now` |
+| **Status** | Sensor (enum) | What the battery is doing and why. Attributes: `mode`, `power` (the setpoint in force; positive charging), `would_power` and `would_reason` (what EMS would do, while `unmanaged`), `state_of_charge`, `charge_power`, `discharge_power`, `claimed_power` (what the appliances after it must leave), `before_appliances`, `peak_need`, `reserve`, `floor`, `usable_reserve_kwh`, `max_charge_power`, `max_discharge_power`, `charge_once`, `not_followed`, `boost`, `boost_floor`, `offpeak_floor`, `stored_cost` (what a kWh out of the battery costs, from what the energy above the reserve was [bought for](#what-a-stored-kwh-is-worth)) and `price_now` |
 | **Helping prevent the peak** | Binary sensor | On while the battery discharges and that keeps the [quarter-hour peak](#the-quarter-hour-peak) down: nothing managed is left to cut and the house alone would end the quarter over the High limit. That is so below the reserve (status *Discharging – quarter-hour peak*) and above it, where it covers the house anyway. Attributes: `covers_peak` (it gives all of what the house is over, so the quarter is held under High; false when it is at its maximum and only lowers the quarter), `peak_need` and `discharge_power` (as on the status sensor) |
 | **Mode** | Select | See [Charging](#charging) |
 | **Peak reserve** | Number (%) | See [The reserve](#the-reserve) |

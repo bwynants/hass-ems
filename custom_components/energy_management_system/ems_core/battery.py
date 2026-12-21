@@ -309,6 +309,10 @@ class BatteryContext:
     # How far (W) the house is over what the quarter still allows, once
     # nothing managed is left to cut. 0: no peak to answer.
     peak_need_w: float = 0.0
+    # The meter as it reads, with what the battery itself charges, is over
+    # what the quarter still allows: the charge stops. Not a peak to answer
+    # by itself: the house alone may well fit (see ``peak_need_w``).
+    meter_over: bool = False
     # Set when EMS is not controlling (switched off, shutting down, the grid
     # measurement lost): the battery is kept at 0 W.
     hold: bool = False
@@ -370,6 +374,11 @@ class BatteryState:
     readback_writes: int = 0
     # Answering a peak: it goes on until the need is gone (see PEAK_WAIT_SHARE).
     peaking: bool = False
+    # What the energy above the reserve was bought for, on average (per kWh
+    # going in): the export given up for the sun, the import price for what
+    # came from the grid (see ``note_charge``). None: nothing is known of
+    # it, and it counts as sun.
+    stored_price: float | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -378,6 +387,7 @@ class BatteryState:
             "at_floor": self.at_floor,
             "quarter": self.quarter,
             "discharged_ws": round(self.discharged_ws, 1),
+            "stored_price": None if self.stored_price is None else round(self.stored_price, 3),
         }
 
     @classmethod
@@ -394,6 +404,12 @@ class BatteryState:
                 state.discharged_ws = max(0.0, float(raw.get("discharged_ws") or 0.0))
         except (TypeError, ValueError):
             state.quarter, state.discharged_ws = None, 0.0
+        try:
+            price = raw.get("stored_price")
+            if price is not None and float(price) >= 0:
+                state.stored_price = float(price)
+        except (TypeError, ValueError):
+            state.stored_price = None
         return state
 
 
@@ -483,15 +499,22 @@ def hidden_ceiling_amps(
     return state.discharged_ws / max(seconds_left, 1.0) / voltage
 
 
-def peak_need_w(import_w: float, discharge_w: float, allowed_w: float | None) -> float:
+def peak_need_w(import_w: float, discharge_w: float, allowed_w: float | None,
+                charge_w: float = 0.0) -> float:
     """How far (W) the house is over what the quarter still allows.
 
     ``import_w`` is the meter's reading; the discharge is added back, so the
-    figure does not fall as the battery answers it.
+    figure does not fall as the battery answers it. ``charge_w`` is what a
+    battery EMS drives is charging: that is on the meter too, but it is not
+    the house, and stopping it is all it takes. Left in, a house that fits
+    under the limit reads as over it by the charge, and the battery would
+    discharge its reserve for a peak that is not there.
     """
     if allowed_w is None:
         return 0.0
-    return max(0.0, max(0.0, import_w) + max(0.0, discharge_w) - allowed_w)
+    return max(
+        0.0, max(0.0, import_w - max(0.0, charge_w)) + max(0.0, discharge_w) - allowed_w
+    )
 
 
 def covers_peak(power_w: float | None, need_w: float, step_w: float = 1.0) -> bool:
@@ -556,35 +579,92 @@ def _smooth(batt: BatteryInput, state: BatteryState, target: float, reason: str)
     return _sign(value) * _quantise(abs(value), batt.step_w)
 
 
-def stored_cost(batt: BatteryInput, ctx: BatteryContext) -> float | None:
-    """What a kWh out of the battery costs: the export income given up to
-    store it, through the round-trip losses, plus the wear. None without prices."""
+def note_charge(
+    batt: BatteryInput, state: BatteryState, ctx: BatteryContext, charge_w: float,
+    seconds: float, capacity_kwh: float | None,
+) -> None:
+    """Keep the average price of what is stored above the reserve.
+
+    What the battery charges this cycle is bought at a price: the sun at
+    what exporting it pays now, and what the sun does not cover at what
+    importing costs now. The sun's part is the surplus the battery is
+    entitled to, after the appliances ahead of it. That price is mixed into
+    the average, weighted by the energy: what is above the reserve already,
+    and what this cycle adds.
+
+    Only above the reserve: the reserve is restored from the grid and kept
+    for the quarter-hour peak, which is never weighed. Down at the reserve
+    there is nothing left of what was bought, and the average starts again.
+    Discharging takes energy out at the average and leaves it as it is.
+
+    Without prices, a capacity or a state of charge nothing is kept.
+    """
+    if (
+        ctx.cost_now is None or ctx.gain_now is None or batt.soc is None
+        or not capacity_kwh or capacity_kwh <= 0
+    ):
+        return
+    held_kwh = (batt.soc - batt.reserve_soc) / 100.0 * capacity_kwh
+    if held_kwh <= 0:
+        state.stored_price = None
+        return
+    if charge_w <= 0 or seconds <= 0 or not ctx.grid_known:
+        return
+    ahead_w = 0.0 if batt.mode == MODE_UNMANAGED else ctx.ahead_w
+    sun_w = min(charge_w, max(0.0, ctx.surplus_w - ahead_w))
+    price = (sun_w * ctx.gain_now + (charge_w - sun_w) * ctx.cost_now) / charge_w
+    added_kwh = charge_w * seconds / 3_600_000.0
+    before = state.stored_price if state.stored_price is not None else ctx.gain_now
+    state.stored_price = (before * held_kwh + price * added_kwh) / (held_kwh + added_kwh)
+
+
+def _cost_out(batt: BatteryInput, price_in: float) -> float:
+    """What a kWh out costs that was bought for ``price_in`` going in:
+    through the round-trip losses, plus the wear."""
+    efficiency = batt.efficiency if 0 < batt.efficiency <= 1 else 1.0
+    return price_in / efficiency + batt.cycle_cost
+
+
+def stored_cost(
+    batt: BatteryInput, ctx: BatteryContext, state: BatteryState | None = None
+) -> float | None:
+    """What a kWh out of the battery costs: what it was bought for (see
+    ``note_charge``), through the round-trip losses, plus the wear. Where
+    nothing is known of what is stored it counts as sun: the export income
+    given up now. None without prices."""
     if ctx.cost_now is None or ctx.gain_now is None:
         return None
-    efficiency = batt.efficiency if 0 < batt.efficiency <= 1 else 1.0
-    return ctx.gain_now / efficiency + batt.cycle_cost
+    price = ctx.gain_now
+    if state is not None and state.stored_price is not None:
+        price = state.stored_price
+    return _cost_out(batt, price)
 
 
-def _worth(batt: BatteryInput, ctx: BatteryContext) -> tuple[bool, bool, bool]:
+def _worth(batt: BatteryInput, ctx: BatteryContext,
+           state: BatteryState | None = None) -> tuple[bool, bool, bool]:
     """Whether discharging, charging on the sun and charging from the grid
     in the cheap period pay, on the prices of this cycle.
 
-    * Discharging: importing now costs at least what the stored kWh did.
-    * The sun: exporting it now pays less than it will save when it comes
-      back out at the dearest price, after the losses and the wear.
+    * Discharging: importing now costs at least what the stored kWh did,
+      whatever it was bought from (``stored_cost``).
+    * The sun: a kWh of it stored (the export given up now, through the
+      losses, plus the wear) costs less than importing one at the dearest
+      price. That is about the next kWh, not about what is stored already.
     * The grid: buying it now, through the losses and with the wear, is
       cheaper than buying at the dearest price later.
 
     Without prices everything pays.
     """
-    cost = stored_cost(batt, ctx)
+    cost = stored_cost(batt, ctx, state)
     if cost is None:
         return True, True, True
     efficiency = batt.efficiency if 0 < batt.efficiency <= 1 else 1.0
     best = ctx.cost_best if ctx.cost_best is not None else ctx.cost_now
     return (
         ctx.cost_now >= cost,
-        ctx.gain_now < best * efficiency - batt.cycle_cost,
+        # The wear is per kWh that comes out, as in ``stored_cost``: taken
+        # per kWh that goes in it weighed (1 - efficiency) too much.
+        _cost_out(batt, ctx.gain_now) < best,
         ctx.cost_now / efficiency + batt.cycle_cost < best,
     )
 
@@ -620,7 +700,7 @@ def _wanted(batt: BatteryInput, state: BatteryState, ctx: BatteryContext,
     deficit = max(0.0, ctx.feedable_w - ctx.surplus_w)
     state.deficits.append(deficit)
     mode = batt.mode
-    worth_discharge, worth_solar, worth_grid = _worth(batt, ctx)
+    worth_discharge, worth_solar, worth_grid = _worth(batt, ctx, state)
     # The cheap-period charge of `off_peak` is the one charge that is a
     # calculation; `forced` and a one-off charge are asked for as they are.
     unworthy_grid = (
@@ -663,8 +743,9 @@ def _wanted(batt: BatteryInput, state: BatteryState, ctx: BatteryContext,
         state.surpluses.append(solar_room)
         state.surplus_at = now
     charge = 0.0
-    # Not while the house is over the limit: charging would add to the peak.
-    if can_charge and ctx.peak_need_w <= 0:
+    # Not while the house is over the limit, alone or with what the battery
+    # charges: charging would add to the peak.
+    if can_charge and ctx.peak_need_w <= 0 and not ctx.meter_over:
         if grid_charge:
             if ctx.ceiling_w is None:
                 charge = batt.max_charge_w
