@@ -36,6 +36,7 @@ from .const import (
     SETPOINT_UP_AVERAGING_SECONDS,
     PEAK_BUDGET_MIN_HORIZON_SECONDS,
     SETPOINT_GAP_MAX_AMPS, SETPOINT_GAP_SETTLE_SECONDS, SETPOINT_GAP_SMOOTHING,
+    SETPOINT_HOLD_BACK_SHARE, SETPOINT_HOLD_BACK_SECONDS,
     PLAN_BASE_SECONDS, PLAN_RAISE_MIN_AMPS, PLAN_LOWER_MIN_AMPS,
     PLAN_RAISE_WORTH_AMPS,
     PLAN_NO_SPRINT_SECONDS, PLAN_LOWER_WORTH_AMPS,
@@ -160,6 +161,33 @@ def _idle(app: ApplianceInput) -> bool:
     )
 
 
+def _holds_back(app: ApplianceInput, state: ApplianceState, now) -> bool:
+    """A charger that has drawn well under its setpoint for a while.
+
+    A car tapering off near full, or at its own limit: what it leaves
+    unused is not room it will take, so its setpoint is not raised after
+    it (see SETPOINT_HOLD_BACK_SECONDS). Timed on a live reading only; a
+    power-sensor dropout says nothing either way and leaves the timer as it
+    is. Mutates ``state.holding_back_since``.
+    """
+    last = state.last_fixed_amps
+    if (
+        not app.has_fixed_amps or not app.has_power_sensor or not app.entity_on
+        or last is None
+    ):
+        state.holding_back_since = None
+        return False
+    if not app.measured_live or app.measured_amps is None:
+        return False
+    margin = max(SETPOINT_GAP_MAX_AMPS, SETPOINT_HOLD_BACK_SHARE * last)
+    if last - app.measured_amps <= margin:
+        state.holding_back_since = None
+        return False
+    if state.holding_back_since is None:
+        state.holding_back_since = now
+    return (now - state.holding_back_since).total_seconds() >= SETPOINT_HOLD_BACK_SECONDS
+
+
 def draws_nothing(app: ApplianceInput) -> bool:
     """Switched on, with a live power reading under NOT_CONSUMING_AMPS.
 
@@ -215,6 +243,7 @@ def track_car(state: ApplianceState, car: str | None, connected: bool) -> tuple[
         state.last_soc = None
         state.setpoint_gap = 0.0
         state.not_consuming_since = None
+        state.holding_back_since = None
     state.last_car = car
     return car, swapped
 
@@ -1267,6 +1296,10 @@ class _Cycle:
         if state.last_fixed_amps is not None and _idle(app):
             scaled = min(scaled, state.last_fixed_amps)
             state.setpoint_gap = 0.0
+        # A car that takes well under what it is offered: the same, before
+        # it is down to nothing (see `_holds_back`).
+        if _holds_back(app, state, self.now):
+            scaled = min(scaled, state.last_fixed_amps)
         return scaled
 
     def _command(
@@ -1377,7 +1410,11 @@ class _Cycle:
         elif reason != REASON_STOP_DELAYED and app.has_fixed_amps and (
             p.over_ceiling
             or (p.forced_additive and p.ramp_budget < app.max_amps)
-        ):
+        ) and not draws_nothing(app):
+            # Not for a charger that draws nothing (a full car): the peak
+            # limit is not what holds it at 0 A, and the room of an unused
+            # quarter grows past its maximum and starts small again at the
+            # next, so the reason changed twice a quarter all night.
             reason = REASON_PEAK_LIMITED
         self.decisions.append(ApplianceDecision(
             app.uid, True, reason, mode=p.mode, setpoint=commanded, draw=used,

@@ -10,7 +10,7 @@ import pytest
 from ems_core.const import (
     NOT_CONSUMING_GRACE_SECONDS, SOC_FULL_PERCENT, PEAK_GATE_SHED_CYCLES,
     PEAK_CUT_HOLD_SECONDS, FIXED_AMPS_MAX_STEP_UP, PEAK_SHED_GUARD_SECONDS,
-    PEAK_CUT_SETTLE_SECONDS, SETPOINT_GAP_MAX_AMPS,
+    PEAK_CUT_SETTLE_SECONDS, SETPOINT_GAP_MAX_AMPS, SETPOINT_HOLD_BACK_SECONDS,
     DEMAND_QUARTER_SECONDS,
 )
 from ems_core.models import (
@@ -1880,8 +1880,9 @@ def test_a_late_step_is_cut_at_once():
 def test_setpoint_gap_is_capped_for_a_car_that_holds_back():
     # The car takes 8 A whatever it is offered (its own limit, a nearly full
     # battery). That is not the charger's gap: the learned gap stops at the
-    # cap, so the setpoint ends that much over the budget (-3 + 15.65 =
-    # 12.65 A) and no further.
+    # cap, so the setpoint can end that much over the budget (-3 + 15.65 =
+    # 12.65 A) and no further. It does not get there: a car that far under
+    # its setpoint is not raised after a minute (SETPOINT_HOLD_BACK_SECONDS).
     states = _running(last=12.0)
     setpoint = 12.0
     for i in range(60):
@@ -1892,7 +1893,8 @@ def test_setpoint_gap_is_capped_for_a_car_that_holds_back():
         if r.fixed_amps_commands:
             setpoint = r.fixed_amps_commands[0].value
     assert abs(states["a"].setpoint_gap - SETPOINT_GAP_MAX_AMPS) < 0.01
-    assert 14.0 <= setpoint <= 12.65 + SETPOINT_GAP_MAX_AMPS
+    assert 12.0 <= setpoint <= 12.65 + SETPOINT_GAP_MAX_AMPS
+    assert states["a"].holding_back_since is not None
 
 
 def test_setpoint_gap_waits_for_the_reading_to_follow_a_write():
@@ -2700,3 +2702,96 @@ def test_a_top_up_into_a_house_that_imports_is_counted_once_too():
     by = {d.uid: d for d in res.decisions}
     assert by["first"].on
     assert by["second"].available == pytest.approx(7.0)
+
+
+def _taper(draws, *, seconds=10):
+    """A forced charger on grid power, one cycle per draw; returns the
+    setpoint after each cycle."""
+    start = T0 + timedelta(seconds=120)
+    old = T0 - timedelta(hours=1)
+    state = ApplianceState(
+        is_on=True, last_change=old, last_fixed_amps=13.0, last_fixed_amps_change=old,
+    )
+    states = {"a": state}
+    out = []
+    for n, draw in enumerate(draws):
+        now = start + timedelta(seconds=seconds * n)
+        app = _app(
+            mode=MODE_FORCED, has_fixed_amps=True, fixed_amps_value=state.last_fixed_amps,
+            max_amps=32, entity_on=True, measured_amps=draw, has_power_sensor=True,
+            fixed_amps_hold_seconds=15,
+        )
+        left = DEMAND_QUARTER_SECONDS - (now - T0).total_seconds()
+        # The house draws 2.5 A; the less the car has taken, the more room
+        # the rest of the quarter has.
+        excess = -2.5
+        aim = 14.0 + (11.5 - draw) * (now - start).total_seconds() / left
+        record_excess([app], states, excess)
+        optimize([app], states, excess_amps=excess, peak_amps=14.5, energy=_energy(),
+                 now=now, proj_amps=aim + 0.5, aim_amps=aim, high_proj_amps=aim + 0.5)
+        out.append(state.last_fixed_amps)
+    return out
+
+
+def test_a_car_that_takes_less_is_not_offered_more():
+    """Tapering off near full, the car left the quarter under-used, the room
+    for the rest of it grew and the setpoint was raised after it: 13 A to
+    25 A in ten minutes while the car went from 9 A to nothing."""
+    draws = [11.5] * 6 + [9.0] * 6 + [7.0] * 12 + [5.0] * 24
+    setpoints = _taper(draws)
+    held = setpoints[11 + SETPOINT_HOLD_BACK_SECONDS // 10]
+    assert max(setpoints[11 + SETPOINT_HOLD_BACK_SECONDS // 10:]) == held
+    assert held < 16.0
+
+
+def test_a_car_that_takes_what_it_is_offered_is_still_raised():
+    # The same quarter with a car that follows its setpoint 1 A under it.
+    start = T0 + timedelta(seconds=120)
+    old = T0 - timedelta(hours=1)
+    state = ApplianceState(
+        is_on=True, last_change=old, last_fixed_amps=8.0, last_fixed_amps_change=old,
+    )
+    states = {"a": state}
+    for n in range(40):
+        now = start + timedelta(seconds=10 * n)
+        app = _app(
+            mode=MODE_FORCED, has_fixed_amps=True, fixed_amps_value=state.last_fixed_amps,
+            max_amps=32, entity_on=True, measured_amps=state.last_fixed_amps - 1.0,
+            has_power_sensor=True, fixed_amps_hold_seconds=15,
+        )
+        record_excess([app], states, -2.5)
+        optimize([app], states, excess_amps=-2.5, peak_amps=14.5, energy=_energy(),
+                 now=now, proj_amps=14.5, aim_amps=14.0, high_proj_amps=14.5)
+    assert state.last_fixed_amps > 11.0
+    assert state.holding_back_since is None
+
+
+def test_holding_back_still_lets_the_setpoint_come_down():
+    setpoints = _taper([5.0] * 12)
+    state_after = setpoints[-1]
+    assert state_after <= 13.0
+
+
+def test_a_full_car_is_not_reported_as_held_down_by_the_peak_limit():
+    """Switched on in the cheap period, full, drawing nothing: its budget is
+    under its maximum early in a quarter and over it later, and the reason
+    went from `peak_limited` to `off_peak_tariff` and back twice a quarter."""
+    old = T0 - timedelta(hours=1)
+
+    def reason(draw, aim):
+        app = _app(
+            mode=MODE_OFF_PEAK, has_fixed_amps=True, fixed_amps_value=10.9, max_amps=32,
+            entity_on=True, measured_amps=draw, has_power_sensor=True,
+        )
+        states = {"a": ApplianceState(
+            is_on=True, last_change=old, last_fixed_amps=10.9, last_fixed_amps_change=old,
+        )}
+        res = optimize([app], states, excess_amps=-2.5, peak_amps=14.5,
+                       energy=_energy(off_peak=True), now=T0 + timedelta(minutes=5),
+                       proj_amps=aim + 0.5, aim_amps=aim, high_proj_amps=aim + 0.5)
+        return res.decisions[0].reason
+
+    # Early in the quarter (little room) and late (more than its maximum).
+    assert reason(0.0, 14.0) == reason(0.0, 60.0) == "off_peak_tariff"
+    # A car that charges is held down by the limit, as before.
+    assert reason(10.0, 14.0) == "peak_limited"

@@ -84,6 +84,7 @@ All of this holds only while the appliance can still make up for it: as long as 
 A charger draws less than the current it is allowed: at a 12.5 A limit it may draw 11.3 A. EMS learns that gap from the power sensor and adds it to the setpoint, so the appliance draws what was budgeted.
 
 - The gap is capped at 2 A (`SETPOINT_GAP_MAX_AMPS`), so a car that holds back on its own, at its own limit or nearly full, does not wind the setpoint up.
+- That cap bounds how far the setpoint sits above the budget, not the budget itself: a car that takes less leaves the quarter under-used, and the room for the rest of it grows. So the setpoint is not raised while the appliance has drawn well under it for a minute: more than 2 A under it, or a quarter of the setpoint when that is more (`SETPOINT_HOLD_BACK_SECONDS`, `SETPOINT_HOLD_BACK_SHARE`). It may still come down, and it is raised again as soon as the appliance takes what it is offered.
 - It needs a power sensor; without one nothing is corrected.
 
 ### A car that draws nothing

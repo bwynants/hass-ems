@@ -123,6 +123,10 @@ class ApplianceState:
     # added to the wanted draw so the appliance really draws it. See
     # SETPOINT_GAP_MAX_AMPS. Transient; relearned within a minute.
     setpoint_gap: float = 0.0
+    # Since when it has drawn well under its setpoint (see
+    # SETPOINT_HOLD_BACK_SECONDS); None while it takes what it is offered.
+    # Transient.
+    holding_back_since: datetime | None = None
 
     def forget_setpoint(self) -> None:
         """Drop the setpoint tracking when the appliance goes off.
@@ -133,6 +137,7 @@ class ApplianceState:
         counter and the post-cut hold belong to the run that just ended.
         """
         self.last_fixed_amps = None
+        self.holding_back_since = None
         self.last_fixed_amps_change = None
         self.peak_cut_at = None
         self.peak_gate_low_cycles = 0

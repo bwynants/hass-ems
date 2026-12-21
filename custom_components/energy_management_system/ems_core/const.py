@@ -316,6 +316,16 @@ PEAK_AIM_SAFETY = 0.1
 # own limit, a nearly full battery) is not the charger's gap, and must not
 # wind the setpoint up.
 SETPOINT_GAP_MAX_AMPS = 2.0
+# That cap bounds how far the setpoint sits above the budget, not the budget
+# itself: a car that takes less leaves the quarter under-used, the room for
+# the rest of it grows, and the setpoint was raised after it (13 A to 25 A
+# in ten minutes, 19 writes, while a car tapered off from 9 A to nothing).
+# So the setpoint is not raised while the appliance has drawn this far under
+# it for SETPOINT_HOLD_BACK_SECONDS: the gap cap, or this share of the
+# setpoint when that is more (an appliance that always runs a fixed share
+# under its setpoint is not holding back). It may still come down.
+SETPOINT_HOLD_BACK_SHARE = 0.25
+SETPOINT_HOLD_BACK_SECONDS = 60
 # Planning the setpoint of a running appliance on grid power. Worked out
 # from the surplus of one cycle, every shortage is answered at once and in
 # full: a kettle takes a charger down by amps, with a minute of hold and
