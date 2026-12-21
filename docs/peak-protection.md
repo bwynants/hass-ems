@@ -201,6 +201,8 @@ The `Quarterly Demand Alert` event entity fires at most once per quarter for eac
 
 The announcement is held while EMS is throttling or shedding for the peak, the Critical backstop included, and while a home battery covers all of what the house is over (see [Battery](battery.md#the-quarter-hour-peak)). Acting on an appliance that draws nothing does not hold it, since that takes nothing off the meter: once everything managed is off, the announcement follows within a minute if the risk is still there.
 
+The announcement is also held while nothing has to be switched off: what the house draws now still ends the quarter under the month peak (`reduce_by` is 0). High and Critical sit a margin under the month peak, so they can be on over a quarter that is not at risk. Once the draw no longer fits, the announcement follows at once; a quarter that fits to its end is not announced, and gets no *cleared* either.
+
 A `high` or `critical` announcement carries what to do about it: `power` (what the house draws now), `room` (what it may draw on average to the end of the quarter to stay under the month peak) and `reduce_by` (the difference).
 
 ## With a home battery

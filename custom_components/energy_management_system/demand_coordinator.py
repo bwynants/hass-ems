@@ -358,6 +358,10 @@ class QuarterlyDemandCoordinator(DataUpdateCoordinator):
             self._alert_state, quarter_id=quarter_id, high=high, critical=critical,
             minute_in_quarter=minute_in_quarter,
             hold=action_until is not None and now < action_until,
+            # Nothing to switch off: the draw as it is now ends the quarter
+            # under the month peak. Not known in the first seconds of a
+            # quarter (no ceiling yet); then it is not held for this.
+            fits=reduce_by is not None and reduce_by <= 0,
         )
         for alert_type in alert_types:
             self._emit_alert(

@@ -237,6 +237,26 @@ def test_hold_defers_until_it_lapses_and_the_risk_is_still_there():
     assert events == [ALERT_HIGH]
 
 
+def test_nothing_is_announced_while_the_draw_still_fits_under_the_month_peak():
+    # Critical stands (a margin under the peak, and hysteresis), but what the
+    # house draws now ends the quarter under the month peak: silent...
+    state, events = _run(DemandAlertState(), 100, [(True, True)] * 4, fits=True)
+    assert events == []
+    # ...and announced at once when it no longer fits.
+    state, events = _step(state, quarter_id=100, high=True, critical=True, fits=False)
+    assert events == [ALERT_CRITICAL]
+
+
+def test_a_quarter_that_fits_to_its_end_owes_no_closing_message():
+    state, events = _run(DemandAlertState(), 100, [(True, True)] * 4, fits=True)
+    assert events == []
+    state, events = _step(state, quarter_id=101, high=False, critical=False)
+    assert events == []
+    assert state.pending_verdict is False
+    state, events = resolve_quarter(state, old_peak=4.0, new_peak=4.0)
+    assert events == []
+
+
 def test_sustain_counters_are_not_persisted():
     # They change every cycle of a High; persisting them would write the
     # store each cycle, and a restart simply re-counts a few cycles.

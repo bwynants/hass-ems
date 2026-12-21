@@ -85,6 +85,7 @@ def step_alerts(
     critical: bool,
     minute_in_quarter: int | None = None,
     hold: bool = False,
+    fits: bool = False,
     high_sustain: int = DEMAND_HIGH_ALERT_SUSTAIN_CYCLES,
     critical_sustain: int = DEMAND_CRITICAL_ALERT_SUSTAIN_CYCLES,
     high_alert_minute: int = DEMAND_HIGH_ALERT_MINUTES,
@@ -105,6 +106,14 @@ def step_alerts(
     once the hold lapses, it is announced then. The sustain counters keep
     running through a hold, so a lapsed hold announces at once. Flapping
     resets the counters.
+
+    ``fits`` is True while what the house draws now still ends the quarter
+    under the month peak (nothing has to be switched off). It works as a
+    hold: High and Critical sit a margin under the month peak and latch with
+    hysteresis, so they can stand over a quarter that is no longer at risk,
+    and a warning then asks for nothing. Once the draw no longer fits it is
+    announced at once. A quarter that fits to its end is never announced and
+    so owes no closing message either.
 
     A quarter change rolls the finished quarter's "warned" status into
     ``pending_verdict`` — but only for the *directly* following quarter. After
@@ -128,15 +137,16 @@ def step_alerts(
     )
 
     minute = 99 if minute_in_quarter is None else minute_in_quarter
+    held = hold or fits
     if (
-        critical and not state.critical_announced and not hold
+        critical and not state.critical_announced and not held
         and state.critical_cycles >= critical_sustain
         and minute >= critical_alert_minute
     ):
         events.append(ALERT_CRITICAL)
         state = replace(state, critical_announced=True, high_announced=True)
     elif (
-        high and not state.high_announced and not hold
+        high and not state.high_announced and not held
         and state.high_cycles >= high_sustain
         and minute >= high_alert_minute
     ):
