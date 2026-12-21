@@ -1000,11 +1000,22 @@ class _Cycle:
                 # move.
                 state.peak_gate_low_cycles = 0
             elif (
-                state.is_on and keep_reachable is not None and keep_reachable >= need
+                state.is_on
                 and not app.has_fixed_amps and app.has_power_sensor
                 and app.entity_on and app.measured_live
                 and app.measured_amps is not None
                 and app.measured_amps < NOT_CONSUMING_AMPS
+                and (
+                    (keep_reachable is not None and keep_reachable >= need)
+                    # No projection (the first minute of a quarter): judged
+                    # as the shed-deferral below judges it, the High limit
+                    # standing in. What would follow here is exactly that
+                    # "shed deferred", which for a plug that draws nothing
+                    # is no shed at all: it appeared for one cycle at every
+                    # quarter boundary and was gone once the projection
+                    # came back.
+                    or (c.proj is None and c.shed_can_wait(need, self.remaining + p.yielded))
+                )
             ):
                 # An on/off appliance that is switched on and draws nothing
                 # (no car at the plug, or a full one). Its minimum would not

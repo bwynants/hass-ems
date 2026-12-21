@@ -741,6 +741,35 @@ def test_keep_ceiling_off_while_the_grid_reading_is_stale():
     assert r.active == []
 
 
+def test_an_idle_plug_is_not_reported_as_shed_deferred_in_the_first_minute():
+    # 2026-12-21 01:15:32 at Ief: a full car on a 9 A on/off plug, base load
+    # 9.6 A under an 18.5 A High ceiling, first minute of the quarter (no
+    # projection). The plug draws nothing, so nothing is to be cut; it used
+    # to read `peak_shed_deferred` for that minute and `forced` again once
+    # the projection came back.
+    def decide(measured, proj, excess=-9.6, seconds=30):
+        states = {}
+        app = _running_plug(states, min_amps=9, max_amps=9, measured_amps=measured,
+                            has_power_sensor=True)
+        return optimize([app], states, excess_amps=excess, peak_amps=18.5,
+                        proj_amps=proj, energy=_energy(),
+                        now=T0 + timedelta(seconds=seconds))
+
+    r = decide(0.0, None)
+    assert r.active == ["a"]
+    assert r.decisions[0].reason == "forced"
+    assert r.peak_limited == []
+    # A quarter that really has no room for it still says so (01:30:42,
+    # the projection back after the first minute).
+    r = decide(0.0, 18.6, excess=-11.4, seconds=70)
+    assert r.active == ["a"]
+    assert r.decisions[0].reason == "peak_shed_deferred"
+    # And a plug that does draw is still judged as before.
+    r = decide(9.0, None)
+    assert r.active == ["a"]
+    assert r.decisions[0].reason == "peak_shed_deferred"
+
+
 def test_keep_ceiling_never_starts_an_appliance():
     app = _app(mode=MODE_FORCED, min_amps=8, max_amps=16)
     r = optimize([app], {}, excess_amps=-12.2, peak_amps=19.6, proj_amps=32.5,
