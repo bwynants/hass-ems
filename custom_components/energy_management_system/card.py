@@ -1,6 +1,7 @@
 """The EMS dashboard cards: served by the integration, with their data API.
 
-The cards (``www/ems-card.js`` and ``www/ems-flow-card.js``) are loaded into
+The cards (``www/ems-card.js``, ``www/ems-flow-card.js`` and the six in
+``www/ems-more-cards.js``) are loaded into
 every frontend page through ``add_extra_js_url``, so installing the
 integration is all it takes — there is no dashboard resource to add. They
 need no configuration either: the ``layout`` command below tells them which
@@ -19,13 +20,15 @@ from homeassistant.components.http import StaticPathConfig
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.loader import async_get_integration
+from homeassistant.util import dt as dt_util
 
 from .const import (
     DOMAIN, CONF_NAME, CONF_PRIORITY, CONF_ENTITY_ID, CONF_FIXED_AMPS, CONF_FIXED_CURRENT,
     CONF_POWER_SENSOR, CONF_EV_SOC_SENSOR, CONF_CONNECTED_SENSOR,
     CONF_PEAK_TARIFF_SENSOR, DEFAULT_PRIORITY, get_appliances, get_battery,
     CONF_BATTERY_SOC_SENSOR, CONF_SOLAR_PRODUCTION, CONF_GRID_EXPORT, CONF_VOLTAGE,
-    DEFAULT_VOLTAGE,
+    DEFAULT_VOLTAGE, CONF_DEMAND_POWER_CURRENT_PEAK_SENSOR,
+    CONF_DEMAND_POWER_CONSUMED_SENSOR,
 )
 from . import ems_core
 
@@ -34,6 +37,7 @@ _WWW = Path(__file__).parent / "www"
 CARD_FILES = {
     f"/{DOMAIN}/ems-card.js": _WWW / "ems-card.js",
     f"/{DOMAIN}/ems-flow-card.js": _WWW / "ems-flow-card.js",
+    f"/{DOMAIN}/ems-more-cards.js": _WWW / "ems-more-cards.js",
 }
 _SETUP_FLAG = f"{DOMAIN}_card_registered"
 
@@ -105,6 +109,7 @@ async def async_setup_card(hass: HomeAssistant) -> None:
 
     websocket_api.async_register_command(hass, ws_layout)
     websocket_api.async_register_command(hass, ws_activity)
+    websocket_api.async_register_command(hass, ws_forecast)
 
 
 def _registered(ent_reg: er.EntityRegistry, specs, owner_id: str) -> dict[str, str]:
@@ -165,6 +170,11 @@ def build_layout(hass: HomeAssistant) -> list[dict[str, Any]]:
                 for key, conf_key in (
                     ("solar", CONF_SOLAR_PRODUCTION), ("grid", CONF_GRID_EXPORT),
                     ("voltage", CONF_VOLTAGE),
+                    # The meter's running average of the quarter and its
+                    # power, for the quarter and month-peak cards: their
+                    # history is the meter's, not EMS's.
+                    ("quarter_average", CONF_DEMAND_POWER_CURRENT_PEAK_SENSOR),
+                    ("power", CONF_DEMAND_POWER_CONSUMED_SENSOR),
                 )
                 if config.get(conf_key)
             },
@@ -207,3 +217,53 @@ def ws_activity(hass: HomeAssistant, connection, msg) -> None:
             for key, placeholders in coordinator.issues.active_details
         ],
     })
+
+
+def build_forecast(sun, local_now) -> dict[str, Any]:
+    """Today's solar forecast against what came, hour by hour.
+
+    ``sun`` is the entry's ``SunPlanner`` (None while it has none). The
+    hours are the ones with sun in the forecast; an hour's forecast is the
+    one that stood when the hour began (see ``ForecastAccuracy``).
+    """
+    if sun is None:
+        return {"available": False, "hours": []}
+    today = local_now.date().isoformat()
+    hours = [
+        {
+            "hour": hour,
+            "forecast_wh": round(record.get("forecast", 0.0)),
+            "actual_wh": round(record.get("actual", 0.0)),
+            # Seconds of the hour that were measured: under a full hour the
+            # production is of part of it.
+            "seen": round(record.get("seen", 0.0)),
+        }
+        for hour, record in sorted((sun.accuracy.hourly.get(today) or {}).items())
+    ]
+    share = sun.share or {}
+    return {
+        "available": True,
+        "day": today,
+        "hour": local_now.hour,
+        "hours": hours,
+        # Produced ÷ forecast over the last finished hours, or None.
+        "today": sun.today,
+        "share": share.get("share"),
+        "share_learned": bool(share.get("learned")),
+        "typical": share.get("typical"),
+        "days": share.get("days"),
+    }
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): f"{DOMAIN}/forecast",
+    vol.Required("entry_id"): str,
+})
+@callback
+def ws_forecast(hass: HomeAssistant, connection, msg) -> None:
+    """Today's solar forecast against the production, per hour."""
+    coordinator = hass.data.get(DOMAIN, {}).get(msg["entry_id"])
+    if coordinator is None:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown EMS entry")
+        return
+    connection.send_result(msg["id"], build_forecast(coordinator.sun, dt_util.now()))
