@@ -207,6 +207,12 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         # load EMS can still take off the meter (see ``peak_sheddable_kw``).
         self._battery_charge_w = 0.0
         self._battery_counted_charge_w = 0.0
+        # The battery holds the quarter this cycle (it covers what the house
+        # is over, or waits with power to make it up later), and what it
+        # can still give on top (W): load EMS can still take off the meter
+        # as much as an appliance it can cut (see ``peak_sheddable``).
+        self._battery_holds_peak = False
+        self._battery_spare_w = 0.0
         # The battery's call this cycle, (snapshot, decision), for the cycle
         # record; the snapshot is None while recording is off.
         self._battery_record = None
@@ -985,6 +991,8 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         """
         # The battery's call of this cycle, for the cycle record.
         self._battery_record = None
+        self._battery_holds_peak = False
+        self._battery_spare_w = 0.0
         raw = get_battery(self.entry)
         if raw is None:
             self.battery_data = None
@@ -1289,6 +1297,13 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             decision.reason == battery.REASON_PEAK_WAIT
         ):
             self._note_peak_action(now)
+            # And it is load the controller can still take off, for the
+            # High and Critical flags themselves: they were on for seven
+            # minutes of a quarter the battery waited for and then covered.
+            self._battery_holds_peak = True
+            self._battery_spare_w = max(
+                0.0, batt.max_discharge_w + min(decision.power_w or 0.0, 0.0)
+            )
 
         usable = None
         capacity = _parse_number(raw.get(CONF_BATTERY_CAPACITY_KWH))
@@ -1791,6 +1806,16 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
                 "peak_action_until": self._peak_action_until,
                 "managed_amps": round(kept_amps, 2),
                 "managed_power": _kw(kept_amps),
+                # No appliance counts here (see ``peak_sheddable`` below),
+                # but the battery is decided in a critical cycle as in any
+                # other: while it holds the quarter the flags are released.
+                # Critical can latch a cycle before the battery is seen to
+                # answer, and would otherwise stand for the rest of it.
+                "peak_sheddable": self.enabled and self._battery_holds_peak,
+                "peak_sheddable_kw": round(
+                    self._battery_spare_w / 1000.0
+                    if self.enabled and self._battery_holds_peak else 0.0, 2
+                ),
             }
 
         if not self.enabled:
@@ -1911,13 +1936,21 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             # A battery EMS has charging counts as well: its charge is
             # stopped in the cycle the house goes over what the quarter
             # allows, which clears this at once too.
-            "peak_sheddable": result.decided_amps > NOT_CONSUMING_AMPS or battery_charging,
+            # So does a battery that holds the quarter by discharging, or
+            # waits with the power to: with what it can still give as the
+            # amount, the hold-back lapses as for an appliance once the
+            # quarter is lost even with the battery at full power.
+            "peak_sheddable": (
+                result.decided_amps > NOT_CONSUMING_AMPS or battery_charging
+                or self._battery_holds_peak
+            ),
             # What that load draws on the meter (measured at the start of the
             # cycle): the demand side's Critical hold-back only times out
             # once the quarter is lost even without it. With what the battery
             # charges: that is stopped too once the appliances are off, so
             # the quarter is not lost while stopping it would still save it.
             "peak_sheddable_kw": round(
-                _kw(managed_amps) + self._battery_charge_w / 1000.0, 2
+                _kw(managed_amps) + self._battery_charge_w / 1000.0
+                + (self._battery_spare_w / 1000.0 if self._battery_holds_peak else 0.0), 2
             ),
         }

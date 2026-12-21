@@ -593,6 +593,46 @@ async def test_a_grid_sensor_reading_zero_while_the_meter_is_gone_is_not_believe
     assert all(power <= 0 for power in batt_calls.power)
 
 
+async def test_high_and_critical_stay_off_while_the_battery_holds_the_quarter(
+    hass, freezer, calls, batt_calls
+):
+    """Seen on a device: the battery waited for a peak it could make up,
+    then covered it, and Critical was on for seven minutes of that quarter.
+    Only a managed appliance still drawing held the flags back; a battery
+    with the power to answer did not."""
+    freezer.move_to(datetime(2026, 12, 14, 10, 9, 30, tzinfo=timezone.utc))
+    set_sources(hass, grid=5800.0, solar=0.0, house=5800.0)
+    set_demand(hass, 3.0, 5.8, 5.0)
+    set_battery(hass, soc=12.0)
+    coordinator = await setup(hass, make_entry(entry_data=DEMAND))
+    demand = coordinator.demand_coordinator
+    await run_cycles(hass, freezer, calls, 3)
+
+    # Waiting: 1 kW over, 3.5 kW to give.
+    assert coordinator.battery_data["reason"] == "peak_wait"
+    assert coordinator.data["peak_sheddable"] is True
+    assert coordinator.data["peak_sheddable_kw"] == pytest.approx(3.5)
+    assert demand.data["estimate"] > demand.data["critical_limit"]
+    assert (demand.data["high"], demand.data["critical"]) == (False, False)
+
+
+async def test_high_latches_when_the_battery_cannot_cover_the_quarter(
+    hass, freezer, calls, batt_calls
+):
+    # The same quarter with a battery of 500 W: it discharges, the house
+    # is still over, and the flags come on as without a battery.
+    freezer.move_to(datetime(2026, 12, 14, 10, 9, 30, tzinfo=timezone.utc))
+    set_sources(hass, grid=5800.0, solar=0.0, house=5800.0)
+    set_demand(hass, 3.0, 5.8, 5.0)
+    set_battery(hass, soc=12.0)
+    coordinator = await setup(hass, make_entry(entry_data=DEMAND, max_discharge_w=500))
+    await run_following(hass, freezer, calls, batt_calls, 3, 5800.0)
+
+    assert coordinator.battery_data["reason"] == "peak"
+    assert not coordinator.data.get("peak_sheddable")
+    assert coordinator.demand_coordinator.data["high"] is True
+
+
 @pytest.mark.parametrize(("max_discharge_w", "held"), [(1800, True), (500, False)])
 async def test_only_a_battery_that_covers_the_peak_holds_the_announcement(
     hass, freezer, calls, batt_calls, max_discharge_w, held
@@ -769,7 +809,9 @@ async def test_in_a_peak_the_charge_is_stopped_and_nothing_is_left_to_shed(
     hass, freezer, calls, batt_calls
 ):
     """A battery charging from the grid, and the house over what the quarter
-    allows: the charge is not started, so High is free to latch."""
+    allows: the charge is not started. What is left to take off is not a
+    charge, but the battery itself: it waits with 3.5 kW for 1.4 kW too
+    much, and holds the flags as long as it does."""
     freezer.move_to(datetime(2026, 12, 14, 10, 9, 30, tzinfo=timezone.utc))
     set_sources(hass, grid=5800.0, solar=0.0, house=5800.0)
     set_demand(hass, 3.0, 5.8, 5.0)
@@ -779,9 +821,12 @@ async def test_in_a_peak_the_charge_is_stopped_and_nothing_is_left_to_shed(
 
     assert coordinator.battery_data["peak_need_w"] > 0
     assert not [p for p in batt_calls.power if p > 0]
-    # Critical by now: that result carries no flag at all, which reads as
-    # nothing left to shed.
-    assert not coordinator.data.get("peak_sheddable")
+    assert coordinator.battery_data["reason"] == "peak_wait"
+    # Critical latched in the first cycle, before the battery was seen to
+    # wait; held by it, the flag is released again.
+    assert coordinator.data["peak_sheddable"] is True
+    assert coordinator.data["peak_sheddable_kw"] == pytest.approx(3.5)
+    assert coordinator.demand_coordinator.data["critical"] is False
 
 
 async def test_a_house_that_fits_without_the_charge_is_not_a_peak(
