@@ -54,8 +54,8 @@ Open the integration, **Add home battery**:
 | Maximum discharge power (W) | ❌ | Lower than the setpoint entity's maximum: 800 W on an ordinary socket, for example |
 | Discharge floor of the device (%) | ❌ | The state of charge the device itself never goes below (default 5) |
 | Round-trip efficiency (%) | ❌ | What comes back out of what goes in (default 85). See [What a stored kWh is worth](#what-a-stored-kwh-is-worth) |
-| Charge energy counter | ❌ | The battery's own lifetime counter of what it charged (kWh). With the next one, the efficiency is learnt instead of taken from the figure above. See [The efficiency, learnt](#the-efficiency-learnt) |
-| Discharge energy counter | ❌ | The battery's own lifetime counter of what it discharged (kWh) |
+| Charge energy counter | ❌ | A counter of what the battery took from the house (kWh), on its AC side. With the next one, the efficiency is learnt instead of taken from the figure above. See [The efficiency, learnt](#the-efficiency-learnt) |
+| Discharge energy counter | ❌ | A counter of what the battery gave to the house (kWh), on its AC side |
 | Cost per cycle (per kWh) | ❌ | The wear per kWh discharged, in the currency of your prices (default 0: left out) |
 | Minimum discharge power (W) | ❌ | A shortfall under this is not discharged for (default 100; 0 discharges for any shortfall) |
 | Charge limit of the device (%) | ❌ | The state of charge at which it stops charging (default 100). Set it to the charge limit in the battery's own app: with a higher value here, a battery that stops at its own limit is reported as not doing what EMS asked |
@@ -103,6 +103,24 @@ Not tested on the device. The preset was written from the source of the official
           scan_interval: 30
   ```
 
+- <a id="energy-counters-on-the-ac-side"></a>**Energy counters on the AC side.** The preset fills in the battery's own two counters (*cumulative charge energy* and *cumulative discharge energy*). Replace them: they measure the cells, not what the battery takes from and gives to the house. The conversion losses are not in them, and the discharge counter also goes up while the battery stands by (0.2 to 0.3 kWh a day on a Solarbank Max AC), so the learnt efficiency comes out too high. The same holds for the battery in the Energy dashboard, which then shows a discharge on a day the battery gave nothing. The battery has no kWh counters on its AC side, but it has the power there, and Home Assistant can add that up:
+
+  1. **Settings → Devices & services → Helpers → Create helper → Integral sensor**, twice:
+
+     | | Charged | Discharged |
+     |---|---|---|
+     | Input sensor | the integration's `grid_import_power` (in Dutch *Afnemend vermogen van het net*) | the integration's `load_power` (in Dutch *Thuis Lading*) |
+     | Metric prefix | k | k |
+     | Time unit | Hours | Hours |
+     | Integration method | Left Riemann sum | Left Riemann sum |
+     | Max sub-interval | 1 minute | 1 minute |
+     | Device class | Energy | Energy |
+
+     The maximum sub-interval keeps the helper counting while the power does not change.
+  2. In EMS, open the battery (**Reconfigure**) and pick the two helpers as *Charge energy counter* and *Discharge energy counter*. They start at 0; EMS takes that as a replaced counter and starts its window again.
+  3. In **Settings → Dashboards → Energy**, pick the same two helpers for the battery, and the two power sensors for its power.
+
+  Checked on one Solarbank Max AC without an Anker meter: there the two power sensors follow what the battery takes and gives at its own connection, within 1 %. Check on yours that they read 0 while the battery does nothing and the house draws power.
 - Features of the Anker app (backup reserve, fast charging, storm guard) override the setpoint. EMS reports a battery that does not do what it was told, see [Repairs](#repairs).
 
 ## Taking over and giving back
@@ -167,6 +185,8 @@ With the battery's two energy counters configured, EMS works the round-trip effi
 - **A figure under 50 % or over 102 % is not taken:** that is a counter or a capacity that is wrong. The *Capacity* must be filled in.
 - **Where to see it:** the attributes of the battery's status sensor: `efficiency` (in use, %), `efficiency_learned`, `efficiency_charged_kwh` of `efficiency_needed_kwh`, and `standby_kwh` (lost standing by in this window).
 - **Which side the counters measure matters.** Counters on the battery's DC side leave the inverter's losses out and give too good a figure; the grid (AC) side is what a stored kWh really costs.
+- **A discharge counter must not count the battery's own consumption.** EMS already adds what is lost standing by; a counter that goes up while the battery gives nothing counts it twice.
+- **A battery without counters on its AC side** can be given two: see [the Anker SOLIX](#energy-counters-on-the-ac-side) for how.
 
 ### What a stored kWh is worth
 
