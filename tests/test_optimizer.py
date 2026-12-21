@@ -2643,3 +2643,60 @@ def test_track_car_nothing_plugged_in_is_no_car():
     assert track_car(state, "Megane", connected=False) == (None, False)
     assert state.last_car is None
     assert track_car(state, "X1", connected=True) == ("X1", False)
+
+
+def test_a_grid_top_up_is_counted_once_against_the_next_appliance():
+    """The sun leaves 4 A, two chargers draw 6 A each, the High limit is
+    16 A: the second has 4 + 16 - 6 = 14 A, whatever mode the first is in.
+    Behind a solar mode that tops up 2 A from the grid it was given 12."""
+    old = T0 - timedelta(hours=1)
+    seen = {}
+    for mode in (MODE_FORCED, MODE_PARTIAL_SOLAR):
+        kw = dict(
+            has_fixed_amps=True, fixed_amps_value=6, entity_on=True,
+            measured_amps=6.0, has_power_sensor=True,
+        )
+        apps = [
+            _app(name="first", priority=1, mode=mode, **kw),
+            _app(name="second", priority=2, mode=MODE_FORCED, max_amps=32, **kw),
+        ]
+        states = {
+            a.uid: ApplianceState(
+                is_on=True, last_change=old, last_fixed_amps=6.0, last_fixed_amps_change=old,
+            )
+            for a in apps
+        }
+        for _ in range(30):
+            record_excess(apps, states, 4.0)
+        res = optimize(apps, states, excess_amps=4.0, peak_amps=16.0,
+                       energy=_energy(), now=T0 + timedelta(minutes=5))
+        seen[mode] = {d.uid: d.available for d in res.decisions}["second"]
+    assert seen[MODE_FORCED] == pytest.approx(14.0)
+    assert seen[MODE_PARTIAL_SOLAR] == pytest.approx(14.0)
+
+
+def test_a_top_up_into_a_house_that_imports_is_counted_once_too():
+    """The house imports 3 A, a solar-mode charger held on draws 6 A from
+    the grid: the forced one after it has 16 - 3 - 6 = 7 A, not 1."""
+    old = T0 - timedelta(hours=1)
+    kw = dict(
+        has_fixed_amps=True, fixed_amps_value=6, entity_on=True,
+        measured_amps=6.0, has_power_sensor=True,
+    )
+    apps = [
+        _app(name="first", priority=1, mode=MODE_PARTIAL_SOLAR, hysteresis_seconds=7200, **kw),
+        _app(name="second", priority=2, mode=MODE_FORCED, max_amps=32, **kw),
+    ]
+    states = {
+        a.uid: ApplianceState(
+            is_on=True, last_change=old, last_fixed_amps=6.0, last_fixed_amps_change=old,
+        )
+        for a in apps
+    }
+    for _ in range(30):
+        record_excess(apps, states, 4.5)
+    res = optimize(apps, states, excess_amps=-3.0, peak_amps=16.0,
+                   energy=_energy(), now=T0 + timedelta(minutes=5))
+    by = {d.uid: d for d in res.decisions}
+    assert by["first"].on
+    assert by["second"].available == pytest.approx(7.0)

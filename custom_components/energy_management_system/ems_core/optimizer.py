@@ -1394,8 +1394,16 @@ class _Cycle:
         grid_used = max(used - solar_used, 0.0)
         if p.forced_additive and app.has_fixed_amps:
             self.give += max(min(grid_used, used - min_a), 0.0)
-        self.remaining -= solar_used if p.forced_additive else used
-        c.draw(grid_used)
+        # Each amp comes off once. A solar mode's top-up takes ``remaining``
+        # below zero, which is import the next appliance already counts
+        # against the ceiling (as it does the house's); taken off the
+        # ceiling as well, it was counted twice, and the appliance after a
+        # topping-up one was held that much under the limit.
+        if p.forced_additive:
+            self.remaining -= solar_used
+            c.draw(grid_used)
+        else:
+            self.remaining -= used
 
 
 class _Ceilings:
