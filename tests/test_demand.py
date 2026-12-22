@@ -274,3 +274,69 @@ def test_peak_ceiling_follows_the_minimal_peak_and_skips_the_boundary():
     assert round(r.peak_ceiling, 6) == 6.0
     # First minute of a quarter: the running average still lags, no figure.
     assert _demand(current_so_far=1.0, seconds_done=30).peak_ceiling is None
+
+
+# ---- the two steps apart: what is measured, what is judged ------------------
+
+def _room(**kw):
+    from ems_core.demand import quarter_room
+    base = dict(
+        current_so_far=3.0, power_consumed=5.8, month_max_src=5.0, minimal=4.0,
+        high_safety=0.4, crit_safety=0.2, seconds_done=600, shed_safety=0.1,
+        aim_safety=0.1,
+    )
+    base.update(kw)
+    return quarter_room(**base)
+
+
+def test_the_room_of_a_quarter_carries_no_flags():
+    # Ten minutes in, 3.0 kW used, drawing 5.8 kW: heading for 4.93 kW, over
+    # Critical (4.8). Measured, that is all there is to say.
+    room = _room()
+    assert round(room.estimate, 2) == 4.93
+    assert (room.high, room.critical, room.critical_held) == (False, False, False)
+    assert round(room.high_ceiling, 2) == 4.8
+    assert round(room.projected_ceiling, 2) == 4.5
+
+
+def test_the_flags_are_judged_on_the_room_and_leave_it_as_it_was():
+    from ems_core.demand import quarter_flags
+    room = _room()
+    judged = quarter_flags(
+        room, current_so_far=3.0, power_consumed=5.8, seconds_done=600,
+        minute_in_quarter=10, high_on=False, critical_on=False,
+    )
+    assert (judged.high, judged.critical) == (True, True)
+    assert (room.high, room.critical) == (False, False)
+    # With load the controller can still take off, they are held back.
+    held = quarter_flags(
+        room, current_so_far=3.0, power_consumed=5.8, seconds_done=600,
+        minute_in_quarter=10, high_on=False, critical_on=False,
+        sheddable_on=True, sheddable_kw=1.8,
+    )
+    assert (held.high, held.critical) == (False, False)
+    assert held.projected_ceiling == room.projected_ceiling
+
+
+def test_the_two_steps_together_are_compute_demand():
+    from dataclasses import asdict
+    from ems_core.demand import quarter_flags
+    for seconds_done in (0, 30, 300, 420, 600, 890):
+        for sheddable_on in (False, True):
+            for high_on in (False, True):
+                judged = dict(
+                    minute_in_quarter=seconds_done // 60, high_on=high_on,
+                    critical_on=high_on, sheddable_on=sheddable_on,
+                    sheddable_kw=1.0, held_seconds=70.0,
+                )
+                whole = compute_demand(
+                    current_so_far=3.0, power_consumed=5.8, month_max_src=5.0,
+                    minimal=4.0, high_safety=0.4, crit_safety=0.2,
+                    seconds_done=seconds_done, shed_safety=0.1, aim_safety=0.1,
+                    **judged,
+                )
+                apart = quarter_flags(
+                    _room(seconds_done=seconds_done), current_so_far=3.0,
+                    power_consumed=5.8, seconds_done=seconds_done, **judged,
+                )
+                assert asdict(whole) == asdict(apart)
