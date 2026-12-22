@@ -158,3 +158,36 @@ async def test_nothing_is_judged_while_home_assistant_stops(hass, freezer, calls
     await run_cycles(hass, freezer, calls, 3)
     assert judged == []
     assert demand.data is published
+
+
+async def test_a_refresh_just_after_the_quarter_turned_does_not_use_the_old_one(
+    hass, freezer, calls
+):
+    # A refresh between two cycles decides on the last reading. Taken five
+    # seconds before the quarter's end, its ceilings are the room of those
+    # five seconds: tens of kW. Two seconds into the next quarter they say
+    # nothing, and there is no projection yet.
+    freezer.move_to(datetime(2026, 12, 14, 10, 14, 25, tzinfo=timezone.utc))
+    set_sources(hass, grid=2000, house=2000)
+    meter(hass, 1.9, 2.0)
+    coordinator = await setup(hass, make_entry("unmanaged", entry_data=DEMAND))
+    await run_cycles(hass, freezer, calls, 3)            # to 10:14:55
+    assert coordinator.demand_coordinator.view["seconds_left"] == 5
+    assert coordinator.demand_coordinator.view["projected_ceiling"] > 100
+
+    used = []
+    ceilings = coordinator._ceilings                     # noqa: SLF001
+
+    def note(now, voltage):
+        used.append(ceilings(now, voltage))
+        return used[-1]
+
+    coordinator._ceilings = note                         # noqa: SLF001
+    freezer.tick(7)                                      # 10:15:02, no cycle
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+
+    assert used and used[-1]["current"] is False
+    assert used[-1]["proj"] is None and used[-1]["high_proj"] is None
+    # The aim is the flat rate: 4.5 kW.
+    assert used[-1]["aim"] == 4500 / 230

@@ -248,14 +248,6 @@ CRITICAL_HOLD_BACK_SECONDS = 60
 # and judges nothing: the announcements and the stale check count cycles.
 DEMAND_MIN_STEP_SECONDS = 8
 
-# How long High waits for the controller to have had a cycle on the
-# reading that puts the quarter over the limit. The demand side runs on its
-# own timer and can be the first to see a new load; the controller then
-# has not said yet that it will cut an appliance or answer with the
-# battery, and High and Critical were on for a cycle in a quarter that was
-# held. Two cycles: with a controller that does not come, High comes.
-CONTROL_ANSWER_SECONDS = 20
-
 # How long a load EMS has just switched off still counts as load it is
 # taking off the meter. The meter shows it for a cycle longer, and an
 # estimate made on that reading says the quarter is lost when the shed has

@@ -7,7 +7,7 @@ works; the three threshold values come from plain numeric config fields.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import datetime
 import logging
 
@@ -22,7 +22,6 @@ from .ems_core.demand import quarter_flags, quarter_reset_offset, quarter_room
 from .ems_core.models import DemandResult
 from .ems_core.demand_alerts import DemandAlertState, resolve_quarter, step_alerts
 from .const import (
-    CONTROL_ANSWER_SECONDS,
     DEMAND_MIN_STEP_SECONDS,
     DOMAIN,
     CONF_DEMAND_POWER_CURRENT_PEAK_SENSOR,
@@ -90,9 +89,6 @@ class QuarterlyDemandCoordinator(DataUpdateCoordinator):
         # appliance gate); None when that is not the case. Feeds the bounded
         # hold-back in compute_demand.
         self._critical_held_since = None
-        # Since when the quarter has been heading over the High limit with
-        # the flag still off (see CONTROL_ANSWER_SECONDS).
-        self._over_since = None
         # The month-max value before its most recent change (the "was X kW"),
         # so a new monthly peak can be reported against the previous one.
         # Persisted so it survives restarts.
@@ -424,7 +420,6 @@ class QuarterlyDemandCoordinator(DataUpdateCoordinator):
         # While the controller still has a managed appliance drawing power,
         # High must not latch: the controller cuts or sheds that load first
         # (see compute_demand).
-        control = self.control_coordinator
         sheddable_on = bool(control_data.get("peak_sheddable") and answering)
 
         r = quarter_flags(
@@ -442,21 +437,6 @@ class QuarterlyDemandCoordinator(DataUpdateCoordinator):
                 if self._critical_held_since is not None else 0.0
             ),
         )
-        # A High that is new this cycle waits until the controller has had
-        # a cycle on the same reading: it may cut an appliance or answer
-        # with the battery, and says so only then.
-        if r.high and not self._high_on:
-            if self._over_since is None:
-                self._over_since = now
-            seen = getattr(control, "cycle_at", None)
-            if (
-                answering
-                and (seen is None or seen < self._over_since)
-                and (now - self._over_since).total_seconds() < CONTROL_ANSWER_SECONDS
-            ):
-                r = replace(r, high=False, critical=False)
-        else:
-            self._over_since = None
         if not r.critical_held:
             self._critical_held_since = None
         elif self._critical_held_since is None:

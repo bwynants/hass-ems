@@ -157,8 +157,6 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         # Until when the last load EMS switched off still counts as load it
         # is taking off the meter (see ``peak_sheddable``).
         self._shed_settle_until = None
-        # When the last cycle started (see ``_async_update_data``).
-        self.cycle_at = None
         # Repairs issues: when each source entity was first seen unavailable,
         # and each appliance's run of failed commands.
         self.issues = IssueReporter(hass, entry.entry_id)
@@ -952,10 +950,11 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
     def _ceilings(self, now, voltage: float) -> dict:
         """The quarter-hour ceilings (amps) the appliances are judged on.
 
-        The quarter is the meter's. Ceilings the demand side worked out in
-        another quarter than the one this cycle falls in (it runs on its own
-        timer, up to a cycle earlier) are the previous quarter's: at the
-        boundary there is no projection, and the aim is the flat rate.
+        The quarter is the meter's. In a control cycle the ceilings are of
+        this cycle's own reading. A refresh between two cycles decides on
+        the last reading, up to a cycle old, and that can be the previous
+        quarter's: at the boundary there is no projection, and the aim is
+        the flat rate.
 
         With a home battery they are lowered by what it discharged this
         quarter: energy the meter did not count, and room the appliances
@@ -976,9 +975,10 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             aim = self._demand_amps("aim_limit", voltage)
             current = False
         # Spread over the time the ceilings themselves were spread over, not
-        # over what is left now: both terms grow with 1/seconds_left, and
-        # seconds before the end of a quarter a cycle's difference between
-        # them is tens of amps.
+        # over what is left now. In a control cycle those are the same; in
+        # a refresh between two cycles they are not, and both terms grow
+        # with 1/seconds_left: seconds before the end of a quarter a few
+        # seconds' difference between them is tens of amps.
         hidden_left = (demand.get("seconds_left") if current else None) or seconds_left
         hidden = battery.hidden_ceiling_amps(
             self.battery_state, quarter, hidden_left, voltage
@@ -1597,9 +1597,6 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             _LOGGER.debug("==== EMS cycle skipped: Home Assistant is stopping ====")
             return self.data if self.data is not None else {}
 
-        # When this cycle read the house: the demand side holds High until
-        # the controller has had a cycle on what it saw itself.
-        self.cycle_at = dt_util.utcnow()
         config = {**self.entry.data, **self.entry.options}
         appliances = get_appliances(self.entry)
         _LOGGER.debug(
