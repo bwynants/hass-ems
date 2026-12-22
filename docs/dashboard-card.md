@@ -91,7 +91,7 @@ All take `entry_id` (default: the first EMS entry) and `title` (default: the car
 ### EMS battery
 
 - **The bar** is the state of charge, with the device's floor and the reserve marked. It turns orange at or under the reserve.
-- **What a stored kWh costs against the grid price now**, with whether discharging pays: see [What a stored kWh is worth](battery.md#what-a-stored-kwh-is-worth).
+- **What a stored kWh costs against the grid price now**, with whether discharging pays: see [What a stored kWh is worth](advanced/battery.md#what-a-stored-kwh-is-worth).
 - **The round-trip efficiency** in use, learnt or configured, and how far the learning is.
 - **What was lost standing by**, the reserve kept for a peak in kWh, and the sun still expected.
 

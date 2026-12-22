@@ -33,7 +33,7 @@ Problems EMS cannot solve itself are raised under **Settings → Repairs** (in E
 | Issue | Raised when |
 |---|---|
 | Grid sensors have stopped reporting | None of the `grid_export_sensor`, the `demand_power_consumed_sensor` and the `demand_power_current_peak_sensor` has reported for 10 minutes (`GRID_STALE_SECONDS`) — the same condition that makes the optimizer hold the setpoints |
-| No grid power sensor is configured | The entry has no `grid_export_sensor`: an installation from 0.17 or earlier that ran on the solar − house load estimate. EMS holds the running appliances at their minimum and starts nothing until one is selected in the options. See [Without a grid sensor](configuration.md#without-a-grid-sensor) |
+| No grid power sensor is configured | The entry has no `grid_export_sensor`: an installation from 0.17 or earlier that ran on the solar − house load estimate. EMS holds the running appliances at their minimum and starts nothing until one is selected in the options. See [Without a grid sensor](advanced/surplus.md#without-a-grid-sensor) |
 | Source entity unavailable | A configured source (grid, solar, voltage, tariff, or a managed appliance's switch, power sensor, setpoint or connected sensor) has been missing or unavailable for 3 minutes (`ISSUE_SOURCE_UNAVAILABLE_SECONDS`), at start-up or later. One issue per entity; the sources of an `unmanaged` appliance are not watched |
 | An appliance does not follow its on/off command / its ampere setpoint | The command was accepted, but 30 s later (`COMMAND_VERIFY_SECONDS`) the switch or the setpoint entity still reads something else, 3 times in a row. EMS keeps repeating the command meanwhile. Typical causes: the appliance limits the value itself, or something else writes the same entity. It clears once the entity reads what EMS commanded |
 | An appliance is in off-peak mode, but no peak tariff sensor is set | The appliance has `off_peak` stored and no `peak_tariff_sensor` is configured, so there is no cheap period to wait for. EMS runs it as `partial_solar` meanwhile. It clears when you choose another mode or configure a tariff sensor. See [A single tariff](modes.md#a-single-tariff) |
@@ -68,4 +68,4 @@ Turn on `debug_log` in the integration's options to write the full per-cycle dec
 - `control starting; adopted appliance state:` shows what the controller took over after a restart.
 - `setpoint cut` marks a setpoint lowered for the grid ceiling.
 - `shed for the quarter-hour peak` marks an appliance switched off for the peak, with the lockout.
-- `grid measurement lost` and `grid sensors stale` are explained in [Restarts and lost measurements](restarts-and-lost-measurements.md).
+- `grid measurement lost` and `grid sensors stale` are explained in [Restarts and lost measurements](advanced/restarts-and-lost-measurements.md).

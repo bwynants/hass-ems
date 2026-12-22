@@ -1,5 +1,5 @@
 # The image the Home Assistant tests (tests/ha) run in, for a machine
-# without Python 3.14. See docs/development.md, "Running the tests".
+# without Python 3.14. See docs/advanced/development.md, "Running the tests".
 FROM python:3.14-slim
 COPY requirements.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir -r /tmp/requirements.txt

@@ -69,19 +69,31 @@ After installing, go to **Settings → Devices & Services → Add Integration** 
 
 ## Documentation
 
+In two parts. **The basics** are what you need to set EMS up and live with it. **In depth** is how it decides, for when you want to know why it did something.
+
+### The basics
+
 | Page | What it covers |
 |---|---|
-| [Configuration](docs/configuration.md) | Every set-up field, adding appliances, how the surplus is calculated |
-| [Runtime modes](docs/modes.md) | What each mode does, the rules they share, force-charging a car |
-| [Peak protection](docs/peak-protection.md) | The capacity tariff: limits, throttling, shedding, warnings |
-| [Home battery](docs/battery.md) | Setting one up, the reserve, charging and discharging, the solar forecast |
+| [Configuration](docs/configuration.md) | Every set-up field, adding appliances and a home battery |
+| [Runtime modes](docs/modes.md) | What each mode does, the rules they share, force-charging a car, charge once |
+| [Peak protection](docs/peak-protection.md) | The capacity tariff: limits, what happens as a quarter fills up, warnings |
+| [Home battery](docs/battery.md) | Setting one up, the reserve, charging and discharging, its entities |
 | [Entities](docs/entities.md) | Every entity EMS creates, per appliance and EMS-wide |
 | [Dashboard card](docs/dashboard-card.md) | The built-in cards and their options: EMS, EMS flow, and six smaller ones |
 | [Blueprints](docs/blueprints.md) | Ready-made automations: peak announcement, problem warning, battery by the solar forecast, charge once on plugging in, mode by the clock |
 | [Diagnostics and repairs](docs/diagnostics-and-repairs.md) | The status sensor, the diagnostics download, repairs, the debug log |
-| [Restarts and lost measurements](docs/restarts-and-lost-measurements.md) | Start-up, shutdown, and what happens when the meter stops reporting |
 | [Troubleshooting](docs/troubleshooting.md) | Symptoms and what to check |
-| [Development](docs/development.md) | Tests, replay scenarios, the checks on GitHub |
+
+### In depth
+
+| Page | What it covers |
+|---|---|
+| [How the surplus is calculated](docs/advanced/surplus.md) | The signed budget, and an installation without a grid sensor |
+| [Peak protection in depth](docs/advanced/peak-protection.md) | The two ceilings, how a setpoint is planned, shedding as late as possible, ramping back up, when High and Critical turn on |
+| [Home battery in depth](docs/advanced/battery.md) | Taking over and giving back, what a stored kWh is worth, the learnt efficiency, the quarter-hour peak, the setpoint, the solar forecast |
+| [Restarts and lost measurements](docs/advanced/restarts-and-lost-measurements.md) | Start-up, shutdown, and what happens when the meter stops reporting |
+| [Development](docs/advanced/development.md) | Tests, replay scenarios, the checks on GitHub |
 
 ## License
 

@@ -81,6 +81,6 @@ A grid sensor that is still present but has not reported for 10 minutes (`GRID_S
 
 - holds the setpoints (no ramp-up);
 - does not keep an appliance on, or defer a shed, on the strength of the projection;
-- raises a repair (see [Diagnostics and repairs](diagnostics-and-repairs.md#repairs)).
+- raises a repair (see [Diagnostics and repairs](../diagnostics-and-repairs.md#repairs)).
 
 Three sensors count as proof of life: the `grid_export_sensor`, the `demand_power_consumed_sensor` and the `demand_power_current_peak_sensor`. One of them reporting is enough. Meters that publish only on change go quiet for many minutes on a flat load while perfectly healthy; the running average of the quarter keeps moving through such a stretch, so a steady load does not raise the alarm. A feed that really dies goes `unavailable` instead, which is the lost-measurement case above.
