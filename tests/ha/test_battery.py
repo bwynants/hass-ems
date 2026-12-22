@@ -504,17 +504,18 @@ async def test_below_the_reserve_the_battery_answers_a_house_peak(
     coordinator = await setup(hass, make_entry(entry_data=DEMAND, max_discharge_w=1800))
     await run_following(hass, freezer, calls, batt_calls, 3, 5800.0)   # now 10:10:00, 600 s in
 
-    # About 1 kW: the demand side's figures are up to a cycle old.
-    assert -1200.0 <= batt_calls.power[-1] <= -950.0
+    # Its first answer is the whole need as the demand side had it then,
+    # up to a cycle old (1.4 kW at start-up, about 1 kW now); after that
+    # it moves part of the way to the need each cycle.
     assert coordinator.battery_data["reason"] == "peak"
+    assert -1450.0 <= batt_calls.power[-1] <= -950.0, batt_calls.power
 
     # It answers and the meter drops by what it gives: the need is still
-    # judged on what the house draws, so it keeps giving.
-    set_sources(hass, grid=4800.0, solar=0.0, house=5800.0)
-    set_demand(hass, 3.0, 4.8, 5.0)
-    set_battery(hass, soc=12.0, discharge=1000.0)
-    await run_cycles(hass, freezer, calls, 1)
-    assert -1100.0 <= batt_calls.power[-1] <= -700.0
+    # judged on what the house draws, so it keeps giving: less each cycle,
+    # as the average in this test stands still while the quarter runs out.
+    await run_following(hass, freezer, calls, batt_calls, 4, 5800.0)
+    assert all(power < 0 for power in batt_calls.power), batt_calls.power
+    assert batt_calls.power == sorted(batt_calls.power), batt_calls.power
     assert coordinator.battery_data["reason"] == "peak"
 
 

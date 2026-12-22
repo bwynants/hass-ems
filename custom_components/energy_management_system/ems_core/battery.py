@@ -105,6 +105,22 @@ SURPLUS_SAMPLE_SECONDS = 8
 # draws still more, and for the cycles it takes the battery to answer.
 # Once it answers it goes on until the need is gone.
 PEAK_WAIT_SHARE = 0.5
+# While it answers a peak, the discharge moves this share of the way to the
+# need each cycle; the first answer is the whole need. The need is the
+# meter's reading with the discharge added back, and the reading may be a
+# cycle or two behind the setpoint (the meter itself, or the path its
+# reading takes). Followed whole, a reading that had not dropped yet read
+# as a larger need and more was ordered; then it had dropped by more than
+# was added back and nothing was ordered: full power and nothing in turn,
+# about once a minute, and a quarter that ended over the limit. At this
+# share the swing dies out with a reading up to three cycles late.
+PEAK_GAIN = 0.4
+# A battery that held the quarter goes on counting as holding it for this
+# many cycles in which the need reads as more than it can give. Right
+# after its first answer the meter has not dropped yet, the answer is
+# added back to a reading that does not hold it, and for a cycle or two
+# the need reads as nearly twice what it is.
+PEAK_COVER_GRACE_CYCLES = 3
 # Charging from the grid takes what is free under the quarter-hour limit
 # now, plus at most this much (W): the appliances after the battery need a
 # minute or so to make room, and until they have, the house is over the
@@ -524,7 +540,8 @@ def peak_need_w(import_w: float, discharge_w: float, allowed_w: float | None,
     )
 
 
-def covers_peak(power_w: float | None, need_w: float, step_w: float = 1.0) -> bool:
+def covers_peak(power_w: float | None, need_w: float, step_w: float = 1.0,
+                within_w: float | None = None) -> bool:
     """Whether a discharge answers all of the peak need.
 
     Only then is the battery holding the quarter under the High limit, and
@@ -534,9 +551,15 @@ def covers_peak(power_w: float | None, need_w: float, step_w: float = 1.0) -> bo
     the announcement would wait for the whole quarter while the peak is set
     regardless. The discharge is rounded down to the setpoint's step, so
     one step short still counts as covering.
+
+    ``within_w`` is what the battery can give while it answers a peak: a
+    need within that is covered although the discharge is still on its way
+    to it (see PEAK_GAIN).
     """
     if power_w is None or need_w <= 0:
         return False
+    if within_w is not None and power_w < 0 and need_w <= within_w:
+        return True
     return -power_w >= need_w - max(step_w, 1.0)
 
 
@@ -742,8 +765,12 @@ def _wanted(batt: BatteryInput, state: BatteryState, ctx: BatteryContext,
         state.peaking = False
     elif not state.at_floor:
         if state.peaking or ctx.peak_need_w >= PEAK_WAIT_SHARE * batt.max_discharge_w:
+            answering = state.peaking and (state.power_w or 0.0) < 0
             state.peaking = True
             peak = min(ctx.peak_need_w, deficit, batt.max_discharge_w)
+            if answering:
+                before = -state.power_w
+                peak = before + PEAK_GAIN * (peak - before)
         else:
             # It can still be made up later, if it is still there then.
             peak_waits = True

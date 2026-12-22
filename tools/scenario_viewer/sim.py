@@ -436,7 +436,8 @@ def run(records: list[dict], opts: BatteryOptions | None, *,
                 bool(reasons & PEAK_ACTION_REASONS)
                 or (c.kind == "critical" and managed > NOT_CONSUMING_AMPS)
                 or (decision is not None and decision.reason == battery.REASON_PEAK
-                    and battery.covers_peak(decision.power_w, need, 1.0))
+                    and battery.covers_peak(
+                        decision.power_w, need, 1.0, opts.max_discharge_w))
             )
             if acting:
                 action_until = c.now.timestamp() + PEAK_ACTION_HOLD_SECONDS

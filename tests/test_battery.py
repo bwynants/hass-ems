@@ -155,7 +155,7 @@ def test_once_it_answers_a_peak_it_goes_on_until_the_need_is_gone():
     run(batt(soc=12.0), ctx(-2600.0, peak_need_w=1800.0), state)
     d, _ = run(batt(soc=12.0, discharge_w=1800.0), ctx(-2600.0, peak_need_w=900.0),
                state, NOW + timedelta(seconds=10))
-    assert (d.power_w, d.reason) == (-900.0, battery.REASON_PEAK)
+    assert d.reason == battery.REASON_PEAK and -1800.0 < d.power_w < -900.0
     d, _ = run(batt(soc=12.0, discharge_w=900.0), ctx(-2600.0, peak_need_w=0.0),
                state, NOW + timedelta(seconds=20))
     assert d.power_w == 0.0
@@ -163,6 +163,22 @@ def test_once_it_answers_a_peak_it_goes_on_until_the_need_is_gone():
     d, _ = run(batt(soc=12.0), ctx(-2600.0, peak_need_w=900.0),
                state, NOW + timedelta(seconds=30))
     assert d.reason == battery.REASON_PEAK_WAIT
+
+
+def test_the_first_answer_to_a_peak_is_the_whole_need_and_then_part_of_the_way():
+    # The need is the meter with the discharge added back, and the meter
+    # may not show the last setpoint yet: followed whole, the discharge
+    # swung between full power and nothing.
+    state = BatteryState()
+    d, _ = run(batt(soc=12.0), ctx(-2600.0, peak_need_w=1800.0), state)
+    assert d.power_w == -1800.0
+    d, _ = run(batt(soc=12.0, discharge_w=1800.0), ctx(-2600.0, peak_need_w=2600.0),
+               state, NOW + timedelta(seconds=10))
+    assert d.power_w == pytest.approx(-(1800.0 + battery.PEAK_GAIN * 800.0), abs=1)
+    before = -d.power_w
+    d, _ = run(batt(soc=12.0, discharge_w=before), ctx(-2600.0, peak_need_w=400.0),
+               state, NOW + timedelta(seconds=20))
+    assert d.power_w == pytest.approx(-(before + battery.PEAK_GAIN * (400.0 - before)), abs=1)
 
 
 def test_a_peak_discharge_never_exceeds_the_house():
