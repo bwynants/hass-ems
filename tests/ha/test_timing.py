@@ -112,22 +112,15 @@ def battery_house(hass, freezer, calls, phase, lag, **battery) -> House:
 
 
 async def held_quarter(hass, freezer, calls, phase, lag) -> House:
-    # 4.5 kW so far; at 10:10 the house goes to 5.8 kW, about 1 kW more than
-    # the quarter has room for. The battery can cover that.
+    # 4.5 kW all along; at 10:25 the house goes to 5.8 kW, about 1 kW more
+    # than the quarter has room for. The battery can cover that. In the
+    # second quarter of the run: by then EMS knows how late the meter is.
     house = battery_house(hass, freezer, calls, phase, lag)
     await house.start(at(8), house_kw=4.5, plug_on=False)
-    await house.run(120 - phase)
-    await house.run(330, house_kw=5.8)                   # past 10:15
+    await house.run(1020 - phase)
+    await house.run(330, house_kw=5.8)                   # past 10:30
     return house
 
-
-# With the meter and the battery's own sensors a cycle or more late, the
-# controller sees its own discharge two cycles after ordering it. It orders
-# more, then sees too much and orders nothing: full power and nothing in
-# turn, about once a minute, and the quarter ends up to 0.12 kW over High.
-HOLD_MATRIX = known_to_fail(
-    lambda phase, lag: lag >= 10, "the discharge swings when its reading is two cycles late"
-)
 
 # The demand side sees the new load before the controller has had a cycle
 # to say that the battery will answer it: High and Critical are on for one
@@ -139,10 +132,15 @@ QUIET_MATRIX = known_to_fail(
 )
 
 
-@pytest.mark.parametrize(("phase", "lag"), HOLD_MATRIX)
+@pytest.mark.parametrize(("phase", "lag"), MATRIX, ids=IDS)
 async def test_the_battery_holds_the_quarter(hass, freezer, calls, phase, lag):
+    # With the meter and the battery's own sensors a cycle or more late,
+    # the controller sees its own discharge two cycles after ordering it.
+    # It ordered more, then saw too much and ordered nothing: full power
+    # and nothing in turn, about once a minute, and a quarter over High.
     house = await held_quarter(hass, freezer, calls, phase, lag)
     timing.the_quarter_ends_under_high(house)
+    timing.the_discharge_does_not_swing(house)
 
 
 @pytest.mark.parametrize(("phase", "lag"), QUIET_MATRIX)

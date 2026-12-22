@@ -1299,7 +1299,10 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         # its ordinary `discharging`: that helps as much, and needs no hold
         # (the meter is then under the limit, so nothing is announced).
         helping = need_w > 0 and (decision.power_w or 0.0) < 0
-        covers = helping and battery.covers_peak(decision.power_w, need_w, batt.step_w)
+        covers = helping and battery.covers_peak(
+            decision.power_w, need_w, batt.step_w,
+            batt.max_discharge_w if decision.reason == battery.REASON_PEAK else None,
+        )
         # Waiting with it is holding it too: the battery has the power to
         # make it up later, which is why it waits.
         if (covers and decision.reason == battery.REASON_PEAK) or (

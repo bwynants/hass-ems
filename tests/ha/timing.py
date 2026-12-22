@@ -56,6 +56,7 @@ class Sample:
     power_kw: float            # what the meter really measured
     average_kw: float          # the quarter's running average, really
     discharged_kws: float      # what the battery gave this quarter, really
+    battery_kw: float          # what it took (+) or gave (-) in this second
     high: bool
     critical: bool
     control_ran: bool = False
@@ -220,7 +221,7 @@ class House:
             at=now, seconds_done=seconds_done, house_kw=self.house_kw,
             plug_on=self.hass.states.get(PLUG).state == "on",
             power_kw=power, average_kw=self._energy_kws / QUARTER,
-            discharged_kws=self._discharged_kws,
+            discharged_kws=self._discharged_kws, battery_kw=battery_kw,
             high=high, critical=critical,
             control_ran=self._control_ran, demand_ran=self._demand_ran,
             demand_first=self._control_ran and self._demand_first,
@@ -409,3 +410,24 @@ def a_quarter_over_high_is_announced(house: House) -> None:
         f"{house.describe()}: High never came on in a quarter that ended at "
         f"{ends[0]:.3f} kW"
     )
+
+
+def the_discharge_does_not_swing(house: House) -> None:
+    """Once the battery answers a peak it keeps answering it.
+
+    In each quarter, for as long as the house draws the same: no second
+    without discharge after the first one with.
+    """
+    quarter = load = None
+    answering = False
+    for sample in house.samples:
+        # The meter's quarter, as EMS has it: late by the meter's lag.
+        key = (int(sample.at.timestamp()) - house.lag - 1) // QUARTER
+        if (key, sample.house_kw) != (quarter, load):
+            quarter, load, answering = key, sample.house_kw, False
+        if sample.battery_kw < 0:
+            answering = True
+        elif answering:
+            raise AssertionError(
+                f"{house.describe()}: the discharge fell back to nothing at {sample.at:%H:%M:%S}"
+            )
