@@ -19,6 +19,7 @@ from .const import (
     CONF_DEMAND_POWER_CONSUMED_SENSOR, CONF_DEMAND_POWER_CURRENT_PEAK_SENSOR, MODE_UNMANAGED, STARTUP_GRACE_SECONDS,
     CONF_DEMAND_MONTH_MAX_SENSOR,
     PEAK_ACTION_HOLD_SECONDS,
+    SHED_SETTLE_MAX_SECONDS,
     SHED_SETTLE_SECONDS,
     NOT_CONSUMING_AMPS,
     ISSUE_SOURCE_UNAVAILABLE_SECONDS, ISSUE_WRITE_FAILURES,
@@ -157,6 +158,7 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         # Until when the last load EMS switched off still counts as load it
         # is taking off the meter (see ``peak_sheddable``).
         self._shed_settle_until = None
+        self._shed_at = None
         # Repairs issues: when each source entity was first seen unavailable,
         # and each appliance's run of failed commands.
         self.issues = IssueReporter(hass, entry.entry_id)
@@ -1958,6 +1960,22 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             # The last running load goes off this cycle; the meter has yet
             # to show it.
             self._shed_settle_until = now + timedelta(seconds=SHED_SETTLE_SECONDS)
+            self._shed_at = now
+        elif (
+            self._shed_at is not None
+            and now - self._shed_at < timedelta(seconds=SHED_SETTLE_MAX_SECONDS)
+            and any(
+                app.mode != MODE_UNMANAGED and not app.entity_on
+                and (app.measured_amps or 0.0) > NOT_CONSUMING_AMPS
+                for app in inputs
+            )
+        ):
+            # Its own sensor still reads the load that was switched off: so
+            # does the meter, for this cycle and the next.
+            self._shed_settle_until = max(
+                self._shed_settle_until,
+                now + timedelta(seconds=CONTROLLER_UPDATE_INTERVAL),
+            )
         shed_settling = (
             self._shed_settle_until is not None and now < self._shed_settle_until
         )

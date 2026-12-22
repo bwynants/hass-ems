@@ -13,20 +13,6 @@ from . import timing
 from .timing import LAGS, House
 
 
-def known_to_fail(when, reason: str) -> list:
-    """The lags, with the cases ``when(lag)`` marked as a known fault.
-
-    Strict: a case that starts to pass has to be taken off the list.
-    """
-    return [
-        pytest.param(
-            lag, id=f"lag{lag}",
-            marks=[pytest.mark.xfail(strict=True, reason=reason)] if when(lag) else [],
-        )
-        for lag in LAGS
-    ]
-
-
 def at(minute: int, second: int = 0) -> datetime:
     return datetime(2026, 12, 14, 10, minute, second, tzinfo=timezone.utc)
 
@@ -40,14 +26,10 @@ async def test_the_quarter_is_judged_in_the_control_cycle(hass, freezer, calls, 
     timing.one_loop(house)
 
 
-# The settle time after a shed (SHED_SETTLE_SECONDS, 20 s) is as long as
-# this meter is late: the last reading that still holds the plug is judged
-# as the settle time ends, and High comes on in a quarter that ends under
-# it. A meter later than 20 s fails here too.
-SHED_LAGS = known_to_fail(lambda lag: lag >= 20, "meter as late as the settle time")
-
-
-@pytest.mark.parametrize("lag", SHED_LAGS)
+# A shed is given 20 s to show on the meter, and longer for as long as the
+# plug's own sensor still reads it: also a meter 30 s late raises no flag.
+# With the fixed 20 s alone, one that was 20 s late did.
+@pytest.mark.parametrize("lag", (*LAGS, 30))
 async def test_a_shed_in_time_raises_no_flag(hass, freezer, calls, lag):
     # Hogeheide, 21 December 2026, 22:41. A plug of 1.38 kW in a house of
     # 1.62 kW; at 10:10 another 1.6 kW comes on in the house. The plug is

@@ -253,6 +253,12 @@ DEMAND_MIN_STEP_SECONDS = 8
 # estimate made on that reading says the quarter is lost when the shed has
 # just saved it. Two cycles: the one of the shed, and one for the meter.
 SHED_SETTLE_SECONDS = 20
+# A meter can be later than that, and the appliance's own power sensor
+# tells: for as long as it still reads the load EMS switched off, the meter
+# is taken to read it too, and for one cycle after. Not past this long
+# after the shed: a sensor that never drops (an appliance that did not
+# switch off) must not hold High back.
+SHED_SETTLE_MAX_SECONDS = 60
 
 # Proactive peak control. The optimizer projects the quarter: the grid draw
 # that would end the quarter at (High limit − this margin) becomes the
