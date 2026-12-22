@@ -1,6 +1,8 @@
 """The High / Critical announcement carries what a person has to do."""
 from datetime import datetime, timezone
 
+import pytest
+
 from homeassistant.helpers import entity_registry as er
 
 from .conftest import make_entry, run_cycles, set_sources, setup
@@ -131,3 +133,34 @@ async def test_a_shed_is_not_judged_before_the_meter_has_seen_it(hass, freezer, 
 
     assert ("turn_off", "switch.plug") in calls.all
     assert seen_on == []
+
+
+async def test_measuring_gives_the_room_and_touches_no_flag(hass, freezer, calls):
+    # The demand side works in two steps. The first reads the meter and
+    # works out what the quarter has left; the flags, and everything else
+    # with a memory, belong to the second.
+    freezer.move_to(datetime(2026, 12, 14, 10, 9, 30, tzinfo=timezone.utc))
+    set_sources(hass, grid=6000, house=6000)
+    for entity_id, value in ((AVERAGE, 4.5), (POWER, 6.0), (MONTH_MAX, 5.0)):
+        hass.states.async_set(
+            entity_id, str(value), {"device_class": "power", "unit_of_measurement": "kW"}
+        )
+    coordinator = await setup(hass, make_entry("unmanaged", entry_data={
+        "demand_power_current_peak_sensor": AVERAGE,
+        "demand_power_consumed_sensor": POWER,
+        "demand_month_max_sensor": MONTH_MAX,
+    }))
+    await run_cycles(hass, freezer, calls, 3)            # to 10:10:00
+    demand = coordinator.demand_coordinator
+    assert demand.data["high"] is True
+    published = dict(demand.data)
+
+    reading = demand._measure()                          # noqa: SLF001
+    assert (reading.room.high, reading.room.critical) == (False, False)
+    assert reading.room.estimate > reading.room.critical_limit
+    assert reading.seconds_done == 600
+    assert reading.room.high_ceiling == pytest.approx(published["high_ceiling"])
+    assert reading.room.high_ceiling == pytest.approx(0.3)
+    # Nothing was judged or published by it.
+    assert demand._high_on is True                       # noqa: SLF001
+    assert demand.data == published

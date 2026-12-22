@@ -7,7 +7,8 @@ works; the three threshold values come from plain numeric config fields.
 """
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
+from datetime import datetime
 from datetime import timedelta
 import logging
 
@@ -18,7 +19,8 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
 from .helpers import read_kw
-from .ems_core.demand import compute_demand, quarter_reset_offset
+from .ems_core.demand import quarter_flags, quarter_reset_offset, quarter_room
+from .ems_core.models import DemandResult
 from .ems_core.demand_alerts import DemandAlertState, resolve_quarter, step_alerts
 from .const import (
     CONTROL_ANSWER_SECONDS,
@@ -40,6 +42,25 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+
+@dataclass
+class Reading:
+    """One reading of the meter, placed in its quarter: what is measured.
+
+    Nothing in it depends on what the controller does. The flags in ``room``
+    are off; they are judged on it afterwards (``_judge``).
+    """
+
+    now: datetime
+    room: DemandResult
+    current_so_far: float
+    power_consumed: float
+    seconds_done: int
+    minute_in_quarter: int
+    quarter_id: int
+    # The learned quarter offset moved enough to be stored.
+    dirty: bool
 
 
 class QuarterlyDemandCoordinator(DataUpdateCoordinator):
@@ -88,6 +109,8 @@ class QuarterlyDemandCoordinator(DataUpdateCoordinator):
         # risk EMS is already removing is only announced if it outlives the
         # action.
         self.control_coordinator = None
+        # The last reading (``_measure``), None while there is none.
+        self.reading: Reading | None = None
         # Last known good readings, held when a source sensor is momentarily
         # unavailable: a dropout must not zero the estimate (which would
         # release the Critical latch mid-peak) or collapse the month max to
@@ -183,6 +206,19 @@ class QuarterlyDemandCoordinator(DataUpdateCoordinator):
         _LOGGER.info("demand alert: %s %s", alert_type, attrs)
 
     async def _async_update_data(self) -> dict:
+        reading = self._measure()
+        self.reading = reading
+        if reading is None:
+            return self._inactive()
+        return await self._judge(reading)
+
+    def _measure(self) -> Reading | None:
+        """Read the meter and work out the room the quarter has left.
+
+        None when the feature is not configured or its sources have been
+        silent for too long. Keeps the held readings, the learned quarter
+        offset and the stale count; touches no flag.
+        """
         config = {**self.entry.data, **self.entry.options}
         current_avg_id = config.get(CONF_DEMAND_POWER_CURRENT_PEAK_SENSOR)
         month_max_id = config.get(CONF_DEMAND_MONTH_MAX_SENSOR)
@@ -197,7 +233,7 @@ class QuarterlyDemandCoordinator(DataUpdateCoordinator):
             self._last_month_max = None
             self._stale_cycles = 0
             self._sourced_once = False
-            return self._inactive()
+            return None
 
         now = dt_util.now()
 
@@ -267,7 +303,7 @@ class QuarterlyDemandCoordinator(DataUpdateCoordinator):
                     "quarterly-demand feature reporting unavailable",
                     DEMAND_STALE_SECONDS,
                 )
-            return self._inactive()
+            return None
 
         # The first cycles of a quarter can still read the previous one's
         # average (the offset is an estimate, and the sensor is polled):
@@ -294,6 +330,41 @@ class QuarterlyDemandCoordinator(DataUpdateCoordinator):
         shed_safety = PEAK_AIM_SAFETY
         aim_safety = PEAK_AIM_SAFETY
 
+        return Reading(
+            now=now,
+            # Pure quarter-hour math lives in the core library.
+            room=quarter_room(
+                current_so_far=current_so_far,
+                power_consumed=power_consumed,
+                month_max_src=month_max_src,
+                minimal=minimal,
+                high_safety=high_safety,
+                crit_safety=crit_safety,
+                seconds_done=seconds_done,
+                shed_safety=shed_safety,
+                aim_safety=aim_safety,
+            ),
+            current_so_far=current_so_far,
+            power_consumed=power_consumed,
+            seconds_done=seconds_done,
+            minute_in_quarter=minute_in_quarter,
+            quarter_id=quarter_id,
+            dirty=dirty,
+        )
+
+    async def _judge(self, reading: Reading) -> dict:
+        """Judge High and Critical on ``reading``, announce, store, publish.
+
+        Everything with a memory is here: the latched flags, the hold-backs,
+        the announcements and what is stored.
+        """
+        now = reading.now
+        power_consumed = reading.power_consumed
+        seconds_done = reading.seconds_done
+        minute_in_quarter = reading.minute_in_quarter
+        quarter_id = reading.quarter_id
+        dirty = reading.dirty
+
         # While the controller still has a managed appliance drawing power,
         # High must not latch: the controller cuts or sheds that load first
         # (see compute_demand). Its data is one cycle old at most; a failed
@@ -305,20 +376,14 @@ class QuarterlyDemandCoordinator(DataUpdateCoordinator):
             and getattr(control, "last_update_success", False)
         )
 
-        # Pure quarter-hour math lives in the core library.
-        r = compute_demand(
-            current_so_far=current_so_far,
+        r = quarter_flags(
+            reading.room,
+            current_so_far=reading.current_so_far,
             power_consumed=power_consumed,
-            month_max_src=month_max_src,
-            minimal=minimal,
-            high_safety=high_safety,
-            crit_safety=crit_safety,
             seconds_done=seconds_done,
             minute_in_quarter=minute_in_quarter,
             high_on=self._high_on,
             critical_on=self._critical_on,
-            shed_safety=shed_safety,
-            aim_safety=aim_safety,
             sheddable_on=sheddable_on,
             sheddable_kw=float(control_data.get("peak_sheddable_kw") or 0.0),
             held_seconds=(
