@@ -375,7 +375,8 @@ PLAN_LOWER_MIN_AMPS = 0.2
 # A raise must also be worth it over the quarter: at least this many amps as
 # a quarter average, so the later in the quarter the more it takes (0.5 A
 # with six minutes left, 1 A with three, 3 A with one). The projection is
-# worked out from a running average that is up to a cycle old, and that
+# worked out from the meter's running average, which can be a cycle
+# behind what the house draws, and that
 # error grows with 1/seconds_left like the projection itself: with a minute
 # to go it can read more than an amp of room that is not there, and the
 # raise is cut back seconds later. A real shortfall of that size late in a

@@ -3,6 +3,7 @@
 ## In short
 
 - **The decision logic is plain Python** in `ems_core/`, with no Home Assistant imports. Its tests need only `pytest`.
+- **There is one loop.** `coordinator.py` runs a cycle every 10 seconds and steps `demand_coordinator.py` in it: `measure` before it decides, `async_judge` after. The demand side has no timer of its own. See [One cycle, three steps](restarts-and-lost-measurements.md#one-cycle-three-steps).
 - **Replay scenarios** are real (or generated) control cycles kept in `tests/scenarios/`. A code change that makes any of them decide differently fails the tests and says where.
 - **To capture a scenario**, switch on *Record control cycles* in the options, wait for the moment you want, and cut it out of `ems_cycles.jsonl` with the scenario tool.
 - **The part that talks to Home Assistant** (start-up, shutdown, lost sensors, reload) is tested in `tests/ha/`, inside a real Home Assistant core. Those tests need `pytest-homeassistant-custom-component`.

@@ -1481,9 +1481,9 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
     async def _demand_not_sourced(self, config: dict) -> list:
         """The demand sources peak control still waits on at start-up.
 
-        The demand coordinator runs on its own timer and only turns peak
-        control on once both its sources have reported (``sourced``). After a
-        restart its first refresh ran before the meter had populated, so the
+        The demand side only turns peak control on once both its sources
+        have reported (``sourced``). After a restart its first refresh ran
+        before the meter had populated, so the
         first control cycle could see every ceiling as None. The optimizer
         then treats the house as having no peak control at all: an off-peak
         charge falls back to the solar budget, none at night, and the charger

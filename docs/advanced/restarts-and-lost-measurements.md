@@ -2,7 +2,7 @@
 
 ## In short
 
-- **EMS decides every 10 seconds.**
+- **EMS decides every 10 seconds**, and judges the quarter-hour peak in the same cycle, on the same reading.
 - **After a restart it waits for its sensors** (at most 3 minutes) and then carries on from what the appliances are actually doing, so a running appliance is not switched off and on again.
 - **While Home Assistant shuts down it commands nothing.**
 - **If the grid sensor becomes unavailable** for a minute, running appliances are held at their minimum and nothing is started until it is back.
@@ -10,7 +10,23 @@
 
 ## Update interval
 
-The coordinator polls every **10 seconds** (`CONTROLLER_UPDATE_INTERVAL`). Hysteresis and averaging windows are expressed in seconds and are sampled at this rate. The quarterly-demand entities refresh on a separate cycle of about 10 seconds.
+The coordinator polls every **10 seconds** (`CONTROLLER_UPDATE_INTERVAL`). Hysteresis and averaging windows are expressed in seconds and are sampled at this rate.
+
+### One cycle, three steps
+
+The quarter-hour peak is handled in the same cycle as everything else, in this order:
+
+1. **Measure.** The meter's quarter average and power are read, placed in the meter's quarter, and turned into the ceilings: what the house may still draw to the quarter's end.
+2. **Decide.** The appliances and the battery are decided on those ceilings.
+3. **Judge.** *High* and *Critical* are set on the same reading and on what was just decided, the announcements are worked out, and the quarterly-demand entities are updated.
+
+Up to 0.18.4 the third step, and the ceilings with it, ran on a timer of its own, some seconds after the decision. Each side then worked with figures the other had taken at another moment. In the last seconds of a quarter, where a ceiling is what is left divided by the time left, that difference was tens of amps.
+
+Three cases are handled apart:
+
+- **A refresh between two cycles.** When a tariff entity changes or a mode is chosen, EMS decides again at once. It then uses the last reading, at most 8 s old (`DEMAND_MIN_STEP_SECONDS`), and judges nothing: the announcements and the stale check count cycles of 10 seconds.
+- **A cycle that fails.** The quarter is still judged, as with a controller that does not answer. A controller that has stopped cannot keep *High* off.
+- **Shutting down.** Nothing is measured or judged; the entities keep their last values.
 
 ## Starting up
 
