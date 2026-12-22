@@ -115,6 +115,12 @@ PEAK_WAIT_SHARE = 0.5
 # about once a minute, and a quarter that ended over the limit. At this
 # share the swing dies out with a reading up to three cycles late.
 PEAK_GAIN = 0.4
+# A battery that held the quarter goes on counting as holding it for this
+# many cycles in which the need reads as more than it can give. Right
+# after its first answer the meter has not dropped yet, the answer is
+# added back to a reading that does not hold it, and for a cycle or two
+# the need reads as nearly twice what it is.
+PEAK_COVER_GRACE_CYCLES = 3
 # Charging from the grid takes what is free under the quarter-hour limit
 # now, plus at most this much (W): the appliances after the battery need a
 # minute or so to make room, and until they have, the house is over the

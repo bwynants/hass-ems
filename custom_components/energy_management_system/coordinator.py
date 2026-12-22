@@ -157,6 +157,8 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         # Until when the last load EMS switched off still counts as load it
         # is taking off the meter (see ``peak_sheddable``).
         self._shed_settle_until = None
+        # When the last cycle started (see ``_async_update_data``).
+        self.cycle_at = None
         # Repairs issues: when each source entity was first seen unavailable,
         # and each appliance's run of failed commands.
         self.issues = IssueReporter(hass, entry.entry_id)
@@ -217,6 +219,9 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         # as much as an appliance it can cut (see ``peak_sheddable``).
         self._battery_holds_peak = False
         self._battery_spare_w = 0.0
+        # Cycles in a row the need read as more than the battery can give
+        # after it held the quarter; None when it did not hold it.
+        self._battery_uncovered_cycles = None
         # The battery's call this cycle, (snapshot, decision), for the cycle
         # record; the snapshot is None while recording is off.
         self._battery_record = None
@@ -1305,9 +1310,23 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         )
         # Waiting with it is holding it too: the battery has the power to
         # make it up later, which is why it waits.
-        if (covers and decision.reason == battery.REASON_PEAK) or (
+        holds = (covers and decision.reason == battery.REASON_PEAK) or (
             decision.reason == battery.REASON_PEAK_WAIT
+        )
+        if holds:
+            self._battery_uncovered_cycles = 0
+        elif (
+            helping and decision.reason == battery.REASON_PEAK
+            and self._battery_uncovered_cycles is not None
+            and self._battery_uncovered_cycles < battery.PEAK_COVER_GRACE_CYCLES
         ):
+            # It held the quarter a moment ago, and the need read on a meter
+            # that has yet to show its answer says nothing against that.
+            self._battery_uncovered_cycles += 1
+            holds = True
+        else:
+            self._battery_uncovered_cycles = None
+        if holds:
             self._note_peak_action(now)
             # And it is load the controller can still take off, for the
             # High and Critical flags themselves: they were on for seven
@@ -1554,6 +1573,9 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             _LOGGER.debug("==== EMS cycle skipped: Home Assistant is stopping ====")
             return self.data if self.data is not None else {}
 
+        # When this cycle read the house: the demand side holds High until
+        # the controller has had a cycle on what it saw itself.
+        self.cycle_at = dt_util.utcnow()
         config = {**self.entry.data, **self.entry.options}
         appliances = get_appliances(self.entry)
         _LOGGER.debug(

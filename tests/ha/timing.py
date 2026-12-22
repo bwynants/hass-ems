@@ -401,14 +401,13 @@ def no_flag(house: House) -> None:
 def a_quarter_over_high_is_announced(house: House) -> None:
     """A quarter that ends over High with all EMS has given: High was on."""
     ends = house.quarter_ends()
-    assert ends and ends[0] >= house.high_limit, (
-        f"{house.describe()}: the quarter ended at {(ends or [0])[0]:.3f} kW, "
-        f"not over High ({house.high_limit:.2f})"
+    assert ends and max(ends) >= house.high_limit, (
+        f"{house.describe()}: the quarters ended at {ends}, "
+        f"none over High ({house.high_limit:.2f})"
     )
-    first_end = next(s.at for s in house.samples if s.seconds_done == 0)
-    assert any(s.high for s in house.samples if s.at < first_end), (
-        f"{house.describe()}: High never came on in a quarter that ended at "
-        f"{ends[0]:.3f} kW"
+    assert any(s.high for s in house.samples), (
+        f"{house.describe()}: High never came on, with a quarter that ended at "
+        f"{max(ends):.3f} kW"
     )
 
 

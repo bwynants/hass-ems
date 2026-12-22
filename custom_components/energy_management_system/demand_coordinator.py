@@ -7,6 +7,7 @@ works; the three threshold values come from plain numeric config fields.
 """
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import timedelta
 import logging
 
@@ -20,6 +21,7 @@ from .helpers import read_kw
 from .ems_core.demand import compute_demand, quarter_reset_offset
 from .ems_core.demand_alerts import DemandAlertState, resolve_quarter, step_alerts
 from .const import (
+    CONTROL_ANSWER_SECONDS,
     DOMAIN,
     CONF_DEMAND_POWER_CURRENT_PEAK_SENSOR,
     CONF_DEMAND_POWER_CONSUMED_SENSOR,
@@ -61,6 +63,9 @@ class QuarterlyDemandCoordinator(DataUpdateCoordinator):
         # appliance gate); None when that is not the case. Feeds the bounded
         # hold-back in compute_demand.
         self._critical_held_since = None
+        # Since when the quarter has been heading over the High limit with
+        # the flag still off (see CONTROL_ANSWER_SECONDS).
+        self._over_since = None
         # The month-max value before its most recent change (the "was X kW"),
         # so a new monthly peak can be reported against the previous one.
         # Persisted so it survives restarts.
@@ -321,6 +326,21 @@ class QuarterlyDemandCoordinator(DataUpdateCoordinator):
                 if self._critical_held_since is not None else 0.0
             ),
         )
+        # A High that is new this cycle waits until the controller has had
+        # a cycle on the same reading: it may cut an appliance or answer
+        # with the battery, and says so only then.
+        if r.high and not self._high_on:
+            if self._over_since is None:
+                self._over_since = now
+            seen = getattr(control, "cycle_at", None)
+            if (
+                getattr(control, "last_update_success", False)
+                and (seen is None or seen < self._over_since)
+                and (now - self._over_since).total_seconds() < CONTROL_ANSWER_SECONDS
+            ):
+                r = replace(r, high=False, critical=False)
+        else:
+            self._over_since = None
         if not r.critical_held:
             self._critical_held_since = None
         elif self._critical_held_since is None:

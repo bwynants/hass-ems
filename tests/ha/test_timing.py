@@ -111,25 +111,15 @@ def battery_house(hass, freezer, calls, phase, lag, **battery) -> House:
     )
 
 
-async def held_quarter(hass, freezer, calls, phase, lag) -> House:
+async def held_quarter(hass, freezer, calls, phase, lag, **battery) -> House:
     # 4.5 kW all along; at 10:25 the house goes to 5.8 kW, about 1 kW more
     # than the quarter has room for. The battery can cover that. In the
     # second quarter of the run: by then EMS knows how late the meter is.
-    house = battery_house(hass, freezer, calls, phase, lag)
+    house = battery_house(hass, freezer, calls, phase, lag, **battery)
     await house.start(at(8), house_kw=4.5, plug_on=False)
     await house.run(1020 - phase)
     await house.run(330, house_kw=5.8)                   # past 10:30
     return house
-
-
-# The demand side sees the new load before the controller has had a cycle
-# to say that the battery will answer it: High and Critical are on for one
-# cycle. Only with both loops in the same second and the meter on time
-# does the controller come first.
-QUIET_MATRIX = known_to_fail(
-    lambda phase, lag: (phase, lag) != (0, 0),
-    "judged before the controller has answered with the battery",
-)
 
 
 @pytest.mark.parametrize(("phase", "lag"), MATRIX, ids=IDS)
@@ -143,8 +133,12 @@ async def test_the_battery_holds_the_quarter(hass, freezer, calls, phase, lag):
     timing.the_discharge_does_not_swing(house)
 
 
-@pytest.mark.parametrize(("phase", "lag"), QUIET_MATRIX)
+@pytest.mark.parametrize(("phase", "lag"), MATRIX, ids=IDS)
 async def test_a_quarter_the_battery_holds_raises_no_flag(hass, freezer, calls, phase, lag):
+    # The demand side can be the first to see the new load, before the
+    # controller has said that the battery will answer it; and right after
+    # the battery's first answer the need reads as more than it can give.
+    # High and Critical were on for a cycle at both moments.
     house = await held_quarter(hass, freezer, calls, phase, lag)
     timing.no_flag(house)
 
@@ -153,10 +147,7 @@ async def test_a_quarter_the_battery_holds_raises_no_flag(hass, freezer, calls, 
 async def test_a_quarter_the_battery_cannot_hold_is_announced(hass, freezer, calls, phase, lag):
     # The same quarter with a battery of 500 W: it gives what it has, and
     # the quarter still ends over High.
-    house = battery_house(hass, freezer, calls, phase, lag, max_discharge_w=500)
-    await house.start(at(8), house_kw=4.5, plug_on=False)
-    await house.run(120 - phase)
-    await house.run(330, house_kw=5.8)
+    house = await held_quarter(hass, freezer, calls, phase, lag, max_discharge_w=500)
     timing.a_quarter_over_high_is_announced(house)
 
 
