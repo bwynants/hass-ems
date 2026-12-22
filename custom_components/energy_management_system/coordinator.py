@@ -653,7 +653,7 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         dc = self.demand_coordinator
         if dc is None or not getattr(dc, "feature_active", False):
             return None
-        return dc.data
+        return dc.view
 
     def _is_demand_critical(self) -> bool:
         """True when the quarter-hour demand is critical (peak control always on)."""
@@ -1487,8 +1487,8 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         charge falls back to the solar budget, none at night, and the charger
         is written down to its minimum for a cycle, then ramped back up.
 
-        Once the sources do report, refresh the demand side at once rather
-        than waiting up to a cycle for its own timer.
+        Once the sources do report, the demand side takes a reading at once
+        rather than a cycle later.
         """
         dc = self.demand_coordinator
         ids = [
@@ -1501,7 +1501,7 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         if waiting:
             return waiting
         if not dc.feature_active:
-            await dc.async_refresh()
+            dc.measure(force=True)
         return [] if dc.feature_active else ids
 
     def _seed_states_from_entities(self, inputs, now) -> None:
@@ -1563,6 +1563,30 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         }
 
     async def _async_update_data(self):
+        """One cycle: measure the quarter, decide, judge the quarter.
+
+        The demand side has no timer of its own. It takes its reading
+        before the controller decides, so the ceilings are of the same
+        moment as everything else, and judges High and Critical after, on
+        what was decided. A refresh between two cycles decides on the last
+        reading and judges nothing.
+        """
+        demand = self.demand_coordinator
+        if self._shutting_down or demand is None or not demand.measure():
+            return await self._cycle()
+        result = None
+        try:
+            result = await self._cycle()
+            return result
+        finally:
+            # Also when the cycle failed: the flags are then judged without
+            # a controller that answers.
+            try:
+                await demand.async_judge(result)
+            except Exception:  # noqa: BLE001
+                _LOGGER.exception("judging the quarter failed")
+
+    async def _cycle(self):
         # Never command anything while Home Assistant is going down. The
         # sources are being torn down in arbitrary order, so any cycle run now
         # sees a half-dead house: templates over unavailable entities collapse

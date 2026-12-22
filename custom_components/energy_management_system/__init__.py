@@ -255,8 +255,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # sensor reloads the entry, and that reload must drop the orphaned entities.
     _cleanup_conditional_appliance_entities(hass, entry)
 
-    # The fast (~10s) quarter-hour demand coordinator is created first so the
-    # main coordinator can read its values for peak-aware control.
+    # The quarter-hour demand side is created first, so the main coordinator
+    # can read its values for peak-aware control. After this first refresh
+    # it has no timer of its own: the main coordinator steps it each cycle.
     demand_coordinator = QuarterlyDemandCoordinator(hass, entry)
     await demand_coordinator.async_load()
     await demand_coordinator.async_config_entry_first_refresh()

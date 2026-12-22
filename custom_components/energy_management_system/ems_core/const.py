@@ -242,6 +242,12 @@ PEAK_ACTION_HOLD_SECONDS = 60
 # backstop sheds regardless.
 CRITICAL_HOLD_BACK_SECONDS = 60
 
+# The demand side is stepped once per control cycle. A control cycle that
+# comes this soon (s) after the last step (a refresh between two cycles: a
+# tariff entity changed, a mode was chosen) decides on that step's reading
+# and judges nothing: the announcements and the stale check count cycles.
+DEMAND_MIN_STEP_SECONDS = 8
+
 # How long High waits for the controller to have had a cycle on the
 # reading that puts the quarter over the limit. The demand side runs on its
 # own timer and can be the first to see a new load; the controller then
