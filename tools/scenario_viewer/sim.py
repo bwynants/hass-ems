@@ -369,6 +369,9 @@ def run(records: list[dict], opts: BatteryOptions | None, *,
                 quarter_kws = (implied * DEMAND_QUARTER_SECONDS if implied is not None
                                else max(c.grid_w, 0.0) / 1000.0 * done)
                 partial = implied is None
+                # What EMS had so far is the meter as it really read (with
+                # the real battery, when the recording has one).
+                carry_real_kws = quarter_kws if implied is not None else 0.0
             else:
                 quarter_kws, partial = carry_kws, False
             quarters[q] = dict(

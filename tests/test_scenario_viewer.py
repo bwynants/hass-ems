@@ -156,3 +156,18 @@ def test_a_cycle_past_the_quarter_end_counts_in_the_next_quarter():
     assert q["avg_kw"] == pytest.approx(
         last["avg_start_kw"] + last["meter_w"] / 1000.0 * in_quarter / 900, abs=0.002
     )
+
+
+def test_the_whole_quarter_replays_as_the_meter_read_it():
+    # The same quarter cut from its boundary: complete, and the real meter
+    # (with the real battery) where the replayed battery ends it.
+    r = sim.replay_scenario("hogeheide_battery_waits_then_covers_quarter",
+                            sim.BatteryOptions(offpeak_discharge="off"))
+    for run in (r["without"], r["with"]):
+        first = run["quarters"][0]
+        # Its last seconds only, but EMS's own figure for it is taken over.
+        assert first["real_avg_kw"] == first["avg_kw"]
+    q = next(q for q in r["with"]["quarters"] if q["start"].startswith("2026-12-23T22:30"))
+    assert q["complete"] and q["level"] is None
+    assert q["real_avg_kw"] == pytest.approx(3.365, abs=0.01)
+    assert q["avg_kw"] == pytest.approx(q["real_avg_kw"], abs=0.01)
