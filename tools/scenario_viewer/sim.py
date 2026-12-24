@@ -14,6 +14,11 @@ on every cycle with the real ``ems_core.battery`` code:
   this quarter (``hidden_ceiling_amps``);
 * it does what it is told at once, and its power counts on the meter until
   the next cycle.
+* while it holds the quarter (waiting with the power to make it up, or
+  covering the need: ``battery.peak_hold``) it counts as load EMS can still
+  take off, and High and Critical are held back, as in the coordinator;
+* an announcement also waits while the draw still fits under the month
+  peak (``demand.reduce_by_kw``), as in the demand coordinator.
 
 The appliances are not re-decided: they draw what they drew in the
 recording. A battery that discharges for a peak steps in only after they
@@ -38,7 +43,7 @@ from ems_core.const import (  # noqa: E402
     DEMAND_PROJECTION_SKIP_SECONDS, DEMAND_QUARTER_SECONDS, MODE_OFF_PEAK, MODE_UNMANAGED,
     NOT_CONSUMING_AMPS, PEAK_ACTION_HOLD_SECONDS, QUARTER_OFFSET_MAX_SECONDS,
 )
-from ems_core.demand import compute_demand, rest_of_quarter_kw  # noqa: E402
+from ems_core.demand import compute_demand, reduce_by_kw, rest_of_quarter_kw  # noqa: E402
 from ems_core.demand_alerts import DemandAlertState, step_alerts  # noqa: E402
 from ems_core.energy import actual_amps, managed_consumption_amps  # noqa: E402
 from ems_core.models import EnergyInput  # noqa: E402
@@ -269,7 +274,8 @@ def _battery_input(opts: BatteryOptions, soc: float, power_w: float) -> battery.
 
 def _context(c: Cycle, opts: BatteryOptions, batt: battery.BatteryInput,
              state: battery.BatteryState, need_w: float, quarter: int,
-             seconds_left: float) -> battery.BatteryContext:
+             seconds_left: float, meter_over: bool = False,
+             quarter_over: bool = False) -> battery.BatteryContext:
     """The context the coordinator would build (``_run_battery``)."""
     record, v, apps = c.record, c.voltage, c.apps
     ahead = after = feedable = 0.0
@@ -309,7 +315,8 @@ def _context(c: Cycle, opts: BatteryOptions, batt: battery.BatteryInput,
     return battery.BatteryContext(
         surplus_w=gross_amps * v, ahead_w=ahead, after_w=after, feedable_w=feedable,
         ceiling_w=ceiling, off_peak=off_peak and opts.dual_tariff,
-        dual_tariff=opts.dual_tariff, peak_need_w=need_w, **kw,
+        dual_tariff=opts.dual_tariff, peak_need_w=need_w, meter_over=meter_over,
+        quarter_over=quarter_over, **kw,
     )
 
 
@@ -334,6 +341,10 @@ def run(records: list[dict], opts: BatteryOptions | None, *,
     held_since = None
     alerts = DemandAlertState()
     action_until = None
+    # The battery's hold on the quarter, as the coordinator keeps it.
+    uncovered = None
+    # What the last cycle of a quarter drew past its end: the next quarter's.
+    carry_kws = carry_real_kws = 0.0
     for i, c in enumerate(cs):
         ts = c.now.timestamp() - offset
         q = int(ts // DEMAND_QUARTER_SECONDS)
@@ -359,15 +370,16 @@ def run(records: list[dict], opts: BatteryOptions | None, *,
                                else max(c.grid_w, 0.0) / 1000.0 * done)
                 partial = implied is None
             else:
-                quarter_kws, partial = 0.0, False
+                quarter_kws, partial = carry_kws, False
             quarters[q] = dict(
                 start=(q * DEMAND_QUARTER_SECONDS + offset), partial_start=partial,
                 kws=quarter_kws, seconds=done, high_kw=None, discharged_kwh=0.0,
                 charged_kwh={}, solar_kwh=0.0,
                 # The meter as it really read, when the recording has a
                 # battery in every cycle of the quarter.
-                real_kws=0.0, real_all=True,
+                real_kws=carry_real_kws, real_all=True,
             )
+            carry_kws = carry_real_kws = 0.0
         until = cs[i + 1].now if i + 1 < len(cs) else None
         dt = (until - c.now).total_seconds() if until else 10.0
         apps = c.apps
@@ -379,20 +391,31 @@ def run(records: list[dict], opts: BatteryOptions | None, *,
 
         decision = None
         need = after_w = 0.0
+        held = battery.PeakHold(False, None)
+        charge_w = 0.0
         if opts is not None:
             batt = _battery_input(opts, soc, power)
             charge_w, discharge_w = battery.readings(batt, state, c.now)
             battery.note_discharge(state, q, discharge_w, dt)
-            if managed <= NOT_CONSUMING_AMPS and high_kw is not None:
+            meter_over = quarter_over = False
+            if high_kw is not None:
+                # As ``_battery_peak_need_w``: on the meter with the battery,
+                # against the High limit's rest of the quarter.
                 allowed = high_kw
                 if done >= DEMAND_PROJECTION_SKIP_SECONDS:
                     allowed = rest_of_quarter_kw(
                         quarter_kws / DEMAND_QUARTER_SECONDS, left, high_kw
                     )
-                need = battery.peak_need_w(c.grid_w + power, discharge_w, allowed * 1000.0)
-            ctx = _context(c, opts, batt, state, need, q, left)
+                import_w = c.grid_w + power
+                quarter_over = battery.peak_need_w(import_w, discharge_w, allowed * 1000.0) > 0
+                if managed <= NOT_CONSUMING_AMPS:
+                    need = battery.peak_need_w(import_w, discharge_w, allowed * 1000.0, charge_w)
+                    meter_over = quarter_over
+            ctx = _context(c, opts, batt, state, need, q, left, meter_over, quarter_over)
             after_w = ctx.after_w
             decision = battery.decide(batt, state, ctx, c.now)
+            held = battery.peak_hold(batt, decision, need, uncovered)
+            uncovered = held.uncovered_cycles
             if decision.power_w is not None:
                 power = decision.power_w
             # Not below the floor, not above full.
@@ -418,8 +441,17 @@ def run(records: list[dict], opts: BatteryOptions | None, *,
                 crit_safety=crit_safety, seconds_done=int(done),
                 minute_in_quarter=int(done // 60), high_on=high_on,
                 critical_on=critical_on,
-                sheddable_on=managed > NOT_CONSUMING_AMPS,
-                sheddable_kw=managed * c.voltage / 1000.0,
+                # As the coordinator's ``peak_sheddable``: an appliance still
+                # drawing, the battery charging, or the battery holding the
+                # quarter (waiting with the power to make it up, or covering it).
+                sheddable_on=(
+                    managed > NOT_CONSUMING_AMPS or held.holds
+                    or (decision is not None and battery.is_charging(decision))
+                ),
+                sheddable_kw=(
+                    managed * c.voltage / 1000.0 + charge_w / 1000.0
+                    + held.spare_w / 1000.0
+                ),
                 held_seconds=0.0 if held_since is None else (c.now - held_since).total_seconds(),
             )
             if not r.critical_held:
@@ -427,24 +459,26 @@ def run(records: list[dict], opts: BatteryOptions | None, *,
             elif held_since is None:
                 held_since = c.now
             high_on, critical_on = r.high, r.critical
-            # Acting for the peak this cycle: the battery covering all of the
-            # need, an appliance held down or shed for it, or a Critical shed
-            # with load still drawing. The announcement waits PEAK_ACTION_HOLD.
+            # Acting for the peak this cycle: the battery holding the quarter,
+            # an appliance held down or shed for it, or a Critical shed with
+            # load still drawing. The announcement waits PEAK_ACTION_HOLD.
             reasons = {d.get("reason") for d in
                        c.record.get("result", {}).get("decisions", {}).values()}
             acting = (
                 bool(reasons & PEAK_ACTION_REASONS)
                 or (c.kind == "critical" and managed > NOT_CONSUMING_AMPS)
-                or (decision is not None and decision.reason == battery.REASON_PEAK
-                    and battery.covers_peak(
-                        decision.power_w, need, 1.0, opts.max_discharge_w))
+                or held.holds
             )
             if acting:
                 action_until = c.now.timestamp() + PEAK_ACTION_HOLD_SECONDS
+            # As the demand coordinator: on the ceiling it publishes (2 decimals).
+            ceiling = None if r.peak_ceiling is None else round(r.peak_ceiling, 2)
+            reduce_by = reduce_by_kw(max(meter_w, 0.0) / 1000.0, ceiling)
             alerts, announced = step_alerts(
                 alerts, quarter_id=q, high=r.high, critical=r.critical,
                 minute_in_quarter=int(done // 60),
                 hold=action_until is not None and c.now.timestamp() < action_until,
+                fits=reduce_by is not None and round(reduce_by, 2) <= 0,
             )
             level = "critical" if r.critical else "high" if r.high else None
             estimate = r.estimate
@@ -453,8 +487,12 @@ def run(records: list[dict], opts: BatteryOptions | None, *,
             quarters[q].setdefault("alerts", []).extend(announced)
         start_kws = quarter_kws
         # The meter counts what it takes from the grid: export does not
-        # bring the quarter down.
-        quarter_kws += max(meter_w, 0.0) / 1000.0 * dt
+        # bring the quarter down. A cycle that runs past the quarter's end
+        # counts there only up to it; the rest is the next quarter's.
+        in_quarter = min(dt, max(DEMAND_QUARTER_SECONDS - done, 0.0))
+        past = min(dt - in_quarter, DEMAND_QUARTER_SECONDS)
+        quarter_kws += max(meter_w, 0.0) / 1000.0 * in_quarter
+        carry_kws = max(meter_w, 0.0) / 1000.0 * past
         quarters[q]["kws"] = quarter_kws
         quarters[q]["seconds"] = min(done + dt, DEMAND_QUARTER_SECONDS)
         if power < 0:
@@ -483,9 +521,11 @@ def run(records: list[dict], opts: BatteryOptions | None, *,
                 soc=inp.get("soc"),
                 reason=(rb.get("result") or {}).get("reason"),
             )
-            quarters[q]["real_kws"] += max(rb["meter_w"], 0.0) / 1000.0 * dt
+            quarters[q]["real_kws"] += max(rb["meter_w"], 0.0) / 1000.0 * in_quarter
+            carry_real_kws = max(rb["meter_w"], 0.0) / 1000.0 * past
         else:
             quarters[q]["real_all"] = False
+            carry_real_kws = 0.0
         decisions = c.record.get("result", {}).get("decisions", {})
         demand = dict(level=level, alerts=announced,
                       estimate_kw=None if estimate is None else round(estimate, 3))

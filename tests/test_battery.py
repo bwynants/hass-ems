@@ -622,6 +622,44 @@ def test_only_a_discharge_that_covers_the_need_holds_the_peak():
     assert not battery.covers_peak(None, 900.0)
 
 
+def _said(reason, power_w):
+    return battery.BatteryDecision("b", reason, MODE_OFF_PEAK, power_w=power_w)
+
+
+def test_a_battery_that_waits_or_covers_holds_the_quarter():
+    b = batt(max_discharge_w=3500.0)
+    # Waiting with the power to make it up later: held, all of it spare.
+    h = battery.peak_hold(b, _said(battery.REASON_PEAK_WAIT, 0.0), 400.0, None)
+    assert h.holds and h.uncovered_cycles == 0 and h.spare_w == 3500.0
+    # Covering the need: held, with what it can still give on top.
+    h = battery.peak_hold(b, _said(battery.REASON_PEAK, -1800.0), 1800.0, None)
+    assert h.holds and h.spare_w == 1700.0
+    # Discharging for the house, not for the peak: no hold needed.
+    h = battery.peak_hold(b, _said(battery.REASON_DISCHARGING, -1800.0), 1800.0, None)
+    assert not h.holds and h.uncovered_cycles is None and h.spare_w == 0.0
+
+
+def test_a_hold_outlives_a_need_the_meter_has_yet_to_answer():
+    b = batt(max_discharge_w=1000.0)
+    short = _said(battery.REASON_PEAK, -1000.0)
+    count = 0
+    for _ in range(battery.PEAK_COVER_GRACE_CYCLES):
+        h = battery.peak_hold(b, short, 2400.0, count)
+        assert h.holds
+        count = h.uncovered_cycles
+    # The grace is used up: the warning must go out.
+    h = battery.peak_hold(b, short, 2400.0, count)
+    assert not h.holds and h.uncovered_cycles is None
+    # And never without having held the quarter first.
+    assert not battery.peak_hold(b, short, 2400.0, None).holds
+
+
+def test_only_a_charge_ems_decided_counts_as_charging():
+    assert battery.is_charging(_said(battery.REASON_CHARGING_SOLAR, 500.0))
+    assert not battery.is_charging(_said(battery.REASON_CHARGING_SOLAR, 0.0))
+    assert not battery.is_charging(_said(battery.REASON_PEAK, -500.0))
+
+
 def test_a_battery_too_small_for_the_peak_does_not_cover_it():
     # 800 W against the house 2.4 kW over: discharging for the peak, at its
     # maximum, and not covering it.

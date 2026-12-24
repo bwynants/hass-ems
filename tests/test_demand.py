@@ -1,5 +1,6 @@
 """Tests for ems_core.demand — quarter-hour projection + High/Critical latch."""
-from ems_core.demand import compute_demand, rest_of_quarter_kw
+import pytest
+from ems_core.demand import compute_demand, reduce_by_kw, rest_of_quarter_kw
 
 
 def _demand(**kw):
@@ -340,3 +341,11 @@ def test_the_two_steps_together_are_compute_demand():
                     power_consumed=5.8, seconds_done=seconds_done, **judged,
                 )
                 assert asdict(whole) == asdict(apart)
+
+
+def test_reduce_by_is_what_the_draw_is_over_the_month_peak_ceiling():
+    assert reduce_by_kw(4.2, 3.9) == pytest.approx(0.3)
+    # A draw that still fits: nothing to switch off.
+    assert reduce_by_kw(3.6, 3.9) == 0.0
+    # No ceiling yet (the first seconds of a quarter): not known.
+    assert reduce_by_kw(3.6, None) is None

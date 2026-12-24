@@ -1300,43 +1300,16 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
                 state.written_at = None
                 self._battery_write_failures += 1
         # Holding the quarter for the peak holds back its announcement, as
-        # an appliance being cut does; a battery that cannot cover the whole
-        # need is not holding it, and the warning must go out.
-        # Above the reserve it covers the house, and a peak with it, under
-        # its ordinary `discharging`: that helps as much, and needs no hold
-        # (the meter is then under the limit, so nothing is announced).
-        helping = need_w > 0 and (decision.power_w or 0.0) < 0
-        covers = helping and battery.covers_peak(
-            decision.power_w, need_w, batt.step_w,
-            batt.max_discharge_w if decision.reason == battery.REASON_PEAK else None,
-        )
-        # Waiting with it is holding it too: the battery has the power to
-        # make it up later, which is why it waits.
-        holds = (covers and decision.reason == battery.REASON_PEAK) or (
-            decision.reason == battery.REASON_PEAK_WAIT
-        )
-        if holds:
-            self._battery_uncovered_cycles = 0
-        elif (
-            helping and decision.reason == battery.REASON_PEAK
-            and self._battery_uncovered_cycles is not None
-            and self._battery_uncovered_cycles < battery.PEAK_COVER_GRACE_CYCLES
-        ):
-            # It held the quarter a moment ago, and the need read on a meter
-            # that has yet to show its answer says nothing against that.
-            self._battery_uncovered_cycles += 1
-            holds = True
-        else:
-            self._battery_uncovered_cycles = None
-        if holds:
+        # an appliance being cut does (see ``battery.peak_hold``).
+        held = battery.peak_hold(batt, decision, need_w, self._battery_uncovered_cycles)
+        self._battery_uncovered_cycles = held.uncovered_cycles
+        if held.holds:
             self._note_peak_action(now)
             # And it is load the controller can still take off, for the
             # High and Critical flags themselves: they were on for seven
             # minutes of a quarter the battery waited for and then covered.
             self._battery_holds_peak = True
-            self._battery_spare_w = max(
-                0.0, batt.max_discharge_w + min(decision.power_w or 0.0, 0.0)
-            )
+            self._battery_spare_w = held.spare_w
 
         usable = None
         capacity = _parse_number(raw.get(CONF_BATTERY_CAPACITY_KWH))
@@ -1358,8 +1331,8 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             "peak_need_w": round(need_w),
             # Discharging while the house is over what the quarter allows,
             # and whether that covers all of it (the quarter is then held).
-            "peak": helping,
-            "covers_peak": covers,
+            "peak": held.helping,
+            "covers_peak": held.covers,
             "reserve_soc": batt.reserve_soc,
             "floor_soc": batt.floor_soc,
             "usable_reserve_kwh": usable,
@@ -1745,10 +1718,7 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
                 grid_unknown=grid_unknown,
             )
             claim_amps = decision.claim_w / voltage if voltage > 0 else 0.0
-            battery_charging = (decision.power_w or 0.0) > 0 and decision.reason in (
-                battery.REASON_CHARGING_SOLAR, battery.REASON_CHARGING_GRID,
-                battery.REASON_CHARGING_ONCE, battery.REASON_RESTORING,
-            )
+            battery_charging = battery.is_charging(decision)
             if self._battery_boost and voltage > 0:
                 # A boost: what the battery gives is there for the appliances.
                 excess_amps += self._battery_discharge_w / voltage

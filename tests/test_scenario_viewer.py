@@ -116,3 +116,43 @@ def test_a_recorded_battery_is_shown_as_it_was(monkeypatch):
     # The meter's quarter: what the recording drew, less the 500 W.
     q = next(q for q in r["without"]["quarters"] if q["complete"])
     assert q["real_avg_kw"] == pytest.approx(q["avg_kw"] - 0.5, abs=0.01)
+
+
+ACROSS = "hogeheide_battery_peak_across_quarter"
+
+
+def _across(opts):
+    r = sim.replay_scenario(ACROSS, opts)
+    run = r["with"] if opts else r["without"]
+    return next(q for q in run["quarters"] if q["start"].startswith("2026-12-23T22:30"))
+
+
+def test_without_the_battery_only_critical_is_announced_when_the_draw_no_longer_fits():
+    # 23 December, 23:30 local: the house at 3.6 kW put the estimate over
+    # High from minute 6, but that draw still ended the quarter under the
+    # month peak; the jump to 4.2 kW at 22:42:10 UTC did not.
+    series = sim.replay_scenario(ACROSS, None)["without"]["series"]
+    announced = [(p["t"][11:19], p["demand"]["alerts"]) for p in series if p["demand"]["alerts"]]
+    assert announced == [("22:42:10", ["critical"])]
+    assert _across(None)["avg_kw"] > 3.66
+
+
+def test_a_battery_that_waits_for_the_peak_holds_back_the_warnings():
+    # The real battery waited from 22:31:50 UTC and discharged from 22:42:40:
+    # EMS raised no High or Critical, and the quarter ended under High.
+    q = _across(sim.BatteryOptions(max_charge_w=3500.0, max_discharge_w=3500.0,
+                                   offpeak_discharge="off"))
+    assert q["level"] is None and q["alerts"] == []
+    assert q["avg_kw"] <= q["high_kw"] + 0.005
+
+
+def test_a_cycle_past_the_quarter_end_counts_in_the_next_quarter():
+    # The meter's quarter ends 4.3 s after the 22:45:10 cycle: its other
+    # 5.7 s belong to the quarter after, not this one.
+    r = sim.replay_scenario(ACROSS, None)["without"]
+    last = next(p for p in r["series"] if p["t"][11:19] == "22:45:10")
+    q = next(q for q in r["quarters"] if q["start"].startswith("2026-12-23T22:30"))
+    in_quarter = 900 - last["quarter_done"]
+    assert q["avg_kw"] == pytest.approx(
+        last["avg_start_kw"] + last["meter_w"] / 1000.0 * in_quarter / 900, abs=0.002
+    )

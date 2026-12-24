@@ -23,6 +23,19 @@ def rest_of_quarter_kw(so_far_kw: float, seconds_remaining: int, limit_kw: float
     return max((limit_kw - so_far_kw) * DEMAND_QUARTER_SECONDS / remaining, 0.0)
 
 
+def reduce_by_kw(power_kw: float, peak_ceiling_kw: float | None) -> float | None:
+    """How much (kW) the draw has to come down to end the quarter at the month peak.
+
+    0 while the draw as it is now fits under the month peak (nothing has to
+    be switched off: a High then asks for nothing, see
+    ``demand_alerts.step_alerts``'s ``fits``). None without a ceiling (the
+    first seconds of a quarter).
+    """
+    if peak_ceiling_kw is None:
+        return None
+    return max(power_kw - peak_ceiling_kw, 0.0)
+
+
 def quarter_room(
     *,
     current_so_far: float,

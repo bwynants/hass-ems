@@ -18,7 +18,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
 from .helpers import read_kw
-from .ems_core.demand import quarter_flags, quarter_reset_offset, quarter_room
+from .ems_core.demand import quarter_flags, quarter_reset_offset, quarter_room, reduce_by_kw
 from .ems_core.models import DemandResult
 from .ems_core.demand_alerts import DemandAlertState, resolve_quarter, step_alerts
 from .const import (
@@ -566,10 +566,9 @@ class QuarterlyDemandCoordinator(DataUpdateCoordinator):
         r = reading.room
         power_consumed = reading.power_consumed
         peak_ceiling = round(r.peak_ceiling, 2) if r.peak_ceiling is not None else None
-        reduce_by = (
-            None if peak_ceiling is None
-            else round(max(power_consumed - peak_ceiling, 0.0), 2)
-        )
+        reduce_by = reduce_by_kw(power_consumed, peak_ceiling)
+        if reduce_by is not None:
+            reduce_by = round(reduce_by, 2)
         return {
             "configured": True,
             "sourced": self._sourced_once,

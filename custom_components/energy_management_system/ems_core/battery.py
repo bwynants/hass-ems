@@ -563,6 +563,76 @@ def covers_peak(power_w: float | None, need_w: float, step_w: float = 1.0,
     return -power_w >= need_w - max(step_w, 1.0)
 
 
+@dataclass(frozen=True)
+class PeakHold:
+    """Whether the battery holds the quarter this cycle (see :func:`peak_hold`)."""
+    holds: bool
+    # Cycles in a row the need read as more than the battery gives after it
+    # held the quarter; None when it did not hold it.
+    uncovered_cycles: int | None
+    # What it can still give on top (W): load EMS can still take off the
+    # meter, as an appliance it can cut. 0 when it does not hold it.
+    spare_w: float = 0.0
+    # It discharges for a need (helping), and that answers all of it.
+    helping: bool = False
+    covers: bool = False
+
+
+def peak_hold(batt: BatteryInput, decision: BatteryDecision, need_w: float,
+              uncovered_cycles: int | None) -> PeakHold:
+    """Whether the battery holds the quarter under the High limit.
+
+    Holding the quarter for the peak holds back its announcement, as an
+    appliance being cut does, and counts as load EMS can still take off
+    for the High and Critical flags themselves. A battery that cannot cover
+    the whole need is not holding it, and the warning must go out. Above
+    the reserve it covers the house, and a peak with it, under its ordinary
+    `discharging`: that helps as much, and needs no hold (the meter is then
+    under the limit, so nothing is announced).
+
+    Waiting is holding it too: the battery has the power to make it up
+    later, which is why it waits. And for PEAK_COVER_GRACE_CYCLES after it
+    held the quarter, a need read on a meter that has yet to show its
+    answer says nothing against that. ``uncovered_cycles`` is the count the
+    previous cycle returned.
+    """
+    helping = need_w > 0 and (decision.power_w or 0.0) < 0
+    covers = helping and covers_peak(
+        decision.power_w, need_w, batt.step_w,
+        batt.max_discharge_w if decision.reason == REASON_PEAK else None,
+    )
+    holds = (covers and decision.reason == REASON_PEAK) or (
+        decision.reason == REASON_PEAK_WAIT
+    )
+    if holds:
+        uncovered_cycles = 0
+    elif (
+        helping and decision.reason == REASON_PEAK
+        and uncovered_cycles is not None
+        and uncovered_cycles < PEAK_COVER_GRACE_CYCLES
+    ):
+        uncovered_cycles += 1
+        holds = True
+    else:
+        uncovered_cycles = None
+    spare_w = (
+        max(0.0, batt.max_discharge_w + min(decision.power_w or 0.0, 0.0)) if holds else 0.0
+    )
+    return PeakHold(holds, uncovered_cycles, spare_w, helping, covers)
+
+
+# The reasons the battery charges for: a charge EMS can stop when the house
+# goes over what the quarter allows (load it can still take off the meter).
+CHARGING_REASONS = (
+    REASON_CHARGING_SOLAR, REASON_CHARGING_GRID, REASON_CHARGING_ONCE, REASON_RESTORING,
+)
+
+
+def is_charging(decision: BatteryDecision) -> bool:
+    """Whether the battery is charging this cycle by EMS's own decision."""
+    return (decision.power_w or 0.0) > 0 and decision.reason in CHARGING_REASONS
+
+
 def grid_soc_limit(full_soc: float, reserve_soc: float, capacity_kwh: float | None,
                    expected_kwh: float | None) -> float | None:
     """State of charge (%) up to which the mode may charge from the grid when
