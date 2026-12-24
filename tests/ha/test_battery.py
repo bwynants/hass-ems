@@ -504,9 +504,9 @@ async def test_below_the_reserve_the_battery_answers_a_house_peak(
     coordinator = await setup(hass, make_entry(entry_data=DEMAND, max_discharge_w=1800))
     await run_following(hass, freezer, calls, batt_calls, 3, 5800.0)   # now 10:10:00, 600 s in
 
-    # Its first answer is the whole need as the demand side had it then,
-    # up to a cycle old (1.4 kW at start-up, about 1 kW now); after that
-    # it moves part of the way to the need each cycle.
+    # Its first answer is the whole need as it stood at start-up (1.4 kW;
+    # about 1 kW now); after that it moves part of the way to the need
+    # each cycle.
     assert coordinator.battery_data["reason"] == "peak"
     assert -1450.0 <= batt_calls.power[-1] <= -950.0, batt_calls.power
 
@@ -912,12 +912,13 @@ async def test_what_the_battery_discharged_is_not_room_for_the_appliances(
 async def test_the_discharge_is_spread_over_the_time_the_ceiling_was_worked_out_for(
     hass, freezer, calls, batt_calls
 ):
-    """Hogeheide, 21 December 2026, 23:00. The ceilings come from the demand
-    side, up to a cycle earlier; both they and what the battery gave are
-    spread over the time left, which seconds before the end of a quarter
-    differs by half between the two. Taken at different moments the ceiling
-    came out at -69 A and a car was cut in a quarter that ended well under
-    its limit."""
+    """Hogeheide, 21 December 2026, 23:00. The ceilings then came from a
+    demand side on its own timer, up to a cycle earlier; in a refresh
+    between two cycles they still come from the last reading. Both they and
+    what the battery gave are spread over the time left, which seconds
+    before the end of a quarter differs by half between the two. Taken at
+    different moments the ceiling came out at -69 A and a car was cut in a
+    quarter that ended well under its limit."""
     freezer.move_to(datetime(2026, 12, 14, 10, 14, 20, tzinfo=timezone.utc))
     set_sources(hass, grid=0.0, solar=0.0, house=2300.0)
     set_demand(hass, 1.0, 0.0, 5.0)

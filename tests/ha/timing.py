@@ -1,14 +1,12 @@
-"""A house whose meter is late and whose two loops are out of step.
+"""A house whose meter is late.
 
 The other tests move the clock a control cycle at a time and let every
-sensor follow at once. A real house does neither: the demand side runs
-some seconds after the controller, and the meter shows what happened a
-cycle or two ago. The faults that cost money were all in that gap.
+sensor follow at once. A real meter shows what happened a cycle or two
+ago, and the faults that cost money were all in that gap.
 
 ``House`` moves the clock a second at a time. It keeps the truth (what the
 house and the plug really draw, and the quarter average that makes) and
-shows the sensors that truth ``lag`` seconds late. ``phase`` is how many
-seconds after the controller the demand side runs.
+shows the sensors that truth ``lag`` seconds late.
 
 With ``battery`` (the battery's settings) the house has a home battery as
 well. It does what its setpoint says from the next second on; its own
@@ -38,10 +36,7 @@ MONTH_MAX = "sensor.month_max"
 QUARTER = 900
 SECOND = timedelta(seconds=1)
 
-# Every phase of the demand side against the controller that differs in
-# kind (with it, just after, halfway, just before), and a meter that is
-# on time, one cycle late and two cycles late.
-PHASES = (0, 1, 4, 7, 9)
+# A meter that is on time, one cycle late and two cycles late.
 LAGS = (0, 10, 20)
 
 
@@ -61,7 +56,6 @@ class Sample:
     critical: bool
     control_ran: bool = False
     demand_ran: bool = False
-    demand_first: bool = False     # both ran, the demand side before the controller
     ceilings: dict | None = None   # what the controller judged on, if it ran
 
 
@@ -70,7 +64,6 @@ class House:
     hass: object
     freezer: object
     calls: object
-    phase: int = 0
     lag: int = 0
     month_max: float = 3.67
     high_safety: float = 0.3
@@ -91,7 +84,6 @@ class House:
         self._shown: deque = deque(maxlen=self.lag + 1)
         self._control_ran = False
         self._demand_ran = False
-        self._demand_first = False
         self._ceilings = None
 
     # ---- the limits, as EMS derives them ------------------------------------
@@ -150,33 +142,21 @@ class House:
         ]
         assert all(self._flags)
         self._watch()
-        # Home Assistant starts each loop at a random point within its
-        # second. Fixed here, the controller first: with ``phase`` 0 the
-        # demand side runs right behind it, in the same second.
-        self.control._microsecond = 0.1
-        self.demand._microsecond = 0.2
-        self.control._schedule_refresh()
-        self.demand._schedule_refresh()
-        if self.phase:
-            # Put the demand side ``phase`` seconds behind: a refresh
-            # restarts its timer from that moment.
-            await self.run(self.phase)
-            await self.demand.async_refresh()
 
     def _watch(self) -> None:
-        """Note when each loop runs, and what ceilings the controller used."""
+        """Note when the controller runs and when the demand side judges,
+        and what ceilings the controller used."""
         control_update = self.control._async_update_data
-        demand_update = self.demand._async_update_data
+        judge = self.demand.async_judge
         ceilings = self.control._ceilings
 
         async def control_ran():
             self._control_ran = True
             return await control_update()
 
-        async def demand_ran():
+        async def demand_ran(control_data):
             self._demand_ran = True
-            self._demand_first = not self._control_ran
-            return await demand_update()
+            return await judge(control_data)
 
         def note_ceilings(now, voltage):
             result = ceilings(now, voltage)
@@ -184,7 +164,7 @@ class House:
             return result
 
         self.control._async_update_data = control_ran
-        self.demand._async_update_data = demand_ran
+        self.demand.async_judge = demand_ran
         self.control._ceilings = note_ceilings
 
     # ---- time ----------------------------------------------------------------
@@ -212,7 +192,7 @@ class House:
         self._shown.append((power, self._energy_kws / QUARTER, plug_on, battery_kw))
         self._show()
 
-        self._control_ran = self._demand_ran = self._demand_first = False
+        self._control_ran = self._demand_ran = False
         self._ceilings = None
         async_fire_time_changed(self.hass, now)
         await self.hass.async_block_till_done()
@@ -224,7 +204,6 @@ class House:
             discharged_kws=self._discharged_kws, battery_kw=battery_kw,
             high=high, critical=critical,
             control_ran=self._control_ran, demand_ran=self._demand_ran,
-            demand_first=self._control_ran and self._demand_first,
             ceilings=self._ceilings,
         ))
 
@@ -283,23 +262,20 @@ class House:
         return seen
 
     def describe(self) -> str:
-        return f"phase {self.phase} s, meter {self.lag} s late"
+        return f"meter {self.lag} s late"
 
 
 # ---- the rules ---------------------------------------------------------------
 
-def loops_are_out_of_step(house: House) -> None:
-    """The harness itself: the demand side runs ``phase`` s after the controller."""
+def one_loop(house: House) -> None:
+    """The harness itself: the quarter is judged in every control cycle, and
+    only there."""
     control = [s.at for s in house.samples if s.control_ran]
     demand = [s.at for s in house.samples if s.demand_ran]
-    assert len(control) > 3 and len(demand) > 3, house.describe()
-    last_control = control[-1]
-    after = [d for d in demand if d >= last_control - timedelta(seconds=10)]
-    gaps = {int((d - last_control).total_seconds()) % 10 for d in after}
-    assert gaps == {house.phase}, f"{house.describe()}: demand runs {gaps} s after control"
-    assert not any(s.demand_first for s in house.samples[house.phase + 11:]), (
-        f"{house.describe()}: the demand side ran before the controller in its second"
-    )
+    assert len(control) > 3, house.describe()
+    assert control == demand, f"{house.describe()}: {control[:5]} against {demand[:5]}"
+    gaps = {int((b - a).total_seconds()) for a, b in zip(control, control[1:])}
+    assert gaps == {10}, f"{house.describe()}: cycles {gaps} s apart"
 
 
 def no_flag_in_a_quarter_that_was_saved(house: House) -> None:
@@ -328,9 +304,10 @@ def ceilings_follow_the_meter(
 
     For every control cycle: the shed and High ceilings must lie between
     the lowest and highest value they really had in the time the reading
-    can be old (the meter's lag, the demand side's cycle, and
-    ``slack_seconds`` for rounding and the quarter's edge). A ceiling
-    outside that band was never true: it comes from mixing two moments.
+    can be old (the meter's lag, a cycle, and ``slack_seconds`` for
+    rounding and the quarter's edge), or will have in the cycle to come:
+    what the battery gives is counted a cycle ahead. A ceiling outside
+    that band was never true: it comes from mixing two moments.
 
     Judged from ``since``: until EMS has seen the meter's average drop back
     once, it does not know how late the meter is (it keeps that across
@@ -352,7 +329,7 @@ def ceilings_follow_the_meter(
         # Each moment in its own quarter: to EMS a meter that is late is a
         # meter whose quarter starts late, so just after the clock's quarter
         # has turned it still, and rightly, judges on the one before.
-        recent = house.samples[max(index - window, 0): index + 1]
+        recent = house.samples[max(index - window, 0): index + 11]
         for key, limit in (("proj", house.shed_limit), ("high_proj", house.high_limit)):
             if c[key] is None:
                 continue

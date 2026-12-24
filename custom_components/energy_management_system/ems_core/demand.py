@@ -1,6 +1,8 @@
 """Quarter-hour (capacity-tariff) demand math for the EMS core — pure."""
 from __future__ import annotations
 
+from dataclasses import replace
+
 from .const import (
     DEMAND_QUARTER_SECONDS,
     DEMAND_MAX_POWER_CAP_KW,
@@ -19,6 +21,136 @@ def rest_of_quarter_kw(so_far_kw: float, seconds_remaining: int, limit_kw: float
     quarter ends at ``limit_kw``; never negative."""
     remaining = max(seconds_remaining, 1)
     return max((limit_kw - so_far_kw) * DEMAND_QUARTER_SECONDS / remaining, 0.0)
+
+
+def quarter_room(
+    *,
+    current_so_far: float,
+    power_consumed: float,
+    month_max_src: float,
+    minimal: float,
+    high_safety: float,
+    crit_safety: float,
+    seconds_done: int,
+    shed_safety: float = 0.0,
+    aim_safety: float | None = None,
+) -> DemandResult:
+    """The limits, the estimate and the ceilings of a quarter: what is measured.
+
+    Nothing here depends on what the controller does, so it can be worked
+    out before the controller decides, on the same reading. The flags are
+    left off: see :func:`quarter_flags`. The arguments are those of
+    :func:`compute_demand`.
+    """
+    seconds_remaining = max(DEMAND_QUARTER_SECONDS - seconds_done, 1)
+
+    month_max = max(month_max_src, minimal)
+    high_limit = max(month_max - high_safety, 0.0)
+    critical_limit = max(month_max - crit_safety, 0.0)
+    shed_limit = max(high_limit - shed_safety, 0.0)
+    aim_limit = shed_limit if aim_safety is None else max(high_limit - aim_safety, 0.0)
+
+    estimate = current_so_far + power_consumed * seconds_remaining / DEMAND_QUARTER_SECONDS
+
+    power_to_consume = rest_of_quarter_kw(current_so_far, seconds_remaining, high_limit)
+    max_power_to_peak = min(power_to_consume, DEMAND_MAX_POWER_CAP_KW)
+
+    # The ceiling the optimizer scales against for the rest of the quarter
+    # (see optimizer.optimize). None in the first DEMAND_PROJECTION_SKIP_SECONDS
+    # of a quarter: the current-average source lags the boundary by a few
+    # seconds, and the finished quarter's value with ~900 s remaining projects
+    # a ceiling that is nonsense in either direction.
+    boundary = seconds_done < DEMAND_PROJECTION_SKIP_SECONDS
+    projected_ceiling = (
+        None if boundary
+        else rest_of_quarter_kw(current_so_far, seconds_remaining, shed_limit)
+    )
+    high_ceiling = (
+        None if boundary
+        else rest_of_quarter_kw(current_so_far, seconds_remaining, high_limit)
+    )
+    peak_ceiling = (
+        None if boundary
+        else rest_of_quarter_kw(current_so_far, seconds_remaining, month_max)
+    )
+    # At the boundary the aim is the flat rate: a quarter held at the aim
+    # limit from its first second ends there, whatever the average says.
+    aim_ceiling = (
+        aim_limit if boundary
+        else rest_of_quarter_kw(current_so_far, seconds_remaining, aim_limit)
+    )
+
+    return DemandResult(
+        estimate=estimate,
+        month_max=month_max,
+        high_limit=high_limit,
+        critical_limit=critical_limit,
+        max_power_to_peak=max_power_to_peak,
+        high=False,
+        critical=False,
+        critical_held=False,
+        shed_limit=shed_limit,
+        projected_ceiling=projected_ceiling,
+        aim_limit=aim_limit,
+        aim_ceiling=aim_ceiling,
+        high_ceiling=high_ceiling,
+        peak_ceiling=peak_ceiling,
+    )
+
+
+def quarter_flags(
+    room: DemandResult,
+    *,
+    current_so_far: float,
+    power_consumed: float,
+    seconds_done: int,
+    minute_in_quarter: int,
+    high_on: bool,
+    critical_on: bool,
+    sheddable_on: bool = False,
+    held_seconds: float = 0.0,
+    sheddable_kw: float = 0.0,
+) -> DemandResult:
+    """``room`` with High and Critical judged: what depends on the controller.
+
+    ``room`` comes from :func:`quarter_room` on the same reading; the other
+    arguments are those of :func:`compute_demand`, where the rules are
+    described.
+    """
+    seconds_remaining = max(DEMAND_QUARTER_SECONDS - seconds_done, 1)
+    estimate, high_limit, critical_limit = room.estimate, room.high_limit, room.critical_limit
+
+    # High / Critical binary states with a measurement-window gate and a kW
+    # deadband to avoid flapping.
+    if minute_in_quarter < DEMAND_HIGH_GATE_MINUTES:
+        high = False
+    elif high_on:
+        high = estimate >= (high_limit - DEMAND_HYSTERESIS_KW)
+    else:
+        high = estimate >= high_limit
+
+    # Critical never stands without High (the limits and gate minutes are
+    # config and constants; this keeps the order whatever they are).
+    if minute_in_quarter < DEMAND_CRITICAL_GATE_MINUTES or not high:
+        critical = False
+    elif critical_on:
+        critical = estimate >= (critical_limit - DEMAND_HYSTERESIS_KW)
+    else:
+        critical = estimate >= critical_limit
+
+    # The appliance gate: while the controller still has load to shed, both
+    # flags are held back — unless Critical has been pending behind the gate
+    # for too long, which means the controller is not shedding.
+    shed_now_estimate = current_so_far + (
+        max(power_consumed - max(sheddable_kw, 0.0), 0.0)
+        * seconds_remaining / DEMAND_QUARTER_SECONDS
+    )
+    critical_held = sheddable_on and critical and shed_now_estimate >= high_limit
+    if sheddable_on and not (critical_held and held_seconds >= CRITICAL_HOLD_BACK_SECONDS):
+        high = False
+        critical = False
+
+    return replace(room, high=high, critical=critical, critical_held=critical_held)
 
 
 def compute_demand(
@@ -83,90 +215,21 @@ def compute_demand(
     with that load switched off now — a point a working optimizer never
     reaches, since it sheds at the shed limit below it. With the default of 0
     the clock runs whenever the estimate is over the Critical limit.
+
+    Two steps, which can also be taken apart: :func:`quarter_room` for what
+    is measured, :func:`quarter_flags` for what is judged.
     """
-    seconds_remaining = max(DEMAND_QUARTER_SECONDS - seconds_done, 1)
-
-    month_max = max(month_max_src, minimal)
-    high_limit = max(month_max - high_safety, 0.0)
-    critical_limit = max(month_max - crit_safety, 0.0)
-    shed_limit = max(high_limit - shed_safety, 0.0)
-    aim_limit = shed_limit if aim_safety is None else max(high_limit - aim_safety, 0.0)
-
-    estimate = current_so_far + power_consumed * seconds_remaining / DEMAND_QUARTER_SECONDS
-
-    power_to_consume = rest_of_quarter_kw(current_so_far, seconds_remaining, high_limit)
-    max_power_to_peak = min(power_to_consume, DEMAND_MAX_POWER_CAP_KW)
-
-    # The ceiling the optimizer scales against for the rest of the quarter
-    # (see optimizer.optimize). None in the first DEMAND_PROJECTION_SKIP_SECONDS
-    # of a quarter: the current-average source lags the boundary by a few
-    # seconds, and the finished quarter's value with ~900 s remaining projects
-    # a ceiling that is nonsense in either direction.
-    boundary = seconds_done < DEMAND_PROJECTION_SKIP_SECONDS
-    projected_ceiling = (
-        None if boundary
-        else rest_of_quarter_kw(current_so_far, seconds_remaining, shed_limit)
+    room = quarter_room(
+        current_so_far=current_so_far, power_consumed=power_consumed,
+        month_max_src=month_max_src, minimal=minimal, high_safety=high_safety,
+        crit_safety=crit_safety, seconds_done=seconds_done,
+        shed_safety=shed_safety, aim_safety=aim_safety,
     )
-    high_ceiling = (
-        None if boundary
-        else rest_of_quarter_kw(current_so_far, seconds_remaining, high_limit)
-    )
-    peak_ceiling = (
-        None if boundary
-        else rest_of_quarter_kw(current_so_far, seconds_remaining, month_max)
-    )
-    # At the boundary the aim is the flat rate: a quarter held at the aim
-    # limit from its first second ends there, whatever the average says.
-    aim_ceiling = (
-        aim_limit if boundary
-        else rest_of_quarter_kw(current_so_far, seconds_remaining, aim_limit)
-    )
-
-    # High / Critical binary states with a measurement-window gate and a kW
-    # deadband to avoid flapping.
-    if minute_in_quarter < DEMAND_HIGH_GATE_MINUTES:
-        high = False
-    elif high_on:
-        high = estimate >= (high_limit - DEMAND_HYSTERESIS_KW)
-    else:
-        high = estimate >= high_limit
-
-    # Critical never stands without High (the limits and gate minutes are
-    # config and constants; this keeps the order whatever they are).
-    if minute_in_quarter < DEMAND_CRITICAL_GATE_MINUTES or not high:
-        critical = False
-    elif critical_on:
-        critical = estimate >= (critical_limit - DEMAND_HYSTERESIS_KW)
-    else:
-        critical = estimate >= critical_limit
-
-    # The appliance gate: while the controller still has load to shed, both
-    # flags are held back — unless Critical has been pending behind the gate
-    # for too long, which means the controller is not shedding.
-    shed_now_estimate = current_so_far + (
-        max(power_consumed - max(sheddable_kw, 0.0), 0.0)
-        * seconds_remaining / DEMAND_QUARTER_SECONDS
-    )
-    critical_held = sheddable_on and critical and shed_now_estimate >= high_limit
-    if sheddable_on and not (critical_held and held_seconds >= CRITICAL_HOLD_BACK_SECONDS):
-        high = False
-        critical = False
-
-    return DemandResult(
-        estimate=estimate,
-        month_max=month_max,
-        high_limit=high_limit,
-        critical_limit=critical_limit,
-        max_power_to_peak=max_power_to_peak,
-        high=high,
-        critical=critical,
-        critical_held=critical_held,
-        shed_limit=shed_limit,
-        projected_ceiling=projected_ceiling,
-        aim_limit=aim_limit,
-        aim_ceiling=aim_ceiling,
-        high_ceiling=high_ceiling,
-        peak_ceiling=peak_ceiling,
+    return quarter_flags(
+        room, current_so_far=current_so_far, power_consumed=power_consumed,
+        seconds_done=seconds_done, minute_in_quarter=minute_in_quarter,
+        high_on=high_on, critical_on=critical_on, sheddable_on=sheddable_on,
+        held_seconds=held_seconds, sheddable_kw=sheddable_kw,
     )
 
 

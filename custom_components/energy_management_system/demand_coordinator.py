@@ -7,8 +7,8 @@ works; the three threshold values come from plain numeric config fields.
 """
 from __future__ import annotations
 
-from dataclasses import replace
-from datetime import timedelta
+from dataclasses import dataclass
+from datetime import datetime
 import logging
 
 from homeassistant.config_entries import ConfigEntry
@@ -18,10 +18,11 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
 from .helpers import read_kw
-from .ems_core.demand import compute_demand, quarter_reset_offset
+from .ems_core.demand import quarter_flags, quarter_reset_offset, quarter_room
+from .ems_core.models import DemandResult
 from .ems_core.demand_alerts import DemandAlertState, resolve_quarter, step_alerts
 from .const import (
-    CONTROL_ANSWER_SECONDS,
+    DEMAND_MIN_STEP_SECONDS,
     DOMAIN,
     CONF_DEMAND_POWER_CURRENT_PEAK_SENSOR,
     CONF_DEMAND_POWER_CONSUMED_SENSOR,
@@ -42,8 +43,33 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 
 
+@dataclass
+class Reading:
+    """One reading of the meter, placed in its quarter: what is measured.
+
+    Nothing in it depends on what the controller does. The flags in ``room``
+    are off; they are judged on it afterwards (``_judge``).
+    """
+
+    now: datetime
+    room: DemandResult
+    current_so_far: float
+    power_consumed: float
+    seconds_done: int
+    minute_in_quarter: int
+    quarter_id: int
+    # The learned quarter offset moved enough to be stored.
+    dirty: bool
+
+
 class QuarterlyDemandCoordinator(DataUpdateCoordinator):
-    """Compute the quarter-hour demand metrics on a fast (~10s) cycle."""
+    """The quarter-hour demand: measured, then judged, once per control cycle.
+
+    It has no timer of its own. The controller steps it: ``measure`` before
+    it decides, so it decides on ceilings of the same reading, and
+    ``async_judge`` after, so High and Critical are judged on what it has
+    just decided. Two loops on two timers mixed figures of two moments.
+    """
 
     config_entry: ConfigEntry
 
@@ -53,7 +79,7 @@ class QuarterlyDemandCoordinator(DataUpdateCoordinator):
             _LOGGER,
             name=f"{DOMAIN}_demand",
             config_entry=entry,
-            update_interval=timedelta(seconds=DEMAND_UPDATE_INTERVAL_SECONDS),
+            update_interval=None,
         )
         self.entry = entry
         self._high_on = False
@@ -63,9 +89,6 @@ class QuarterlyDemandCoordinator(DataUpdateCoordinator):
         # appliance gate); None when that is not the case. Feeds the bounded
         # hold-back in compute_demand.
         self._critical_held_since = None
-        # Since when the quarter has been heading over the High limit with
-        # the flag still off (see CONTROL_ANSWER_SECONDS).
-        self._over_since = None
         # The month-max value before its most recent change (the "was X kW"),
         # so a new monthly peak can be reported against the previous one.
         # Persisted so it survives restarts.
@@ -88,6 +111,12 @@ class QuarterlyDemandCoordinator(DataUpdateCoordinator):
         # risk EMS is already removing is only announced if it outlives the
         # action.
         self.control_coordinator = None
+        # The last reading (``_measure``), None while there is none.
+        self.reading: Reading | None = None
+        # What that reading says, in the shape of the published data, and
+        # when it was taken (see ``measure`` and ``view``).
+        self.fresh: dict | None = None
+        self._measured_at = None
         # Last known good readings, held when a source sensor is momentarily
         # unavailable: a dropout must not zero the estimate (which would
         # release the Critical latch mid-peak) or collapse the month max to
@@ -143,7 +172,46 @@ class QuarterlyDemandCoordinator(DataUpdateCoordinator):
         the limits are backed by real readings rather than the minimal-peak
         fallback. Sensor availability still keys off ``configured`` alone.
         """
-        return bool(self.data and self.data.get("configured") and self.data.get("sourced"))
+        view = self.view
+        return bool(view and view.get("configured") and view.get("sourced"))
+
+    @property
+    def view(self) -> dict | None:
+        """What the controller decides on: the published data, with this
+        cycle's reading over it. The flags in it are the last ones judged."""
+        if self.fresh is None:
+            return self.data
+        return {**(self.data or {}), **self.fresh}
+
+    def measure(self, *, force: bool = False) -> bool:
+        """Take this cycle's reading; False when the last one is still fresh.
+
+        ``force`` takes one regardless (start-up, once the sources report).
+        """
+        now = dt_util.utcnow()
+        if (
+            not force and self._measured_at is not None
+            and (now - self._measured_at).total_seconds() < DEMAND_MIN_STEP_SECONDS
+        ):
+            return False
+        self._measured_at = now
+        self.reading = self._measure()
+        self.fresh = (
+            {"configured": False, "sourced": False} if self.reading is None
+            else self._room_data(self.reading)
+        )
+        return True
+
+    async def async_judge(self, control_data: dict | None) -> None:
+        """Judge the last reading on what the controller has just decided,
+        and publish. ``control_data`` is None when its cycle failed."""
+        if self.reading is None:
+            data = self._inactive()
+        else:
+            data = await self._judge(
+                self.reading, control_data or {}, control_data is not None
+            )
+        self.async_set_updated_data(data)
 
     def _read_kw(self, entity_id: str | None) -> float | None:
         """Read a sensor value in kW, or None if unavailable."""
@@ -183,6 +251,24 @@ class QuarterlyDemandCoordinator(DataUpdateCoordinator):
         _LOGGER.info("demand alert: %s %s", alert_type, attrs)
 
     async def _async_update_data(self) -> dict:
+        # On its own (the first refresh, before there is a controller): both
+        # steps, judged on what the controller last published.
+        self.measure(force=True)
+        if self.reading is None:
+            return self._inactive()
+        control = self.control_coordinator
+        return await self._judge(
+            self.reading, getattr(control, "data", None) or {},
+            bool(getattr(control, "last_update_success", False)),
+        )
+
+    def _measure(self) -> Reading | None:
+        """Read the meter and work out the room the quarter has left.
+
+        None when the feature is not configured or its sources have been
+        silent for too long. Keeps the held readings, the learned quarter
+        offset and the stale count; touches no flag.
+        """
         config = {**self.entry.data, **self.entry.options}
         current_avg_id = config.get(CONF_DEMAND_POWER_CURRENT_PEAK_SENSOR)
         month_max_id = config.get(CONF_DEMAND_MONTH_MAX_SENSOR)
@@ -197,7 +283,7 @@ class QuarterlyDemandCoordinator(DataUpdateCoordinator):
             self._last_month_max = None
             self._stale_cycles = 0
             self._sourced_once = False
-            return self._inactive()
+            return None
 
         now = dt_util.now()
 
@@ -267,7 +353,7 @@ class QuarterlyDemandCoordinator(DataUpdateCoordinator):
                     "quarterly-demand feature reporting unavailable",
                     DEMAND_STALE_SECONDS,
                 )
-            return self._inactive()
+            return None
 
         # The first cycles of a quarter can still read the previous one's
         # average (the offset is an estimate, and the sensor is polled):
@@ -294,31 +380,56 @@ class QuarterlyDemandCoordinator(DataUpdateCoordinator):
         shed_safety = PEAK_AIM_SAFETY
         aim_safety = PEAK_AIM_SAFETY
 
-        # While the controller still has a managed appliance drawing power,
-        # High must not latch: the controller cuts or sheds that load first
-        # (see compute_demand). Its data is one cycle old at most; a failed
-        # controller update is ignored so a dead controller cannot mute High.
-        control = self.control_coordinator
-        control_data = getattr(control, "data", None) or {}
-        sheddable_on = bool(
-            control_data.get("peak_sheddable")
-            and getattr(control, "last_update_success", False)
-        )
-
-        # Pure quarter-hour math lives in the core library.
-        r = compute_demand(
+        return Reading(
+            now=now,
+            # Pure quarter-hour math lives in the core library.
+            room=quarter_room(
+                current_so_far=current_so_far,
+                power_consumed=power_consumed,
+                month_max_src=month_max_src,
+                minimal=minimal,
+                high_safety=high_safety,
+                crit_safety=crit_safety,
+                seconds_done=seconds_done,
+                shed_safety=shed_safety,
+                aim_safety=aim_safety,
+            ),
             current_so_far=current_so_far,
             power_consumed=power_consumed,
-            month_max_src=month_max_src,
-            minimal=minimal,
-            high_safety=high_safety,
-            crit_safety=crit_safety,
+            seconds_done=seconds_done,
+            minute_in_quarter=minute_in_quarter,
+            quarter_id=quarter_id,
+            dirty=dirty,
+        )
+
+    async def _judge(self, reading: Reading, control_data: dict, answering: bool) -> dict:
+        """Judge High and Critical on ``reading``, announce and store.
+
+        Everything with a memory is here: the latched flags, the hold-backs,
+        the announcements and what is stored. ``control_data`` is what the
+        controller decided; ``answering`` False when its cycle failed, so
+        that a dead controller cannot mute High.
+        """
+        now = reading.now
+        power_consumed = reading.power_consumed
+        seconds_done = reading.seconds_done
+        minute_in_quarter = reading.minute_in_quarter
+        quarter_id = reading.quarter_id
+        dirty = reading.dirty
+
+        # While the controller still has a managed appliance drawing power,
+        # High must not latch: the controller cuts or sheds that load first
+        # (see compute_demand).
+        sheddable_on = bool(control_data.get("peak_sheddable") and answering)
+
+        r = quarter_flags(
+            reading.room,
+            current_so_far=reading.current_so_far,
+            power_consumed=power_consumed,
             seconds_done=seconds_done,
             minute_in_quarter=minute_in_quarter,
             high_on=self._high_on,
             critical_on=self._critical_on,
-            shed_safety=shed_safety,
-            aim_safety=aim_safety,
             sheddable_on=sheddable_on,
             sheddable_kw=float(control_data.get("peak_sheddable_kw") or 0.0),
             held_seconds=(
@@ -326,21 +437,6 @@ class QuarterlyDemandCoordinator(DataUpdateCoordinator):
                 if self._critical_held_since is not None else 0.0
             ),
         )
-        # A High that is new this cycle waits until the controller has had
-        # a cycle on the same reading: it may cut an appliance or answer
-        # with the battery, and says so only then.
-        if r.high and not self._high_on:
-            if self._over_since is None:
-                self._over_since = now
-            seen = getattr(control, "cycle_at", None)
-            if (
-                getattr(control, "last_update_success", False)
-                and (seen is None or seen < self._over_since)
-                and (now - self._over_since).total_seconds() < CONTROL_ANSWER_SECONDS
-            ):
-                r = replace(r, high=False, critical=False)
-        else:
-            self._over_since = None
         if not r.critical_held:
             self._critical_held_since = None
         elif self._critical_held_since is None:
@@ -367,11 +463,8 @@ class QuarterlyDemandCoordinator(DataUpdateCoordinator):
         # by the learned offset; that lines up with :00/:15/:30/:45 for
         # whole-quarter UTC offsets), so a restart lands in the same quarter
         # the persisted flags belong to.
-        peak_ceiling = round(r.peak_ceiling, 2) if r.peak_ceiling is not None else None
-        reduce_by = (
-            None if peak_ceiling is None
-            else round(max(power_consumed - peak_ceiling, 0.0), 2)
-        )
+        room_data = self._room_data(reading)
+        peak_ceiling, reduce_by = room_data["peak_ceiling"], room_data["reduce_by"]
         alerts: list[dict] = []
         action_until = control_data.get("peak_action_until")
         alert_state, alert_types = step_alerts(
@@ -461,17 +554,30 @@ class QuarterlyDemandCoordinator(DataUpdateCoordinator):
         )
 
         return {
-            "configured": True,
-            "sourced": self._sourced_once,
-            "estimate": round(estimate, 2),
-            "month_max": round(month_max, 2),
-            "high_limit": round(high_limit, 2),
-            "critical_limit": round(critical_limit, 2),
-            "max_power_to_peak": round(max_power_to_peak, 2),
+            **room_data,
             "high": high,
             "critical": critical,
             "previous_month_max": round(self._previous_month_max, 2) if self._previous_month_max is not None else None,
             "alerts": alerts,
+        }
+
+    def _room_data(self, reading: Reading) -> dict:
+        """What a reading says, in the shape of the published data."""
+        r = reading.room
+        power_consumed = reading.power_consumed
+        peak_ceiling = round(r.peak_ceiling, 2) if r.peak_ceiling is not None else None
+        reduce_by = (
+            None if peak_ceiling is None
+            else round(max(power_consumed - peak_ceiling, 0.0), 2)
+        )
+        return {
+            "configured": True,
+            "sourced": self._sourced_once,
+            "estimate": round(r.estimate, 2),
+            "month_max": round(r.month_max, 2),
+            "high_limit": round(r.high_limit, 2),
+            "critical_limit": round(r.critical_limit, 2),
+            "max_power_to_peak": round(r.max_power_to_peak, 2),
             # The optimizer's second grid ceiling (kW): the draw that ends the
             # quarter at the shed limit, None at the quarter boundary.
             "shed_limit": round(r.shed_limit, 2),
@@ -494,9 +600,9 @@ class QuarterlyDemandCoordinator(DataUpdateCoordinator):
             # The meter quarter these were worked out in, and how far it runs
             # behind the clock: the controller follows the same quarter and
             # does not act on ceilings from another one.
-            "quarter": quarter_id,
+            "quarter": reading.quarter_id,
             "quarter_offset": round(self.quarter_offset, 1),
             # The time left that the ceilings above are spread over: what
             # the controller takes off them is spread over the same.
-            "seconds_left": max(DEMAND_QUARTER_SECONDS - seconds_done, 1),
+            "seconds_left": max(DEMAND_QUARTER_SECONDS - reading.seconds_done, 1),
         }

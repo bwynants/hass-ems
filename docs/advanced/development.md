@@ -3,6 +3,7 @@
 ## In short
 
 - **The decision logic is plain Python** in `ems_core/`, with no Home Assistant imports. Its tests need only `pytest`.
+- **There is one loop.** `coordinator.py` runs a cycle every 10 seconds and steps `demand_coordinator.py` in it: `measure` before it decides, `async_judge` after. The demand side has no timer of its own. See [One cycle, three steps](restarts-and-lost-measurements.md#one-cycle-three-steps).
 - **Replay scenarios** are real (or generated) control cycles kept in `tests/scenarios/`. A code change that makes any of them decide differently fails the tests and says where.
 - **To capture a scenario**, switch on *Record control cycles* in the options, wait for the moment you want, and cut it out of `ems_cycles.jsonl` with the scenario tool.
 - **The part that talks to Home Assistant** (start-up, shutdown, lost sensors, reload) is tested in `tests/ha/`, inside a real Home Assistant core. Those tests need `pytest-homeassistant-custom-component`.
@@ -52,10 +53,11 @@ What they cover, each with one on/off appliance on a switch and sensors set by t
 | `test_reload.py` | A reload keeps the runtime state and sends no command; auto switching off commands nothing; a mode change is applied without a reload |
 | `test_car.py` | The connected-car sensor: the name is published, a dropout keeps the car, another name drops the held state of charge |
 | `test_demand_room.py` | The room under the month peak, with what is drawn now and how much is too much |
-| `test_demand_alert.py` | The High / Critical announcement carries the power figures, and is not held once the shed has nothing left to do; a shed is not judged before the meter has seen it |
+| `test_demand_alert.py` | The High / Critical announcement carries the power figures, and is not held once the shed has nothing left to do; a shed is not judged before the meter has seen it, and a plug whose sensor never drops does not hold High back |
 | `test_battery.py` | The home battery: the budget the appliances are left, a car is never fed, the reserve, a peak answered only once nothing is left to cut, the write order with a direction select, the stop on unload, the set-up flow, a stored kWh that costs too much, the off-peak choice, a boost, taking over a battery whose setpoint only exists in its control mode, giving it back, the Anker preset, the peak announcement held only while the battery covers the peak, the *Helping prevent the peak* binary sensor |
 | `test_grid_stale.py` | A meter that is quiet on a flat load is not stale while the quarter average moves; with everything silent it is |
-| `test_timing.py` | The peak scenarios with the two loops out of step and the meter late (`timing.py`: the clock moves a second at a time, the demand side runs 0 to 9 s after the controller, the sensors show what was true 0, 10 or 20 s ago). Judged on rules that hold whatever the timing: no High or Critical in a quarter that ends under High, a quarter the house loses is announced, a home battery that can hold the quarter does, raises no flag while it does, and its discharge does not swing, and the ceilings the controller judges on were true a moment ago |
+| `test_one_loop.py` | The quarter is measured, decided on and judged in one cycle: the controller decides on that cycle's reading, a refresh between two cycles judges nothing, a control cycle that fails still judges, and so does one with auto-switching off |
+| `test_timing.py` | The peak scenarios with the meter late (`timing.py`: the clock moves a second at a time and the sensors show what was true 0, 10 or 20 s ago). Judged on rules that hold whatever the timing: no High or Critical in a quarter that ends under High, a quarter the house loses is announced, a home battery that can hold the quarter does, raises no flag while it does, and its discharge does not swing, and the ceilings the controller judges on were true a moment ago |
 
 `tests/ha/conftest.py` has the helpers: `make_entry`, `set_sources`, `run_cycles` (moves the clock one cycle at a time) and `calls` (the switch commands EMS sent). The frontend is not installed in the test run; the card registration is patched out.
 

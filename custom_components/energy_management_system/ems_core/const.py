@@ -242,19 +242,23 @@ PEAK_ACTION_HOLD_SECONDS = 60
 # backstop sheds regardless.
 CRITICAL_HOLD_BACK_SECONDS = 60
 
-# How long High waits for the controller to have had a cycle on the
-# reading that puts the quarter over the limit. The demand side runs on its
-# own timer and can be the first to see a new load; the controller then
-# has not said yet that it will cut an appliance or answer with the
-# battery, and High and Critical were on for a cycle in a quarter that was
-# held. Two cycles: with a controller that does not come, High comes.
-CONTROL_ANSWER_SECONDS = 20
+# The demand side is stepped once per control cycle. A control cycle that
+# comes this soon (s) after the last step (a refresh between two cycles: a
+# tariff entity changed, a mode was chosen) decides on that step's reading
+# and judges nothing: the announcements and the stale check count cycles.
+DEMAND_MIN_STEP_SECONDS = 8
 
 # How long a load EMS has just switched off still counts as load it is
 # taking off the meter. The meter shows it for a cycle longer, and an
 # estimate made on that reading says the quarter is lost when the shed has
 # just saved it. Two cycles: the one of the shed, and one for the meter.
 SHED_SETTLE_SECONDS = 20
+# A meter can be later than that, and the appliance's own power sensor
+# tells: for as long as it still reads the load EMS switched off, the meter
+# is taken to read it too, and for one cycle after. Not past this long
+# after the shed: a sensor that never drops (an appliance that did not
+# switch off) must not hold High back.
+SHED_SETTLE_MAX_SECONDS = 60
 
 # Proactive peak control. The optimizer projects the quarter: the grid draw
 # that would end the quarter at (High limit − this margin) becomes the
@@ -371,7 +375,8 @@ PLAN_LOWER_MIN_AMPS = 0.2
 # A raise must also be worth it over the quarter: at least this many amps as
 # a quarter average, so the later in the quarter the more it takes (0.5 A
 # with six minutes left, 1 A with three, 3 A with one). The projection is
-# worked out from a running average that is up to a cycle old, and that
+# worked out from the meter's running average, which can be a cycle
+# behind what the house draws, and that
 # error grows with 1/seconds_left like the projection itself: with a minute
 # to go it can read more than an amp of room that is not there, and the
 # raise is cut back seconds later. A real shortfall of that size late in a

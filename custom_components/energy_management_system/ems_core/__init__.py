@@ -34,7 +34,7 @@ from .energy import (
     kw_to_amps,
 )
 from .fixed_amps import step_target, decide
-from .demand import compute_demand, rest_of_quarter_kw, quarter_reset_offset
+from .demand import compute_demand, quarter_flags, quarter_room, rest_of_quarter_kw, quarter_reset_offset
 from .tariff import TariffLatch, modes_for, mode_for
 from .demand_alerts import (
     ALERT_TYPES, DemandAlertState, step_alerts, resolve_quarter, is_new_month_peak,
@@ -79,6 +79,8 @@ __all__ = [
     "step_target",
     "decide",
     "compute_demand",
+    "quarter_flags",
+    "quarter_room",
     "rest_of_quarter_kw",
     "quarter_reset_offset",
     "TariffLatch",

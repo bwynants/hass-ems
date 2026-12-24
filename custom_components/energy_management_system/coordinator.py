@@ -19,6 +19,7 @@ from .const import (
     CONF_DEMAND_POWER_CONSUMED_SENSOR, CONF_DEMAND_POWER_CURRENT_PEAK_SENSOR, MODE_UNMANAGED, STARTUP_GRACE_SECONDS,
     CONF_DEMAND_MONTH_MAX_SENSOR,
     PEAK_ACTION_HOLD_SECONDS,
+    SHED_SETTLE_MAX_SECONDS,
     SHED_SETTLE_SECONDS,
     NOT_CONSUMING_AMPS,
     ISSUE_SOURCE_UNAVAILABLE_SECONDS, ISSUE_WRITE_FAILURES,
@@ -157,8 +158,7 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         # Until when the last load EMS switched off still counts as load it
         # is taking off the meter (see ``peak_sheddable``).
         self._shed_settle_until = None
-        # When the last cycle started (see ``_async_update_data``).
-        self.cycle_at = None
+        self._shed_at = None
         # Repairs issues: when each source entity was first seen unavailable,
         # and each appliance's run of failed commands.
         self.issues = IssueReporter(hass, entry.entry_id)
@@ -653,7 +653,7 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         dc = self.demand_coordinator
         if dc is None or not getattr(dc, "feature_active", False):
             return None
-        return dc.data
+        return dc.view
 
     def _is_demand_critical(self) -> bool:
         """True when the quarter-hour demand is critical (peak control always on)."""
@@ -952,10 +952,11 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
     def _ceilings(self, now, voltage: float) -> dict:
         """The quarter-hour ceilings (amps) the appliances are judged on.
 
-        The quarter is the meter's. Ceilings the demand side worked out in
-        another quarter than the one this cycle falls in (it runs on its own
-        timer, up to a cycle earlier) are the previous quarter's: at the
-        boundary there is no projection, and the aim is the flat rate.
+        The quarter is the meter's. In a control cycle the ceilings are of
+        this cycle's own reading. A refresh between two cycles decides on
+        the last reading, up to a cycle old, and that can be the previous
+        quarter's: at the boundary there is no projection, and the aim is
+        the flat rate.
 
         With a home battery they are lowered by what it discharged this
         quarter: energy the meter did not count, and room the appliances
@@ -976,9 +977,10 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             aim = self._demand_amps("aim_limit", voltage)
             current = False
         # Spread over the time the ceilings themselves were spread over, not
-        # over what is left now: both terms grow with 1/seconds_left, and
-        # seconds before the end of a quarter a cycle's difference between
-        # them is tens of amps.
+        # over what is left now. In a control cycle those are the same; in
+        # a refresh between two cycles they are not, and both terms grow
+        # with 1/seconds_left: seconds before the end of a quarter a few
+        # seconds' difference between them is tens of amps.
         hidden_left = (demand.get("seconds_left") if current else None) or seconds_left
         hidden = battery.hidden_ceiling_amps(
             self.battery_state, quarter, hidden_left, voltage
@@ -1479,16 +1481,16 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
     async def _demand_not_sourced(self, config: dict) -> list:
         """The demand sources peak control still waits on at start-up.
 
-        The demand coordinator runs on its own timer and only turns peak
-        control on once both its sources have reported (``sourced``). After a
-        restart its first refresh ran before the meter had populated, so the
+        The demand side only turns peak control on once both its sources
+        have reported (``sourced``). After a restart its first refresh ran
+        before the meter had populated, so the
         first control cycle could see every ceiling as None. The optimizer
         then treats the house as having no peak control at all: an off-peak
         charge falls back to the solar budget, none at night, and the charger
         is written down to its minimum for a cycle, then ramped back up.
 
-        Once the sources do report, refresh the demand side at once rather
-        than waiting up to a cycle for its own timer.
+        Once the sources do report, the demand side takes a reading at once
+        rather than a cycle later.
         """
         dc = self.demand_coordinator
         ids = [
@@ -1501,7 +1503,7 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         if waiting:
             return waiting
         if not dc.feature_active:
-            await dc.async_refresh()
+            dc.measure(force=True)
         return [] if dc.feature_active else ids
 
     def _seed_states_from_entities(self, inputs, now) -> None:
@@ -1563,6 +1565,30 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         }
 
     async def _async_update_data(self):
+        """One cycle: measure the quarter, decide, judge the quarter.
+
+        The demand side has no timer of its own. It takes its reading
+        before the controller decides, so the ceilings are of the same
+        moment as everything else, and judges High and Critical after, on
+        what was decided. A refresh between two cycles decides on the last
+        reading and judges nothing.
+        """
+        demand = self.demand_coordinator
+        if self._shutting_down or demand is None or not demand.measure():
+            return await self._cycle()
+        result = None
+        try:
+            result = await self._cycle()
+            return result
+        finally:
+            # Also when the cycle failed: the flags are then judged without
+            # a controller that answers.
+            try:
+                await demand.async_judge(result)
+            except Exception:  # noqa: BLE001
+                _LOGGER.exception("judging the quarter failed")
+
+    async def _cycle(self):
         # Never command anything while Home Assistant is going down. The
         # sources are being torn down in arbitrary order, so any cycle run now
         # sees a half-dead house: templates over unavailable entities collapse
@@ -1573,9 +1599,6 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             _LOGGER.debug("==== EMS cycle skipped: Home Assistant is stopping ====")
             return self.data if self.data is not None else {}
 
-        # When this cycle read the house: the demand side holds High until
-        # the controller has had a cycle on what it saw itself.
-        self.cycle_at = dt_util.utcnow()
         config = {**self.entry.data, **self.entry.options}
         appliances = get_appliances(self.entry)
         _LOGGER.debug(
@@ -1937,6 +1960,22 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             # The last running load goes off this cycle; the meter has yet
             # to show it.
             self._shed_settle_until = now + timedelta(seconds=SHED_SETTLE_SECONDS)
+            self._shed_at = now
+        elif (
+            self._shed_at is not None
+            and now - self._shed_at < timedelta(seconds=SHED_SETTLE_MAX_SECONDS)
+            and any(
+                app.mode != MODE_UNMANAGED and not app.entity_on
+                and (app.measured_amps or 0.0) > NOT_CONSUMING_AMPS
+                for app in inputs
+            )
+        ):
+            # Its own sensor still reads the load that was switched off: so
+            # does the meter, for this cycle and the next.
+            self._shed_settle_until = max(
+                self._shed_settle_until,
+                now + timedelta(seconds=CONTROLLER_UPDATE_INTERVAL),
+            )
         shed_settling = (
             self._shed_settle_until is not None and now < self._shed_settle_until
         )
