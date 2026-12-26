@@ -1624,6 +1624,35 @@ def test_acting_on_an_appliance_that_draws_nothing_is_no_peak_action():
         assert res.peak_limited == expected
 
 
+def test_a_charger_whose_car_draws_nothing_is_kept_on_quietly():
+    # Hogeheide, 2026-12-26 10:00: a full car at the Peblar, setpoint at its
+    # 6 A minimum, beside a hob cycling between 0.9 and 2.2-3.1 kW. Each
+    # swing above the High limit left less than 6 A and read `peak_keep`,
+    # each swing back the mode's reason: a new reason every 10 to 30 s for
+    # an hour, for a car that drew nothing. As for an on/off plug (above):
+    # with room in the quarter it stays on with its mode's reason.
+    def decide(measured, proj_kw):
+        app = _charger(has_power_sensor=True, entity_on=True,
+                       measured_amps=measured, fixed_amps_value=6.0)
+        return optimize([app], _running(last=6.0), excess_amps=-11.0,
+                        peak_amps=PEAK_A, energy=_energy(),
+                        now=T0 + timedelta(seconds=300), proj_amps=_proj(proj_kw))
+
+    # -11 + 15.65 = 4.65 A under the High limit: the 6 A minimum does not
+    # fit now, the quarter has room for it.
+    r = decide(0.0, 6.0)
+    assert r.active == ["a"]
+    assert r.decisions[0].reason == "forced"
+    assert r.peak_limited == []
+    # A car that draws is kept on for the quarter's room, and says so.
+    r = decide(6.0, 6.0)
+    assert r.decisions[0].reason == "peak_keep"
+    assert r.peak_limited == ["a"]
+    # No room in the quarter for the minimum: still said, drawing or not.
+    assert decide(0.0, 3.0).decisions[0].reason == "peak_shed_deferred"
+    assert decide(0.0, 2.2).decisions[0].reason == "peak_shed_pending"
+
+
 def test_looser_projection_ramps_a_running_charger_in_capped_steps():
     # A quiet quarter: the projection would allow 9.3 kW. Without it the High
     # ceiling gives -3 + 15.65 = 12.65 -> 12.0 A; with it the charger may go

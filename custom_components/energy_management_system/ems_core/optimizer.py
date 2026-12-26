@@ -1000,11 +1000,7 @@ class _Cycle:
                 # move.
                 state.peak_gate_low_cycles = 0
             elif (
-                state.is_on
-                and not app.has_fixed_amps and app.has_power_sensor
-                and app.entity_on and app.measured_live
-                and app.measured_amps is not None
-                and app.measured_amps < NOT_CONSUMING_AMPS
+                state.is_on and draws_nothing(app)
                 and (
                     (keep_reachable is not None and keep_reachable >= need)
                     # No projection (the first minute of a quarter): judged
@@ -1017,14 +1013,25 @@ class _Cycle:
                     or (c.proj is None and c.shed_can_wait(need, self.remaining + p.yielded))
                 )
             ):
-                # An on/off appliance that is switched on and draws nothing
-                # (no car at the plug, or a full one). Its minimum would not
+                # An appliance that is switched on and draws nothing (no
+                # car at the plug, or a full one). Its minimum would not
                 # fit under the High limit this moment, but the quarter has
                 # room for it, so it stays on — and nothing is over any
                 # limit, nothing is cut and nothing is to be reported. Told
                 # as "over the High limit, the quarter still has room" it
-                # would trade places with "forced" in the decision log at
-                # every swing of the house load around the limit.
+                # would trade places with its mode's reason in the decision
+                # log at every swing of the house load around the limit
+                # (Hogeheide, 26/12: a full car at the Peblar beside a
+                # cycling hob, every 10 to 30 s for an hour).
+                #
+                # A charger with a setpoint as much as an on/off plug: it
+                # is not throttled here, but `_target` still bounds its
+                # setpoint by what fits under the ceiling now (at least
+                # min) and `_idle` keeps it from rising, so a car that
+                # starts drawing starts no higher than the budget allows.
+                # That bound is the throttle for a setpoint above the
+                # minimum too; a cut of a setpoint nothing follows takes
+                # nothing off the grid, so it is not written at once.
                 state.peak_gate_low_cycles = 0
             elif state.is_on and keep_reachable is not None and keep_reachable >= need:
                 # Over the instantaneous ceiling, but the quarter still ends
