@@ -118,7 +118,7 @@ def test_a_recorded_battery_is_shown_as_it_was(monkeypatch):
     assert q["real_avg_kw"] == pytest.approx(q["avg_kw"] - 0.5, abs=0.01)
 
 
-ACROSS = "hogeheide_battery_peak_across_quarter"
+ACROSS = "hogeheide_battery_waits_then_covers_quarter"
 
 
 def _across(opts):
