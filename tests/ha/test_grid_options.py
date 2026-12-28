@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from .conftest import PLUG, form_input, make_entry, run_cycles, set_sources, setup
+from .conftest import PLUG, form_input, form_values, make_entry, run_cycles, set_sources, setup
 from .test_battery import batt_calls, set_battery  # noqa: F401
 from .test_battery import make_entry as make_battery_entry
 
@@ -14,9 +14,9 @@ NOON = datetime(2026, 12, 27, 11, 3, 0, tzinfo=timezone.utc)
 
 
 async def test_a_plug_is_not_started_over_the_connection_limit(hass, freezer, calls):
-    # 1.5 kW in the house and a plug of 6 A (1.4 kW), on a 2.5 kW limit.
+    # 1.5 kW in the house and a plug of 6 A (1.4 kW), on a fuse of 11 A (2.5 kW).
     set_sources(hass, grid=1500)
-    await setup(hass, make_entry("forced", entry_data={"connection_limit_kw": 2.5}))
+    await setup(hass, make_entry("forced", entry_data={"main_fuse_amps": 11}))
     await run_cycles(hass, freezer, calls, 3)
     assert calls.all == []
     set_sources(hass, grid=500)
@@ -26,7 +26,7 @@ async def test_a_plug_is_not_started_over_the_connection_limit(hass, freezer, ca
 
 async def test_a_running_plug_is_switched_off_over_the_connection_limit(hass, freezer, calls):
     set_sources(hass, grid=2880, plug="on", plug_power=1380)
-    await setup(hass, make_entry("forced", entry_data={"connection_limit_kw": 2.5}))
+    await setup(hass, make_entry("forced", entry_data={"main_fuse_amps": 11}))
     await run_cycles(hass, freezer, calls, 5)
     assert calls.all == [("turn_off", PLUG)]
 
@@ -34,15 +34,15 @@ async def test_a_running_plug_is_switched_off_over_the_connection_limit(hass, fr
 async def test_a_battery_charges_from_the_grid_within_the_connection_limit(
     hass, freezer, calls, batt_calls  # noqa: F811
 ):
-    # 1.5 kW in the house on a 2 kW limit leaves 500 W; without the demand
+    # 1.5 kW in the house on a fuse of 8 A (1840 W) leaves 340 W; without the demand
     # sensors nothing else bounds the charge.
     set_sources(hass, grid=1500, house=1500)
     set_battery(hass)
     await setup(hass, make_battery_entry(
-        "forced", plug_mode="unmanaged", entry_data={"connection_limit_kw": 2.0},
+        "forced", plug_mode="unmanaged", entry_data={"main_fuse_amps": 8},
     ))
     await run_cycles(hass, freezer, calls, 2)
-    assert 0 < max(batt_calls.power) <= 500
+    assert 0 < max(batt_calls.power) <= 340
 
 
 async def test_the_connection_limit_can_be_set_and_cleared(hass, freezer, calls):
@@ -53,14 +53,14 @@ async def test_the_connection_limit_can_be_set_and_cleared(hass, freezer, calls)
         "grid_export_sensor": "sensor.grid", "solar_production_sensor": "sensor.solar",
         "peak_tariff_sensor": "binary_sensor.peak_tariff",
     }
-    for given, stored in (({"connection_limit_kw": 9.2}, 9.2), ({}, None)):
+    for given, stored in (({"main_fuse_amps": 40}, 40), ({}, None)):
         result = await hass.config_entries.options.async_init(entry.entry_id)
         result = await hass.config_entries.options.async_configure(
             result["flow_id"], form_input(result, {**form, **given})
         )
         await hass.async_block_till_done()
         assert result["type"] == "create_entry"
-        assert entry.data.get("connection_limit_kw") == stored
+        assert entry.data.get("main_fuse_amps") == stored
 
 
 async def _off_peak_setpoints(hass, freezer, calls, **appliance):
@@ -128,3 +128,40 @@ async def test_an_idle_plug_at_a_peak(hass, freezer, calls, setting, commands):
     }, **setting))
     await run_cycles(hass, freezer, calls, 12)
     assert calls.all == commands
+
+
+@pytest.mark.parametrize(("data", "amps"), [
+    ({}, None),
+    ({"main_fuse_amps": 25}, 25.0),
+    ({"main_fuse_amps": 25, "connection_type": "three_400"}, 75.0),
+    ({"main_fuse_amps": 25, "connection_type": "three_230"}, 43.3),
+    ({"connection_limit_kw": 9.2}, 40.0),
+    # The fuse replaces the limit in kW.
+    ({"connection_limit_kw": 9.2, "main_fuse_amps": 25}, 25.0),
+])
+async def test_what_the_connection_carries(hass, calls, data, amps):
+    set_sources(hass)
+    coordinator = await setup(hass, make_entry("unmanaged", entry_data=data))
+    limit = coordinator._connection_amps(230.0)
+    assert limit == (None if amps is None else pytest.approx(amps, abs=0.01))
+
+
+@pytest.mark.parametrize("keep", [True, False])
+async def test_a_limit_in_kw_becomes_a_fuse_when_the_form_is_saved(hass, calls, keep):
+    set_sources(hass)
+    entry = make_entry("unmanaged", entry_data={"connection_limit_kw": 9.0})
+    coordinator = await setup(hass, entry)
+    before = coordinator._connection_amps(230.0)
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    filled = {k: v for k, v in form_values(result).items() if v is not None}
+    assert (filled["main_fuse_amps"], filled["connection_type"]) == (39.1, "single")
+    if not keep:
+        del filled["main_fuse_amps"]
+    await hass.config_entries.options.async_configure(
+        result["flow_id"], form_input(result, filled)
+    )
+    await hass.async_block_till_done()
+    assert "connection_limit_kw" not in entry.data
+    coordinator = hass.data["energy_management_system"][entry.entry_id]
+    after = coordinator._connection_amps(230.0)
+    assert after == (pytest.approx(before, abs=0.05) if keep else None)

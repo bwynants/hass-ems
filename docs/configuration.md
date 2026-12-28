@@ -26,7 +26,8 @@ The two required sensors are at the top of the form. The rest is folded away in 
 | `demand_power_current_peak_sensor` | ❌ | Sensor with the running average power over the current 15-min quarter (kW/W). Enables the quarterly-demand feature |
 | `demand_power_consumed_sensor` | ❌ | Current power-consumption sensor, used to project demand to the quarter's end |
 | `demand_month_max_sensor` | ❌ | Sensor with the highest quarter-hour demand recorded this month |
-| `connection_limit_kw` | ❌ | What the grid connection may draw at any moment, kW, all phases together (default: empty, no limit). See [The connection's own limit](peak-protection.md#the-connections-own-limit) |
+| `main_fuse_amps` | ❌ | The main fuse, in amps per phase: what the house may draw at any moment (default: empty, no limit). See [The connection's own limit](peak-protection.md#the-connections-own-limit) |
+| `connection_type` | ❌ | How the house is connected: single-phase 230 V (default), three-phase 3 × 400 V + N, or three-phase 3 × 230 V without neutral. Only used with a main fuse |
 | `minimal_peak_warning` | ❌ | Floor for the monthly peak, kW (default: `4`) — limits never drop below this |
 | `peak_high_safety` | ❌ | kW below the monthly peak for the **High** limit (default: `0.4`). The one margin that sets how careful EMS is: appliances are steered and shed against a fixed 0.1 kW under this limit. Up to 0.17 there were two more settings, `peak_shed_safety` and `peak_aim_safety`; they are ignored and dropped the next time the options are saved |
 | `peak_critical_safety` | ❌ | kW below the monthly peak for the **Critical** limit (default: `0.2`) |

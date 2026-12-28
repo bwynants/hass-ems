@@ -20,7 +20,8 @@
               "demand_power_current_peak_sensor": "Sensor gemiddelde kwartierafname (huidig kwartier)",
               "demand_power_consumed_sensor": "Verbruiksvermogensensor (voor de schatting)",
               "demand_month_max_sensor": "Sensor maandelijkse piekafname",
-              "connection_limit_kw": "Maximaal vermogen van de aansluiting (kW)",
+              "main_fuse_amps": "Hoofdzekering (A)",
+              "connection_type": "Type aansluiting",
               "minimal_peak_warning": "Minimale piekwaarschuwing (kW)",
               "peak_high_safety": "Hoge veiligheidsmarge (kW)",
               "peak_critical_safety": "Kritieke veiligheidsmarge (kW)"
@@ -29,7 +30,8 @@
               "demand_power_current_peak_sensor": "Sensor met het lopende gemiddelde vermogen over het huidige kwartier van 15 minuten. Activeert de kwartiervermogen-sensoren.",
               "demand_power_consumed_sensor": "Sensor met het huidige verbruik, gebruikt om de afname tot het einde van het kwartier te voorspellen.",
               "demand_month_max_sensor": "Sensor met de hoogste kwartierafname van deze maand. Vereist voor de kwartiervermogen-sensoren.",
-              "connection_limit_kw": "Optioneel. Wat je netaansluiting op elk moment mag afnemen, alle fasen samen. EMS laat een beheerd toestel of het laden van een batterij het huis daar dan nooit boven brengen, ook niet als het kwartier nog ruimte heeft. Blijf iets onder de hoofdzekering: EMS reageert binnen 10 tot 30 seconden en vervangt ze niet, en het bewaakt de fasen niet apart. Leeg laten voor geen limiet.",
+              "main_fuse_amps": "Optioneel. De waarde van je hoofdzekering, per fase, zoals erop staat: 25 voor 3 × 25 A. Met het type aansluiting hieronder berekent EMS wat het huis op elk moment mag afnemen, en laat het geen beheerd toestel of batterijlading daarboven gaan, ook niet als het kwartier nog ruimte heeft. EMS reageert binnen 10 tot 30 seconden en vervangt de zekering niet. Het bewaakt het totaal, niet elke fase: vul minder in als één fase veel zwaarder belast is dan de andere. Leeg laten voor geen limiet.",
+              "connection_type": "Hoe het huis aangesloten is; het staat op je meter of in het contract van je netbeheerder. Enkel gebruikt met een hoofdzekering.",
               "minimal_peak_warning": "Ondergrens voor de maandpiek in kW (bv. 4). De limieten dalen nooit hieronder.",
               "peak_high_safety": "kW afgetrokken van de maandpiek voor de Hoge limiet (bv. 0,4). Dit is de marge die bepaalt hoe voorzichtig EMS is: toestellen worden verlaagd en afgeschakeld tegen een vaste 0,1 kW onder deze limiet.",
               "peak_critical_safety": "kW afgetrokken van de maandpiek voor de Kritieke limiet (bv. 0,2)."
@@ -96,7 +98,8 @@
               "demand_power_current_peak_sensor": "Sensor gemiddelde kwartierafname (huidig kwartier)",
               "demand_power_consumed_sensor": "Verbruiksvermogensensor (voor de schatting)",
               "demand_month_max_sensor": "Sensor maandelijkse piekafname",
-              "connection_limit_kw": "Maximaal vermogen van de aansluiting (kW)",
+              "main_fuse_amps": "Hoofdzekering (A)",
+              "connection_type": "Type aansluiting",
               "minimal_peak_warning": "Minimale piekwaarschuwing (kW)",
               "peak_high_safety": "Hoge veiligheidsmarge (kW)",
               "peak_critical_safety": "Kritieke veiligheidsmarge (kW)"
@@ -105,7 +108,8 @@
               "demand_power_current_peak_sensor": "Sensor met het lopende gemiddelde vermogen over het huidige kwartier van 15 minuten. Activeert de kwartiervermogen-sensoren.",
               "demand_power_consumed_sensor": "Sensor met het huidige verbruik, gebruikt om de afname tot het einde van het kwartier te voorspellen.",
               "demand_month_max_sensor": "Sensor met de hoogste kwartierafname van deze maand. Vereist voor de kwartiervermogen-sensoren.",
-              "connection_limit_kw": "Optioneel. Wat je netaansluiting op elk moment mag afnemen, alle fasen samen. EMS laat een beheerd toestel of het laden van een batterij het huis daar dan nooit boven brengen, ook niet als het kwartier nog ruimte heeft. Blijf iets onder de hoofdzekering: EMS reageert binnen 10 tot 30 seconden en vervangt ze niet, en het bewaakt de fasen niet apart. Leeg laten voor geen limiet.",
+              "main_fuse_amps": "Optioneel. De waarde van je hoofdzekering, per fase, zoals erop staat: 25 voor 3 × 25 A. Met het type aansluiting hieronder berekent EMS wat het huis op elk moment mag afnemen, en laat het geen beheerd toestel of batterijlading daarboven gaan, ook niet als het kwartier nog ruimte heeft. EMS reageert binnen 10 tot 30 seconden en vervangt de zekering niet. Het bewaakt het totaal, niet elke fase: vul minder in als één fase veel zwaarder belast is dan de andere. Leeg laten voor geen limiet.",
+              "connection_type": "Hoe het huis aangesloten is; het staat op je meter of in het contract van je netbeheerder. Enkel gebruikt met een hoofdzekering.",
               "minimal_peak_warning": "Ondergrens voor de maandpiek in kW (bv. 4). De limieten dalen nooit hieronder.",
               "peak_high_safety": "kW afgetrokken van de maandpiek voor de Hoge limiet (bv. 0,4). Dit is de marge die bepaalt hoe voorzichtig EMS is: toestellen worden verlaagd en afgeschakeld tegen een vaste 0,1 kW onder deze limiet.",
               "peak_critical_safety": "kW afgetrokken van de maandpiek voor de Kritieke limiet (bv. 0,2)."
@@ -334,7 +338,11 @@
               "data": {
                 "power_entity": "Instelwaarde vermogen",
                 "direction_entity": "Keuze richting",
+                "direction_charge": "Richting: laden",
+                "direction_discharge": "Richting: ontladen",
                 "control_entity": "Keuze werkmodus",
+                "control_option": "Werkmodus die de instelwaarde volgt",
+                "release_option": "Werkmodus om de batterij in terug te geven",
                 "setpoint_scale": "Watt per eenheid van de instelwaarde",
                 "invert_setpoint": "Instelwaarde ontlaadt bij een positieve waarde",
                 "invert_sensor": "Vermogenssensor is negatief bij laden",
@@ -344,7 +352,11 @@
               "data_description": {
                 "power_entity": "De number-entiteit die het vermogen van de batterij in watt instelt. Haar eigen minimum, maximum en stap worden gebruikt. Zonder keuze voor de richting geldt ze als getekend: negatief ontlaadt.",
                 "direction_entity": "Optioneel. De keuze-entiteit die zegt of het vermogen laadt of ontlaadt. De volgende stap vraagt welke optie wat is.",
+                "direction_charge": "De optie van de richtingkeuze waarmee de batterij laadt.",
+                "direction_discharge": "De optie van de richtingkeuze waarmee de batterij ontlaadt.",
                 "control_entity": "Optioneel. De werkmodus van de batterij. EMS zet ze op de optie die de instelwaarde volgt (gevraagd in de volgende stap) voor het schrijft.",
+                "control_option": "De optie van de werkmodus waarin de batterij de instelwaarde volgt (externe aansturing, third-party control).",
+                "release_option": "Optioneel. De optie waarin de batterij gezet wordt wanneer EMS ze loslaat: als haar modus op Onbeheerd gezet wordt, en als de batterij uit EMS verwijderd wordt. Leeg gelaten blijft ze waar ze is, op 0 W.",
                 "setpoint_scale": "Optioneel. Alleen voor een instelwaarde die niet in W of kW staat: hoeveel watt één eenheid is (230 voor een instelwaarde in ampère op 230 V, een honderdste van het nominaal vermogen voor een in procent).",
                 "invert_setpoint": "Voor een getekende instelwaarde (zonder keuze voor de richting) waarbij een positieve waarde ontlaadt en een negatieve laadt.",
                 "invert_sensor": "Voor één getekende vermogenssensor die negatief is bij laden en positief bij ontladen.",
@@ -776,6 +788,13 @@
       "options": {
         "manual": "Een andere batterij: zelf instellen",
         "anker_solarbank_max_ac": "Anker SOLIX Solarbank Max AC"
+      }
+    },
+    "connection_type": {
+      "options": {
+        "single": "Eenfasig, 230 V",
+        "three_400": "Driefasig met nulleider, 3 × 400 V + N",
+        "three_230": "Driefasig zonder nulleider, 3 × 230 V"
       }
     }
   }

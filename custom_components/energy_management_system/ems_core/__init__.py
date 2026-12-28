@@ -31,7 +31,7 @@ from .energy import (
     is_held,
     managed_consumption_amps,
     draw_ahead_amps,
-    kw_to_amps,
+    kw_to_amps, connection_amps,
 )
 from .fixed_amps import step_target, decide
 from .demand import compute_demand, quarter_flags, quarter_room, rest_of_quarter_kw, quarter_reset_offset
@@ -75,7 +75,7 @@ __all__ = [
     "is_held",
     "managed_consumption_amps",
     "draw_ahead_amps",
-    "kw_to_amps",
+    "kw_to_amps", "connection_amps",
     "step_target",
     "decide",
     "compute_demand",

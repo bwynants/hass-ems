@@ -63,6 +63,15 @@ NOT_CONSUMING_AMPS = 0.5
 NOT_CONSUMING_GRACE_SECONDS = 300
 SOC_FULL_PERCENT = 95
 
+# How the grid connection is wired. EMS counts in amps of one 230 V phase: the
+# factor is how many of those the connection carries per amp of its fuse.
+CONNECTION_SINGLE = "single"            # 1 x 230 V
+CONNECTION_THREE_400 = "three_400"      # 3 x 400 V + N: 230 V on each phase
+CONNECTION_THREE_230 = "three_230"      # 3 x 230 V, no neutral
+CONNECTION_FACTORS = {
+    CONNECTION_SINGLE: 1.0, CONNECTION_THREE_400: 3.0, CONNECTION_THREE_230: 3 ** 0.5,
+}
+
 # Off-peak breakeven default tariff rates (€/kWh). Not exposed in the UI, so the
 # breakeven gate always uses these unless a config override is supplied.
 DEFAULT_COST_PEAK = 0.40

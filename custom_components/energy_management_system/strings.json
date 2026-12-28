@@ -20,7 +20,8 @@
               "demand_power_current_peak_sensor": "Current quarter-hour average demand sensor",
               "demand_power_consumed_sensor": "Power-consumed sensor (for the estimate)",
               "demand_month_max_sensor": "Monthly peak demand sensor",
-              "connection_limit_kw": "Maximum power of the connection (kW)",
+              "main_fuse_amps": "Main fuse (A)",
+              "connection_type": "Connection type",
               "minimal_peak_warning": "Minimum peak warning (kW)",
               "peak_high_safety": "High safety margin (kW)",
               "peak_critical_safety": "Critical safety margin (kW)"
@@ -29,7 +30,8 @@
               "demand_power_current_peak_sensor": "Sensor reporting the running average power over the current 15-minute quarter. Enables the quarterly-demand sensors.",
               "demand_power_consumed_sensor": "Sensor reporting current power consumption, used to project demand to the end of the quarter.",
               "demand_month_max_sensor": "Sensor reporting the highest quarter-hour demand recorded this month. Required for the quarterly-demand sensors.",
-              "connection_limit_kw": "Optional. What your grid connection may draw at any moment, all phases together. EMS then never lets a managed appliance or a battery charge take the house over it, also when the quarter hour has room. Stay a little under the main fuse: EMS answers within 10 to 30 seconds and is no replacement for it, and it does not watch the phases separately. Leave empty for no limit.",
+              "main_fuse_amps": "Optional. The rating of your main fuse, per phase, as printed on it: 25 for 3 × 25 A. With the connection type below, EMS works out what the house may draw at any moment, and lets no managed appliance or battery charge take it over that, also when the quarter hour has room. EMS answers within 10 to 30 seconds and does not replace the fuse. It watches the total, not each phase: enter less if one phase carries much more than the others. Leave empty for no limit.",
+              "connection_type": "How the house is connected; it is on your meter or your grid operator's contract. Only used with a main fuse.",
               "minimal_peak_warning": "Floor for the monthly peak in kW (e.g. 4). The limits never drop below this.",
               "peak_high_safety": "kW subtracted from the monthly peak to set the High limit (e.g. 0.4). This is the margin that sets how careful EMS is: appliances are lowered and shed against a fixed 0.1 kW under this limit.",
               "peak_critical_safety": "kW subtracted from the monthly peak to set the Critical limit (e.g. 0.2)."
@@ -96,7 +98,8 @@
               "demand_power_current_peak_sensor": "Current quarter-hour average demand sensor",
               "demand_power_consumed_sensor": "Power-consumed sensor (for the estimate)",
               "demand_month_max_sensor": "Monthly peak demand sensor",
-              "connection_limit_kw": "Maximum power of the connection (kW)",
+              "main_fuse_amps": "Main fuse (A)",
+              "connection_type": "Connection type",
               "minimal_peak_warning": "Minimum peak warning (kW)",
               "peak_high_safety": "High safety margin (kW)",
               "peak_critical_safety": "Critical safety margin (kW)"
@@ -105,7 +108,8 @@
               "demand_power_current_peak_sensor": "Sensor reporting the running average power over the current 15-minute quarter. Enables the quarterly-demand sensors.",
               "demand_power_consumed_sensor": "Sensor reporting current power consumption, used to project demand to the end of the quarter.",
               "demand_month_max_sensor": "Sensor reporting the highest quarter-hour demand recorded this month. Required for the quarterly-demand sensors.",
-              "connection_limit_kw": "Optional. What your grid connection may draw at any moment, all phases together. EMS then never lets a managed appliance or a battery charge take the house over it, also when the quarter hour has room. Stay a little under the main fuse: EMS answers within 10 to 30 seconds and is no replacement for it, and it does not watch the phases separately. Leave empty for no limit.",
+              "main_fuse_amps": "Optional. The rating of your main fuse, per phase, as printed on it: 25 for 3 × 25 A. With the connection type below, EMS works out what the house may draw at any moment, and lets no managed appliance or battery charge take it over that, also when the quarter hour has room. EMS answers within 10 to 30 seconds and does not replace the fuse. It watches the total, not each phase: enter less if one phase carries much more than the others. Leave empty for no limit.",
+              "connection_type": "How the house is connected; it is on your meter or your grid operator's contract. Only used with a main fuse.",
               "minimal_peak_warning": "Floor for the monthly peak in kW (e.g. 4). The limits never drop below this.",
               "peak_high_safety": "kW subtracted from the monthly peak to set the High limit (e.g. 0.4). This is the margin that sets how careful EMS is: appliances are lowered and shed against a fixed 0.1 kW under this limit.",
               "peak_critical_safety": "kW subtracted from the monthly peak to set the Critical limit (e.g. 0.2)."
@@ -334,7 +338,11 @@
               "data": {
                 "power_entity": "Power setpoint",
                 "direction_entity": "Direction select",
+                "direction_charge": "Direction: charging",
+                "direction_discharge": "Direction: discharging",
                 "control_entity": "Operating mode select",
+                "control_option": "Operating mode that obeys the setpoint",
+                "release_option": "Operating mode to give the battery back in",
                 "setpoint_scale": "Watts per unit of the setpoint",
                 "invert_setpoint": "Setpoint discharges on a positive value",
                 "invert_sensor": "Power sensor is negative while charging",
@@ -344,7 +352,11 @@
               "data_description": {
                 "power_entity": "The number entity that sets the battery's power in watts. Its own minimum, maximum and step are used. Without a direction select it is taken to be signed: negative discharges.",
                 "direction_entity": "Optional. The select that says whether the power setpoint charges or discharges. The next step asks which option is which.",
+                "direction_charge": "The option of the direction select that makes the battery charge.",
+                "direction_discharge": "The option of the direction select that makes the battery discharge.",
                 "control_entity": "Optional. The battery's operating-mode select. EMS switches it to the option that obeys the power setpoint (asked in the next step) before it writes.",
+                "control_option": "The option of the operating-mode select in which the battery follows the power setpoint (third-party or external control).",
+                "release_option": "Optional. The option the battery is put in when EMS lets go of it: when its mode is set to Unmanaged, and when the battery is removed from EMS. Left empty it stays where it is, at 0 W.",
                 "setpoint_scale": "Optional. Only for a power setpoint that is not in W or kW: how many watts one unit is (230 for a setpoint in amps at 230 V, a hundredth of the rated power for one in percent).",
                 "invert_setpoint": "For a signed power setpoint (no direction select) on which a positive value discharges and a negative one charges.",
                 "invert_sensor": "For a single signed power sensor that reads negative while charging and positive while discharging.",
@@ -776,6 +788,13 @@
       "options": {
         "manual": "Another battery: set it up by hand",
         "anker_solarbank_max_ac": "Anker SOLIX Solarbank Max AC"
+      }
+    },
+    "connection_type": {
+      "options": {
+        "single": "Single-phase, 230 V",
+        "three_400": "Three-phase with neutral, 3 × 400 V + N",
+        "three_230": "Three-phase without neutral, 3 × 230 V"
       }
     }
   }

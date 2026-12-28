@@ -1527,6 +1527,80 @@ def vol_undefined():
     return vol.UNDEFINED
 
 
+async def _reconfigure(hass, entry, change):
+    """Open the battery's form, apply ``change`` to it and send it."""
+    battery = next(s for s in entry.subentries.values() if s.subentry_type == "battery")
+    flows = hass.config_entries.subentries
+    result = await flows.async_init(
+        (entry.entry_id, "battery"),
+        context={"source": "reconfigure", "subentry_id": battery.subentry_id},
+    )
+    values = {k: v for k, v in form_values(result).items() if v is not None}
+    change(values)
+    result = await flows.async_configure(result["flow_id"], form_input(result, values))
+    await hass.async_block_till_done()
+    return result, values, lambda: entry.subentries[battery.subentry_id].data
+
+
+def _selects(hass):
+    hass.states.async_set(DIRECTION, "charge", {"options": ["charge", "discharge"]})
+    hass.states.async_set(CONTROL, "own", {"options": ["own", "remote", "manual"]})
+
+
+SELECTS = dict(
+    direction_entity=DIRECTION, direction_charge="charge", direction_discharge="discharge",
+    control_entity=CONTROL, control_option="remote", release_option="own",
+)
+
+
+async def test_reconfiguring_asks_the_options_in_the_same_form(hass, calls, batt_calls):
+    set_sources(hass)
+    set_battery(hass, signed=False)
+    _selects(hass)
+    entry = make_entry(**SELECTS)
+    await setup(hass, entry)
+
+    result, values, data = await _reconfigure(
+        hass, entry, lambda v: v.update(capacity_kwh=9.0, control_option="manual")
+    )
+    assert {k: values[k] for k in SELECTS} == {**SELECTS, "control_option": "manual"}
+    assert result["type"] == "abort"            # done: no second step
+    assert data()["capacity_kwh"] == 9.0
+    assert {k: data()[k] for k in SELECTS} == {**SELECTS, "control_option": "manual"}
+
+    # The one that may be empty can be cleared here; a select that goes takes
+    # its options along.
+    result, _, data = await _reconfigure(hass, entry, lambda v: v.pop("release_option"))
+    assert result["type"] == "abort"
+    assert "release_option" not in data()
+    result, _, data = await _reconfigure(hass, entry, lambda v: v.pop("direction_entity"))
+    assert result["type"] == "abort"
+    assert not {"direction_entity", "direction_charge", "direction_discharge"} & set(data())
+
+
+async def test_reconfiguring_to_another_select_asks_its_options(hass, calls, batt_calls):
+    set_sources(hass)
+    set_battery(hass, signed=False)
+    _selects(hass)
+    hass.states.async_set("select.other", "in", {"options": ["in", "out"]})
+    entry = make_entry(**SELECTS)
+    await setup(hass, entry)
+    result, _, data = await _reconfigure(
+        hass, entry, lambda v: v.update(direction_entity="select.other")
+    )
+    assert result["step_id"] == "device"
+    # The old names do not exist on the new select: to be picked.
+    assert form_values(result)["direction_charge"] is None
+    assert form_values(result)["control_option"] == "remote"
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {
+        "direction_charge": "in", "direction_discharge": "out",
+        "control_option": "remote", "release_option": "own",
+    })
+    assert result["type"] == "abort"
+    await hass.async_block_till_done()
+    assert (data()["direction_charge"], data()["direction_discharge"]) == ("in", "out")
+
+
 # ---- a sensor that reads the device's own setpoint back -----------------------
 
 READBACK = "sensor.batt_setpoint_readback"

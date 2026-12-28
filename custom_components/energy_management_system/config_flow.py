@@ -64,7 +64,9 @@ from .const import (
     CONF_PEAK_TARIFF_SENSOR,
     CONF_WORKDAY_SENSOR,
     CONF_VOLTAGE,
-    CONF_CONNECTION_LIMIT_KW,
+    CONF_MAIN_FUSE_AMPS,
+    CONF_CONNECTION_TYPE,
+    LEGACY_CONF_CONNECTION_LIMIT_KW,
     CONF_OFF_PEAK_FULL_BY_DAY,
     CONF_IDLE_OFF_AT_PEAK,
     CONF_NAME,
@@ -101,6 +103,8 @@ from .const import (
     CONF_RECORD_CYCLES,
     DEFAULT_RECORD_CYCLES,
 )
+
+from .ems_core.const import CONNECTION_FACTORS, CONNECTION_SINGLE
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -191,6 +195,10 @@ def _default_marker(key, current, default, required=False):
 
 def _global_schema(current: dict | None) -> vol.Schema:
     """Schema for the global setup (create: current=None) / options (edit) forms."""
+    legacy_kw = (current or {}).get(LEGACY_CONF_CONNECTION_LIMIT_KW)
+    if legacy_kw and current.get(CONF_MAIN_FUSE_AMPS) is None:
+        # The limit in kW from before: the same limit as one phase's fuse.
+        current = {**current, CONF_MAIN_FUSE_AMPS: round(float(legacy_kw) * 1000 / 230, 1)}
     return vol.Schema({
         # Optional entity fields use suggested_value so they stay CLEARABLE on
         # edit (a default= would re-insert the old value on every save).
@@ -204,9 +212,15 @@ def _global_schema(current: dict | None) -> vol.Schema:
         _suggest_marker(CONF_PEAK_TARIFF_SENSOR, current): BINARY_SENSOR_ENTITY_SELECTOR,
         _suggest_marker(CONF_WORKDAY_SENSOR, current): WORKDAY_SENSOR_SELECTOR,
         _suggest_marker(CONF_VOLTAGE, current): SENSOR_ENTITY_SELECTOR,
-        # What the connection may carry (the main fuse). Clearable: no limit.
-        _suggest_marker(CONF_CONNECTION_LIMIT_KW, current): vol.All(
-            vol.Coerce(float), vol.Range(min=1, max=100)
+        # The main fuse. Clearable: no limit on the connection.
+        _suggest_marker(CONF_MAIN_FUSE_AMPS, current): vol.All(
+            vol.Coerce(float), vol.Range(min=1, max=250)
+        ),
+        _default_marker(CONF_CONNECTION_TYPE, current, CONNECTION_SINGLE): SelectSelector(
+            SelectSelectorConfig(
+                options=list(CONNECTION_FACTORS), mode=SelectSelectorMode.DROPDOWN,
+                translation_key="connection_type",
+            )
         ),
         _default_marker(CONF_MINIMAL_PEAK_WARNING, current, DEFAULT_MINIMAL_PEAK_WARNING): vol.All(vol.Coerce(float), vol.Range(min=0)),
         _default_marker(CONF_PEAK_HIGH_SAFETY, current, DEFAULT_PEAK_HIGH_SAFETY): vol.All(vol.Coerce(float), vol.Range(min=0)),
@@ -274,7 +288,7 @@ def _appliance_schema(current: dict | None) -> vol.Schema:
 _GLOBAL_SECTIONS = {
     "peak": (
         CONF_DEMAND_POWER_CURRENT_PEAK_SENSOR, CONF_DEMAND_POWER_CONSUMED_SENSOR,
-        CONF_DEMAND_MONTH_MAX_SENSOR, CONF_CONNECTION_LIMIT_KW,
+        CONF_DEMAND_MONTH_MAX_SENSOR, CONF_MAIN_FUSE_AMPS, CONF_CONNECTION_TYPE,
         CONF_MINIMAL_PEAK_WARNING, CONF_PEAK_HIGH_SAFETY, CONF_PEAK_CRITICAL_SAFETY,
     ),
     "prices": (
@@ -298,7 +312,10 @@ _APPLIANCE_SECTIONS = {
 _BATTERY_SECTIONS = {
     "control": (
         CONF_BATTERY_POWER_ENTITY, CONF_BATTERY_DIRECTION_ENTITY,
-        CONF_BATTERY_CONTROL_ENTITY, CONF_BATTERY_SETPOINT_SCALE,
+        # The option names: only when the selects are known already.
+        CONF_BATTERY_DIRECTION_CHARGE, CONF_BATTERY_DIRECTION_DISCHARGE,
+        CONF_BATTERY_CONTROL_ENTITY, CONF_BATTERY_CONTROL_OPTION,
+        CONF_BATTERY_RELEASE_OPTION, CONF_BATTERY_SETPOINT_SCALE,
         CONF_BATTERY_INVERT_SETPOINT, CONF_BATTERY_INVERT_SENSOR,
         CONF_BATTERY_READBACK_SENSOR, CONF_BATTERY_INVERT_READBACK,
     ),
@@ -324,7 +341,7 @@ def _sectioned(schema: vol.Schema, sections: dict[str, tuple]) -> vol.Schema:
         marker: value for marker, value in schema.schema.items() if str(marker) not in inside
     }
     for name, keys in sections.items():
-        part = {markers[key]: schema.schema[markers[key]] for key in keys}
+        part = {markers[key]: schema.schema[markers[key]] for key in keys if key in markers}
         to_fill = any(
             isinstance(marker, vol.Required) and marker.default is vol.UNDEFINED
             for marker in part
@@ -430,7 +447,8 @@ class SolarApplianceOptionsFlow(OptionsFlow):
                     CONF_PEAK_TARIFF_SENSOR,
     CONF_WORKDAY_SENSOR,
                     CONF_VOLTAGE,
-                    CONF_CONNECTION_LIMIT_KW,
+                    CONF_MAIN_FUSE_AMPS,
+                    LEGACY_CONF_CONNECTION_LIMIT_KW,
                     CONF_COST_PEAK,
                     CONF_COST_OFFPEAK,
                     CONF_GAIN_PEAK,
@@ -726,6 +744,8 @@ class BatteryFlowHandler(ConfigSubentryFlow):
     Two steps: the entities and limits, then, where the battery has a
     direction or an operating-mode select, which of that select's options
     means what. The second step reads the options from the entity itself.
+    When reconfiguring, the selects are known, so the options are asked in
+    the first form; the second comes only for a select that was changed.
     """
 
     def __init__(self) -> None:
@@ -748,8 +768,23 @@ class BatteryFlowHandler(ConfigSubentryFlow):
         options = state.attributes.get("options") if state is not None else None
         return [str(o) for o in options] if options else []
 
+    def _options_to_ask(self, before: dict[str, Any]) -> bool:
+        """Whether a select was changed, or a needed option of one is not set."""
+        for entity_key, option_keys in _BATTERY_OPTION_KEYS.items():
+            entity_id = self._data.get(entity_key)
+            if not entity_id:
+                continue
+            if entity_id != before.get(entity_key):
+                return True
+            if any(
+                self._data.get(key) is None
+                for key in option_keys if key not in _BATTERY_OPTIONAL_OPTIONS
+            ):
+                return True
+        return False
+
     def _device_schema(self) -> vol.Schema | None:
-        """The second step's form, or None when there is nothing to ask."""
+        """The form for the option names, or None when there is nothing to ask."""
         fields: dict = {}
         for entity_key, option_keys in _BATTERY_OPTION_KEYS.items():
             entity_id = self._data.get(entity_key)
@@ -780,6 +815,9 @@ class BatteryFlowHandler(ConfigSubentryFlow):
     def _store(self, user_input: dict[str, Any]) -> None:
         self._data.update(user_input)
         for key in _BATTERY_CLEARABLE:
+            if key not in user_input:
+                self._data.pop(key, None)
+        for key in _BATTERY_OPTIONAL_OPTIONS:
             if key not in user_input:
                 self._data.pop(key, None)
         # Option names of a select that is no longer configured go with it.
@@ -855,11 +893,17 @@ class BatteryFlowHandler(ConfigSubentryFlow):
         if user_input is None and not self._data:
             self._data = dict(self._get_reconfigure_subentry().data)
         if user_input is not None:
+            before = dict(self._data)
             self._store(_flat(user_input, _BATTERY_SECTIONS))
+            if not self._options_to_ask(before):
+                return self._finish()
             return await self.async_step_device()
+        schema = _battery_schema(self._data)
+        if (options := self._device_schema()) is not None:
+            schema = schema.extend(options.schema)
         return self.async_show_form(
             step_id="reconfigure",
-            data_schema=_sectioned(_battery_schema(self._data), _BATTERY_SECTIONS),
+            data_schema=_sectioned(schema, _BATTERY_SECTIONS),
         )
 
     async def async_step_device(

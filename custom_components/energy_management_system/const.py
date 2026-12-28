@@ -63,9 +63,13 @@ CONF_PEAK_TARIFF_SENSOR = "peak_tariff_sensor"
 # load about a public holiday or a day's leave, which the habits cannot know.
 CONF_WORKDAY_SENSOR = "workday_sensor"
 CONF_VOLTAGE = "voltage"
-# What the grid connection may carry (kW), in total and at any moment.
-# Optional: without it nothing but the quarter-hour limits bounds the import.
-CONF_CONNECTION_LIMIT_KW = "connection_limit_kw"
+# The main fuse of the grid connection (A, per phase) and how it is wired: what
+# the house may import at any moment. Optional: without a fuse nothing but the
+# quarter-hour limits bounds the import. The one limit in kW it replaces is
+# read until the form is saved.
+CONF_MAIN_FUSE_AMPS = "main_fuse_amps"
+CONF_CONNECTION_TYPE = "connection_type"
+LEGACY_CONF_CONNECTION_LIMIT_KW = "connection_limit_kw"
 
 # Electricity prices (€/kWh), used by the off_peak-mode breakeven decision.
 CONF_COST_PEAK = "cost_peak"

@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 import pytest
+import voluptuous as vol
 from homeassistant.data_entry_flow import section
 
 from custom_components.energy_management_system import config_flow as cf
@@ -25,8 +26,14 @@ FORMS = [
 
 @pytest.mark.parametrize(("build", "sections", "path"), FORMS)
 def test_every_field_is_in_the_form_once_and_has_its_text(build, sections, path):
-    flat = [str(marker) for marker in build(None).schema]
-    form = cf._sectioned(build(None), sections).schema
+    schema = build(None)
+    if path.endswith("battery/step/reconfigure"):
+        # The option names of the battery's selects are in this form too.
+        schema = schema.extend({
+            vol.Optional(key): str for keys in cf._BATTERY_OPTION_KEYS.values() for key in keys
+        })
+    flat = [str(marker) for marker in schema.schema]
+    form = cf._sectioned(schema, sections).schema
     loose = [str(m) for m, field in form.items() if not isinstance(field, section)]
     folded = {
         str(m): [str(k) for k in field.schema.schema]
@@ -48,6 +55,12 @@ def test_every_field_is_in_the_form_once_and_has_its_text(build, sections, path)
             assert set(texts["sections"][key].get("data_description", {})) <= set(keys)
 
 
+def test_every_connection_type_has_its_text():
+    for name in ("strings.json", "translations/en.json", "translations/nl.json"):
+        texts = json.loads((COMPONENT / name).read_text(encoding="utf-8"))
+        assert set(texts["selector"]["connection_type"]["options"]) == set(cf.CONNECTION_FACTORS)
+
+
 def test_a_section_is_open_only_while_something_in_it_must_be_filled_in():
     def folded(current):
         form = cf._sectioned(cf._battery_schema(current), cf._BATTERY_SECTIONS).schema
@@ -60,7 +73,8 @@ def test_a_section_is_open_only_while_something_in_it_must_be_filled_in():
 async def test_the_general_form_stores_flat_and_saving_it_unchanged_changes_nothing(hass, calls):
     set_sources(hass)
     entry = make_entry("unmanaged", entry_data={
-        "voltage": "sensor.volt", "cost_peak": "sensor.price", "connection_limit_kw": 9.0,
+        "voltage": "sensor.volt", "cost_peak": "sensor.price", "main_fuse_amps": 25.0,
+        "connection_type": "three_230",
         "peak_high_safety": 0.7,
     })
     await setup(hass, entry)
@@ -76,14 +90,14 @@ async def test_the_general_form_stores_flat_and_saving_it_unchanged_changes_noth
     assert not any(isinstance(value, dict) for value in entry.data.values())
 
     # Cleared, each in a section of its own.
-    for key in ("voltage", "cost_peak", "connection_limit_kw"):
+    for key in ("voltage", "cost_peak", "main_fuse_amps"):
         del filled[key]
     result = await hass.config_entries.options.async_init(entry.entry_id)
     await hass.config_entries.options.async_configure(
         result["flow_id"], form_input(result, filled)
     )
     await hass.async_block_till_done()
-    assert not {"voltage", "cost_peak", "connection_limit_kw"} & set(entry.data)
+    assert not {"voltage", "cost_peak", "main_fuse_amps"} & set(entry.data)
     assert entry.data["peak_high_safety"] == 0.7
 
 

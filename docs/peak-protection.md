@@ -39,12 +39,18 @@ The quarter is the meter's, not the clock of Home Assistant: EMS learns how far 
 
 ## The connection's own limit
 
-The limits above are about the average of a quarter. In a quarter that started quietly the draw of the moment may go well past them. On a small connection set *Maximum power of the connection* (`connection_limit_kw`) as well: a ceiling on what the house imports at any moment.
+The limits above are about the average of a quarter. In a quarter that started quietly the draw of the moment may go well past them. On a small connection set the *Main fuse* (`main_fuse_amps`) and the *Connection type* (`connection_type`) as well: a ceiling on what the house imports at any moment.
+
+| Connection type | What a fuse of 25 A allows |
+|---|---|
+| Single-phase, 230 V | 25 A × 230 V = 5.8 kW |
+| Three-phase with neutral, 3 × 400 V + N | 3 × 25 A × 230 V = 17.3 kW |
+| Three-phase without neutral, 3 × 230 V | √3 × 25 A × 230 V = 10.0 kW |
 
 - **What it does.** No managed appliance is started, raised or kept on past it, whatever the quarter has room for. The setpoint is lowered first; an appliance that does not fit at its minimum is switched off after about 30 s. Charging the home battery from the grid stays under it too.
 - **It works without the quarter-hour sensors.** It only limits then: `forced` still runs at `min_amps`.
-- **It does not replace the fuse.** EMS answers within 10 to 30 seconds, so set it a little under what the connection can carry. What EMS does not manage it cannot lower.
-- **It counts the total.** One phase can be overloaded while the total is under the limit.
+- **It does not replace the fuse.** EMS answers within 10 to 30 seconds, and a fuse takes a small excess for that long. What EMS does not manage it cannot lower.
+- **It counts the total.** One phase can be overloaded while the total is under the limit. Where one phase carries much more than the others, such as a single-phase charger on a three-phase connection, enter a lower value.
 - **A discharging home battery is not counted on.** The limit is judged as if the battery were idle, except during a boost.
 - **The status is the same** as for the peak: *held down by the peak limit*, *shed for the peak*.
 

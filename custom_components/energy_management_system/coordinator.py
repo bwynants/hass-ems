@@ -27,7 +27,8 @@ from .const import (
     GRID_LOST_SECONDS, TARIFF_HOLD_SECONDS, COMMAND_VERIFY_SECONDS,
     DEMAND_QUARTER_SECONDS,
     CONF_RUNTIME_MODE, CONF_RUNTIME_MODES, DEFAULT_MODE, MODE_OFF_PEAK,
-    CONF_CONNECTION_LIMIT_KW, CONF_EV_SOC_SENSOR, CONF_CHARGE_ONCE_SOC, CONF_CHARGE_ONCE_HOURS,
+    CONF_MAIN_FUSE_AMPS, CONF_CONNECTION_TYPE, LEGACY_CONF_CONNECTION_LIMIT_KW,
+    CONF_EV_SOC_SENSOR, CONF_CHARGE_ONCE_SOC, CONF_CHARGE_ONCE_HOURS,
     get_battery, CONF_IS_BATTERY, CONF_BATTERY_SOC_SENSOR,
     CONF_BATTERY_CHARGE_POWER_SENSOR, CONF_BATTERY_DISCHARGE_POWER_SENSOR,
     CONF_BATTERY_POWER_ENTITY, CONF_BATTERY_CAPACITY_KWH, CONF_BATTERY_ROOM_FOR_SUN,
@@ -949,6 +950,16 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
 
     # ---- Home battery --------------------------------------------------------
 
+    def _connection_amps(self, voltage: float) -> float | None:
+        """What the grid connection may carry, None without a main fuse set."""
+        data = self.entry.data
+        fuse = _parse_number(data.get(CONF_MAIN_FUSE_AMPS))
+        if fuse is None:
+            return ems_core.kw_to_amps(
+                _parse_number(data.get(LEGACY_CONF_CONNECTION_LIMIT_KW)), voltage
+            )
+        return ems_core.connection_amps(fuse, data.get(CONF_CONNECTION_TYPE))
+
     def _ceilings(self, now, voltage: float) -> dict:
         """The quarter-hour ceilings (amps) the appliances are judged on.
 
@@ -992,9 +1003,7 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
                 aim -= hidden
         return {
             "peak": peak, "proj": proj, "aim": aim, "high_proj": high_proj,
-            "limit": ems_core.kw_to_amps(
-                _parse_number(self.entry.data.get(CONF_CONNECTION_LIMIT_KW)), voltage
-            ),
+            "limit": self._connection_amps(voltage),
             "quarter_offset": quarter_offset, "quarter": quarter,
             "seconds_left": seconds_left, "current": current,
         }

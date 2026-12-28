@@ -1,7 +1,7 @@
 """Energy/amps calculations for the EMS core — pure functions."""
 from __future__ import annotations
 
-from .const import DEFAULT_MIN_AMPS, MODE_UNMANAGED
+from .const import CONNECTION_FACTORS, DEFAULT_MIN_AMPS, MODE_UNMANAGED
 from .models import ApplianceInput
 
 # Multipliers to normalise a power reading to watts.
@@ -41,6 +41,16 @@ def kw_to_amps(kw: float | None, voltage: float) -> float | None:
     if kw is None or voltage <= 0:
         return None
     return kw * 1000.0 / voltage
+
+
+def connection_amps(fuse_amps: float | None, connection_type: str | None) -> float | None:
+    """What a connection carries in all, in amps of one 230 V phase.
+
+    None without a fuse. An unknown type counts as a single phase, the least.
+    """
+    if fuse_amps is None or fuse_amps <= 0:
+        return None
+    return fuse_amps * CONNECTION_FACTORS.get(connection_type, 1.0)
 
 
 def scaled_amps(min_a: float, max_a: float, remaining_amps: float) -> float:

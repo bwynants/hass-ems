@@ -68,6 +68,8 @@ Open the integration, **Add home battery**:
 
 4. **With a direction or an operating-mode select, a last step asks which of its options means what.** The options are read from the entity. For the operating mode these are the option that obeys the setpoint and, optionally, the option to [give the battery back](advanced/battery.md#taking-over-and-giving-back) in.
 
+When you change the battery later (**Reconfigure**), these choices are in the *Control* section of the form. The extra step only comes back after you pick another direction or operating-mode select.
+
 Then:
 
 1. Leave the mode on **Unmanaged** for a day. The status sensor's `would_power` and `would_reason` attributes, and the [card](dashboard-card.md), show what EMS would do. Meanwhile the battery runs in its own mode: in a self-consumption mode with its own meter it also discharges into a car that is charging, which EMS cannot stop. Keep this phase short, or put the battery in a mode that does not discharge.
