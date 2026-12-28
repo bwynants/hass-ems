@@ -79,5 +79,11 @@ jobs:
              [[ "${{ steps.version.outputs.version }}" =~ (a|b|rc)[0-9]+$ ]]; then
             args+=(--prerelease)
           fi
-          gh release create "${{ steps.version.outputs.tag }}" \
-            energy_management_system.zip "${args[@]}"
+          tag="${{ steps.version.outputs.tag }}"
+          # Already made by hand for this tag: only the zip is missing.
+          if gh release view "${tag}" >/dev/null 2>&1; then
+            echo "::warning::Release ${tag} already exists; adding the zip to it"
+            gh release upload "${tag}" energy_management_system.zip --clobber
+          else
+            gh release create "${tag}" energy_management_system.zip "${args[@]}"
+          fi
