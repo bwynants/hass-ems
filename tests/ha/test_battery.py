@@ -20,7 +20,7 @@ from custom_components.energy_management_system.const import DOMAIN
 from custom_components.energy_management_system.ems_core import replay
 
 from .conftest import (
-    GRID, PLUG, PLUG_POWER, SOLAR, TARIFF, run_cycles, set_power, set_sources, setup,
+    GRID, PLUG, PLUG_POWER, SOLAR, TARIFF, form_input, form_values, run_cycles, set_power, set_sources, setup,
 )
 
 SOC = "sensor.batt_soc"
@@ -1004,12 +1004,12 @@ async def test_adding_a_battery_asks_which_option_is_which(hass, calls):
         result["flow_id"], {"preset": "manual"}
     )
     assert result["step_id"] == "entities"
-    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], form_input(result, {
         "name": "Battery", "priority": 10, "soc_sensor": SOC,
         "charge_power_sensor": CHARGE, "discharge_power_sensor": DISCHARGE,
         "power_entity": POWER, "direction_entity": DIRECTION, "control_entity": CONTROL,
         "capacity_kwh": 7.0, "floor_soc": 10, "full_soc": 100,
-    })
+    }))
     assert result["step_id"] == "device"
     result = await hass.config_entries.subentries.async_configure(result["flow_id"], {
         "direction_charge": "charge", "direction_discharge": "discharge",
@@ -1045,10 +1045,10 @@ async def test_a_battery_with_a_signed_setpoint_needs_no_second_step(hass, calls
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], {"preset": "manual"}
     )
-    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], form_input(result, {
         "name": "Battery", "priority": 10, "soc_sensor": SOC,
         "charge_power_sensor": CHARGE, "power_entity": POWER,
-    })
+    }))
     assert result["type"] == "create_entry"
 
 
@@ -1067,10 +1067,10 @@ async def test_reconfiguring_a_battery_drops_what_was_cleared(hass, freezer, cal
         context={"source": "reconfigure", "subentry_id": battery.subentry_id},
     )
     assert result["step_id"] == "reconfigure"
-    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], form_input(result, {
         "name": "Battery", "priority": 10, "soc_sensor": SOC,
         "charge_power_sensor": CHARGE, "power_entity": POWER,
-    })
+    }))
     assert result["type"] == "abort"
     await hass.async_block_till_done()
 
@@ -1485,13 +1485,7 @@ async def test_the_anker_preset_fills_in_the_form_from_the_device(hass, calls):
     )
     assert result["step_id"] == "entities"
     assert result["description_placeholders"]["missing"] == "power_entity"
-    defaults = {
-        str(marker): (
-            marker.default() if marker.default is not vol_undefined()
-            else (marker.description or {}).get("suggested_value")
-        )
-        for marker in result["data_schema"].schema
-    }
+    defaults = form_values(result)
     assert defaults["soc_sensor"] == found["battery_soc"]
     assert defaults["charge_power_sensor"] == found["battery_charging_power"]
     assert defaults["discharge_power_sensor"] == found["battery_discharging_power"]
@@ -1507,13 +1501,13 @@ async def test_the_anker_preset_fills_in_the_form_from_the_device(hass, calls):
     assert defaults["max_discharge_w"] == 800.0
 
     set_battery(hass)
-    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], form_input(result, {
         "name": "Solarbank", "priority": 10, "soc_sensor": found["battery_soc"],
         "charge_power_sensor": found["battery_charging_power"],
         "discharge_power_sensor": found["battery_discharging_power"],
         "power_entity": POWER, "direction_entity": found["battery_power_direction"],
         "control_entity": found["operating_mode"], "max_discharge_w": 800.0,
-    })
+    }))
     assert result["step_id"] == "device"
     suggested = {
         str(marker): (

@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from .conftest import PLUG, make_entry, run_cycles, set_sources, setup
+from .conftest import PLUG, form_input, make_entry, run_cycles, set_sources, setup
 from .test_battery import batt_calls, set_battery  # noqa: F401
 from .test_battery import make_entry as make_battery_entry
 
@@ -56,7 +56,7 @@ async def test_the_connection_limit_can_be_set_and_cleared(hass, freezer, calls)
     for given, stored in (({"connection_limit_kw": 9.2}, 9.2), ({}, None)):
         result = await hass.config_entries.options.async_init(entry.entry_id)
         result = await hass.config_entries.options.async_configure(
-            result["flow_id"], {**form, **given}
+            result["flow_id"], form_input(result, {**form, **given})
         )
         await hass.async_block_till_done()
         assert result["type"] == "create_entry"

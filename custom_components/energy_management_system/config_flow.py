@@ -7,6 +7,7 @@ import voluptuous as vol
 
 from homeassistant import config_entries
 from homeassistant.core import callback
+from homeassistant.data_entry_flow import section
 from homeassistant.helpers.selector import (
     DeviceSelector,
     DeviceSelectorConfig,
@@ -262,6 +263,84 @@ def _appliance_schema(current: dict | None) -> vol.Schema:
     })
 
 
+# ---------------------------------------------------------------------------
+# Sections
+#
+# The forms are long, so the fields that are rarely touched are folded away in
+# sections. Only the form knows about them: what is stored stays one flat dict.
+# What a form checks itself (the name, a setpoint or a current) stays outside
+# them, so its error is never in a folded section.
+# ---------------------------------------------------------------------------
+_GLOBAL_SECTIONS = {
+    "peak": (
+        CONF_DEMAND_POWER_CURRENT_PEAK_SENSOR, CONF_DEMAND_POWER_CONSUMED_SENSOR,
+        CONF_DEMAND_MONTH_MAX_SENSOR, CONF_CONNECTION_LIMIT_KW,
+        CONF_MINIMAL_PEAK_WARNING, CONF_PEAK_HIGH_SAFETY, CONF_PEAK_CRITICAL_SAFETY,
+    ),
+    "prices": (
+        CONF_PEAK_TARIFF_SENSOR, CONF_WORKDAY_SENSOR,
+        CONF_COST_PEAK, CONF_COST_OFFPEAK, CONF_GAIN_PEAK, CONF_GAIN_OFFPEAK,
+    ),
+    "advanced": (CONF_VOLTAGE, CONF_DEBUG_LOG, CONF_RECORD_CYCLES),
+}
+_APPLIANCE_SECTIONS = {
+    "behaviour": (
+        CONF_PARTIAL_MIN_EXCESS_AMPS, CONF_OFF_PEAK_FULL_BY_DAY, CONF_IDLE_OFF_AT_PEAK,
+    ),
+    "charger": (
+        CONF_CONNECTED_SENSOR, CONF_EV_SOC_SENSOR, CONF_EV_CAR_SENSOR, CONF_IS_BATTERY,
+    ),
+    "timing": (
+        CONF_FIXED_AMPS_HYSTERESIS_SECONDS, CONF_HYSTERESIS_ON_OFF_SECONDS,
+        CONF_AVERAGING_WINDOW,
+    ),
+}
+_BATTERY_SECTIONS = {
+    "control": (
+        CONF_BATTERY_POWER_ENTITY, CONF_BATTERY_DIRECTION_ENTITY,
+        CONF_BATTERY_CONTROL_ENTITY, CONF_BATTERY_SETPOINT_SCALE,
+        CONF_BATTERY_INVERT_SETPOINT, CONF_BATTERY_INVERT_SENSOR,
+        CONF_BATTERY_READBACK_SENSOR, CONF_BATTERY_INVERT_READBACK,
+    ),
+    "limits": (
+        CONF_BATTERY_CAPACITY_KWH, CONF_BATTERY_MAX_CHARGE_W, CONF_BATTERY_MAX_DISCHARGE_W,
+        CONF_BATTERY_FLOOR_SOC, CONF_BATTERY_FULL_SOC, CONF_BATTERY_MIN_DISCHARGE_W,
+    ),
+    "cost": (
+        CONF_BATTERY_EFFICIENCY, CONF_BATTERY_CHARGE_ENERGY_SENSOR,
+        CONF_BATTERY_DISCHARGE_ENERGY_SENSOR, CONF_BATTERY_CYCLE_COST,
+    ),
+}
+
+
+def _sectioned(schema: vol.Schema, sections: dict[str, tuple]) -> vol.Schema:
+    """The flat ``schema`` as a form: the loose fields, then the sections.
+
+    A section starts folded, unless a required field in it has no value yet.
+    """
+    markers = {str(marker): marker for marker in schema.schema}
+    inside = {key for keys in sections.values() for key in keys}
+    fields: dict = {
+        marker: value for marker, value in schema.schema.items() if str(marker) not in inside
+    }
+    for name, keys in sections.items():
+        part = {markers[key]: schema.schema[markers[key]] for key in keys}
+        to_fill = any(
+            isinstance(marker, vol.Required) and marker.default is vol.UNDEFINED
+            for marker in part
+        )
+        fields[vol.Required(name)] = section(vol.Schema(part), {"collapsed": not to_fill})
+    return vol.Schema(fields)
+
+
+def _flat(user_input: dict[str, Any], sections: dict[str, tuple]) -> dict[str, Any]:
+    """What a sectioned form sends back, as the flat dict that is stored."""
+    out = {key: value for key, value in user_input.items() if key not in sections}
+    for name in sections:
+        out.update(user_input.get(name) or {})
+    return out
+
+
 class SolarApplianceConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Energy Management System."""
 
@@ -282,14 +361,15 @@ class SolarApplianceConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         if user_input is not None:
             if not errors:
-                self._data.update(user_input)
+                self._data.update(_flat(user_input, _GLOBAL_SECTIONS))
                 return self.async_create_entry(
                     title="Energy Management System",
                     data=self._data,
                 )
 
         return self.async_show_form(
-            step_id="user", data_schema=_global_schema(None), errors=errors
+            step_id="user", data_schema=_sectioned(_global_schema(None), _GLOBAL_SECTIONS),
+            errors=errors
         )
 
 
@@ -333,6 +413,7 @@ class SolarApplianceOptionsFlow(OptionsFlow):
         errors: dict[str, str] = {}
 
         if user_input is not None:
+            user_input = _flat(user_input, _GLOBAL_SECTIONS)
             if not errors:
                 self.data.update(user_input)
                 # Optional entity fields (suggested_value markers) are omitted
@@ -369,7 +450,7 @@ class SolarApplianceOptionsFlow(OptionsFlow):
 
         return self.async_show_form(
             step_id="user",
-            data_schema=_global_schema(self.data),
+            data_schema=_sectioned(_global_schema(self.data), _GLOBAL_SECTIONS),
             errors=errors
         )
 
@@ -414,6 +495,7 @@ class OptionsFlowHandler(ConfigSubentryFlow):
         errors: dict[str, str] = {}
 
         if user_input is not None:
+            user_input = _flat(user_input, _APPLIANCE_SECTIONS)
             # Names must be unique: entities, logs and the UI all identify
             # appliances by name.
             if str(user_input.get(CONF_NAME, "")).strip().lower() in self._existing_names():
@@ -429,7 +511,10 @@ class OptionsFlowHandler(ConfigSubentryFlow):
                 )
 
         return self.async_show_form(
-            step_id="user", data_schema=_appliance_schema(None), errors=errors
+            step_id="user",
+            # After an error: what was filled in, also in a folded section.
+            data_schema=_sectioned(_appliance_schema(user_input), _APPLIANCE_SECTIONS),
+            errors=errors,
         )
 
     # ---------------------- Reconfigure existing ----------------------
@@ -454,18 +539,21 @@ class OptionsFlowHandler(ConfigSubentryFlow):
         errors: dict[str, str] = {}
 
         if user_input is not None:
+            user_input = _flat(user_input, _APPLIANCE_SECTIONS)
             # A rename must not collide with another appliance's name.
             new_name = str(user_input.get(CONF_NAME, "")).strip().lower()
             if new_name in self._existing_names(exclude_subentry_id=self._subentry_id):
                 return self.async_show_form(
                     step_id="reconfigure_basic",
-                    data_schema=_appliance_schema({**self._data, **user_input}),
+                    # As it was filled in: a field that was cleared stays so.
+                    data_schema=_sectioned(_appliance_schema(user_input), _APPLIANCE_SECTIONS),
                     errors={CONF_NAME: "duplicate_name"},
                 )
             if (amps_error := _amps_error(user_input)) is not None:
                 return self.async_show_form(
                     step_id="reconfigure_basic",
-                    data_schema=_appliance_schema({**self._data, **user_input}),
+                    # As it was filled in: a field that was cleared stays so.
+                    data_schema=_sectioned(_appliance_schema(user_input), _APPLIANCE_SECTIONS),
                     errors={"base": amps_error},
                 )
             self._data.update(user_input)
@@ -510,7 +598,7 @@ class OptionsFlowHandler(ConfigSubentryFlow):
 
         return self.async_show_form(
             step_id="reconfigure_basic",
-            data_schema=_appliance_schema(self._data),
+            data_schema=_sectioned(_appliance_schema(self._data), _APPLIANCE_SECTIONS),
             errors=errors,
         )
 
@@ -748,13 +836,13 @@ class BatteryFlowHandler(ConfigSubentryFlow):
     ) -> SubentryFlowResult:
         """The battery's entities and limits."""
         if user_input is not None:
-            self._store(user_input)
+            self._store(_flat(user_input, _BATTERY_SECTIONS))
             return await self.async_step_device()
         return self.async_show_form(
             step_id="entities",
-            data_schema=_battery_schema(
+            data_schema=_sectioned(_battery_schema(
                 {CONF_NAME: "Battery", **self._prefill} if self._prefill else None
-            ),
+            ), _BATTERY_SECTIONS),
             description_placeholders={
                 "missing": ", ".join(self._missing) if self._missing else "-",
             },
@@ -767,10 +855,11 @@ class BatteryFlowHandler(ConfigSubentryFlow):
         if user_input is None and not self._data:
             self._data = dict(self._get_reconfigure_subentry().data)
         if user_input is not None:
-            self._store(user_input)
+            self._store(_flat(user_input, _BATTERY_SECTIONS))
             return await self.async_step_device()
         return self.async_show_form(
-            step_id="reconfigure", data_schema=_battery_schema(self._data)
+            step_id="reconfigure",
+            data_schema=_sectioned(_battery_schema(self._data), _BATTERY_SECTIONS),
         )
 
     async def async_step_device(

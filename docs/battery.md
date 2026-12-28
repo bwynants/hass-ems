@@ -37,7 +37,7 @@ Open the integration, **Add home battery**:
 
 1. **Pick the battery**: a preset, or *Another battery: set it up by hand*.
 2. **With a preset, pick the battery's device.** EMS looks its entities up and fills in the form of the next step. They are found by the id the battery's integration gives them, not by name, so renamed entities are found too. An entity the device does not have (any more) is named at the top of the form, for you to fill in.
-3. **Check the form:**
+3. **Check the form.** What the battery needs is at the top; *Control*, *Capacity and limits* and *Efficiency and cost* are sections that open with a click. *Control* is open while the power setpoint is still to be picked:
 
 | Field | Required | |
 |---|---|---|

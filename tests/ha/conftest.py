@@ -11,9 +11,11 @@ from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
 import pytest
+import voluptuous as vol
 from homeassistant.config_entries import ConfigSubentryData
 from homeassistant.const import EVENT_CALL_SERVICE
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.data_entry_flow import section
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
@@ -145,6 +147,40 @@ def make_entry(
             )
         ],
     )
+
+
+def form_input(result: dict, values: dict) -> dict:
+    """``values`` as the form in ``result`` sends them: in its sections."""
+    out: dict = {}
+    for marker, field in result["data_schema"].schema.items():
+        name = str(marker)
+        if isinstance(field, section):
+            keys = {str(key) for key in field.schema.schema}
+            out[name] = {key: value for key, value in values.items() if key in keys}
+        elif name in values:
+            out[name] = values[name]
+    assert set(values) == {
+        key for name, value in out.items()
+        for key in (value if isinstance(value, dict) else [name])
+    }
+    return out
+
+
+def form_values(result: dict) -> dict:
+    """What the form in ``result`` is filled in with, sections and all."""
+    out: dict = {}
+
+    def add(schema) -> None:
+        for marker, field in schema.schema.items():
+            if isinstance(field, section):
+                add(field.schema)
+            elif marker.default is not vol.UNDEFINED:
+                out[str(marker)] = marker.default()
+            else:
+                out[str(marker)] = (marker.description or {}).get("suggested_value")
+
+    add(result["data_schema"])
+    return out
 
 
 async def setup(hass: HomeAssistant, entry: MockConfigEntry):

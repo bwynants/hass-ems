@@ -6,42 +6,68 @@
         "description": "Configureer de energiebronnen die bepalen wanneer apparaten mogen draaien.",
         "data": {
           "solar_production_sensor": "Zonneproductiesensor",
-          "grid_export_sensor": "Netvermogensensor (afname positief)",
-          "peak_tariff_sensor": "Piektariefsensor",
-          "workday_sensor": "Werkdagsensor",
-          "voltage": "Netspanning",
-          "connection_limit_kw": "Maximaal vermogen van de aansluiting (kW)",
-          "demand_power_current_peak_sensor": "Sensor gemiddelde kwartierafname (huidig kwartier)",
-          "demand_power_consumed_sensor": "Verbruiksvermogensensor (voor de schatting)",
-          "demand_month_max_sensor": "Sensor maandelijkse piekafname",
-          "minimal_peak_warning": "Minimale piekwaarschuwing (kW)",
-          "peak_high_safety": "Hoge veiligheidsmarge (kW)",
-          "peak_critical_safety": "Kritieke veiligheidsmarge (kW)",
-          "cost_peak": "Entiteit prijs afname piektarief (€/kWh)",
-          "cost_offpeak": "Entiteit prijs afname daltarief (€/kWh)",
-          "gain_peak": "Entiteit injectievergoeding piektarief (€/kWh)",
-          "gain_offpeak": "Entiteit injectievergoeding daltarief (€/kWh)",
-          "debug_log": "Volledige debuglog naar ems_debug.log schrijven",
-          "record_cycles": "Regelcycli opnemen in ems_cycles.jsonl"
+          "grid_export_sensor": "Netvermogensensor (afname positief)"
         },
         "data_description": {
           "solar_production_sensor": "Sensor die de zonneproductie in watt rapporteert (verplicht).",
-          "grid_export_sensor": "Sensor voor het netto netvermogen (watt): positief bij afname, negatief bij injectie. EMS leest er het overschot uit: wat geïnjecteerd wordt, plus wat de beheerde toestellen verbruiken.",
-          "peak_tariff_sensor": "Binaire sensor die aan is tijdens piekuren. Leeg laten als je contract een enkelvoudig tarief heeft: de modus Daltarief wordt dan niet aangeboden en de dalprijzen worden niet gebruikt.",
-          "workday_sensor": "Optionele binaire sensor van de Werkdag-integratie (aan = werkdag). EMS weet dan dat een dag een feestdag of een vrije dag is, en verwacht dat het huis zich gedraagt zoals op een vrije dag.",
-          "voltage": "Spanning (of een getalentiteit) om watt naar ampère om te rekenen. Standaard 230 V.",
-          "connection_limit_kw": "Optioneel. Wat je netaansluiting op elk moment mag afnemen, alle fasen samen. EMS laat een beheerd toestel of het laden van een batterij het huis daar dan nooit boven brengen, ook niet als het kwartier nog ruimte heeft. Blijf iets onder de hoofdzekering: EMS reageert binnen 10 tot 30 seconden en vervangt ze niet, en het bewaakt de fasen niet apart. Leeg laten voor geen limiet.",
-          "demand_power_current_peak_sensor": "Sensor met het lopende gemiddelde vermogen over het huidige kwartier van 15 minuten. Activeert de kwartiervermogen-sensoren.",
-          "demand_power_consumed_sensor": "Sensor met het huidige verbruik, gebruikt om de afname tot het einde van het kwartier te voorspellen.",
-          "demand_month_max_sensor": "Sensor met de hoogste kwartierafname van deze maand. Vereist voor de kwartiervermogen-sensoren.",
-          "minimal_peak_warning": "Ondergrens voor de maandpiek in kW (bv. 4). De limieten dalen nooit hieronder.",
-          "peak_high_safety": "kW afgetrokken van de maandpiek voor de Hoge limiet (bv. 0,4). Dit is de marge die bepaalt hoe voorzichtig EMS is: toestellen worden verlaagd en afgeschakeld tegen een vaste 0,1 kW onder deze limiet.",
-          "peak_critical_safety": "kW afgetrokken van de maandpiek voor de Kritieke limiet (bv. 0,2).",
-          "cost_peak": "Sensor- of getalentiteit met de prijs per kWh afgenomen tijdens piekuren. Leeg laten voor de standaardwaarde (0,40 €/kWh).",
-          "cost_offpeak": "Sensor- of getalentiteit met de prijs per kWh afgenomen tijdens daluren. Leeg laten voor de standaardwaarde (0,20 €/kWh).",
-          "gain_peak": "Sensor- of getalentiteit met de vergoeding per geïnjecteerde kWh tijdens piekuren; leeg laten voor de standaardwaarde (0,10 €/kWh). Elke cyclus opnieuw gelezen, dus dynamische tarieven werken. Samen met de twee afnameprijzen stuurt dit de break-even-beslissing van de modus Daltarief.",
-          "gain_offpeak": "Sensor- of getalentiteit met de vergoeding per geïnjecteerde kWh tijdens daluren; leeg laten voor de standaardwaarde (0,10 €/kWh). Gebruik dezelfde entiteit als bij piek wanneer je contract één injectieprijs heeft.",
-          "record_cycles": "Schrijft per cyclus van 10 seconden één regel met de invoer en de beslissingen van de regelaar, om van een echt kwartier een regressietest te maken. Roterend, hoogstens ongeveer 40 MB. Laat uit tenzij je een scenario wil vastleggen."
+          "grid_export_sensor": "Sensor voor het netto netvermogen (watt): positief bij afname, negatief bij injectie. EMS leest er het overschot uit: wat geïnjecteerd wordt, plus wat de beheerde toestellen verbruiken."
+        },
+        "sections": {
+          "peak": {
+            "name": "Piekbescherming",
+            "description": "De kwartiersensoren, de limieten en de netaansluiting.",
+            "data": {
+              "demand_power_current_peak_sensor": "Sensor gemiddelde kwartierafname (huidig kwartier)",
+              "demand_power_consumed_sensor": "Verbruiksvermogensensor (voor de schatting)",
+              "demand_month_max_sensor": "Sensor maandelijkse piekafname",
+              "connection_limit_kw": "Maximaal vermogen van de aansluiting (kW)",
+              "minimal_peak_warning": "Minimale piekwaarschuwing (kW)",
+              "peak_high_safety": "Hoge veiligheidsmarge (kW)",
+              "peak_critical_safety": "Kritieke veiligheidsmarge (kW)"
+            },
+            "data_description": {
+              "demand_power_current_peak_sensor": "Sensor met het lopende gemiddelde vermogen over het huidige kwartier van 15 minuten. Activeert de kwartiervermogen-sensoren.",
+              "demand_power_consumed_sensor": "Sensor met het huidige verbruik, gebruikt om de afname tot het einde van het kwartier te voorspellen.",
+              "demand_month_max_sensor": "Sensor met de hoogste kwartierafname van deze maand. Vereist voor de kwartiervermogen-sensoren.",
+              "connection_limit_kw": "Optioneel. Wat je netaansluiting op elk moment mag afnemen, alle fasen samen. EMS laat een beheerd toestel of het laden van een batterij het huis daar dan nooit boven brengen, ook niet als het kwartier nog ruimte heeft. Blijf iets onder de hoofdzekering: EMS reageert binnen 10 tot 30 seconden en vervangt ze niet, en het bewaakt de fasen niet apart. Leeg laten voor geen limiet.",
+              "minimal_peak_warning": "Ondergrens voor de maandpiek in kW (bv. 4). De limieten dalen nooit hieronder.",
+              "peak_high_safety": "kW afgetrokken van de maandpiek voor de Hoge limiet (bv. 0,4). Dit is de marge die bepaalt hoe voorzichtig EMS is: toestellen worden verlaagd en afgeschakeld tegen een vaste 0,1 kW onder deze limiet.",
+              "peak_critical_safety": "kW afgetrokken van de maandpiek voor de Kritieke limiet (bv. 0,2)."
+            }
+          },
+          "prices": {
+            "name": "Tarief en prijzen",
+            "description": "Piek- en daluren, en wat een kWh kost en opbrengt.",
+            "data": {
+              "peak_tariff_sensor": "Piektariefsensor",
+              "workday_sensor": "Werkdagsensor",
+              "cost_peak": "Entiteit prijs afname piektarief (€/kWh)",
+              "cost_offpeak": "Entiteit prijs afname daltarief (€/kWh)",
+              "gain_peak": "Entiteit injectievergoeding piektarief (€/kWh)",
+              "gain_offpeak": "Entiteit injectievergoeding daltarief (€/kWh)"
+            },
+            "data_description": {
+              "peak_tariff_sensor": "Binaire sensor die aan is tijdens piekuren. Leeg laten als je contract een enkelvoudig tarief heeft: de modus Daltarief wordt dan niet aangeboden en de dalprijzen worden niet gebruikt.",
+              "workday_sensor": "Optionele binaire sensor van de Werkdag-integratie (aan = werkdag). EMS weet dan dat een dag een feestdag of een vrije dag is, en verwacht dat het huis zich gedraagt zoals op een vrije dag.",
+              "cost_peak": "Sensor- of getalentiteit met de prijs per kWh afgenomen tijdens piekuren. Leeg laten voor de standaardwaarde (0,40 €/kWh).",
+              "cost_offpeak": "Sensor- of getalentiteit met de prijs per kWh afgenomen tijdens daluren. Leeg laten voor de standaardwaarde (0,20 €/kWh).",
+              "gain_peak": "Sensor- of getalentiteit met de vergoeding per geïnjecteerde kWh tijdens piekuren; leeg laten voor de standaardwaarde (0,10 €/kWh). Elke cyclus opnieuw gelezen, dus dynamische tarieven werken. Samen met de twee afnameprijzen stuurt dit de break-even-beslissing van de modus Daltarief.",
+              "gain_offpeak": "Sensor- of getalentiteit met de vergoeding per geïnjecteerde kWh tijdens daluren; leeg laten voor de standaardwaarde (0,10 €/kWh). Gebruik dezelfde entiteit als bij piek wanneer je contract één injectieprijs heeft."
+            }
+          },
+          "advanced": {
+            "name": "Geavanceerd",
+            "description": "Netspanning en logboeken.",
+            "data": {
+              "voltage": "Netspanning",
+              "debug_log": "Volledige debuglog naar ems_debug.log schrijven",
+              "record_cycles": "Regelcycli opnemen in ems_cycles.jsonl"
+            },
+            "data_description": {
+              "voltage": "Spanning (of een getalentiteit) om watt naar ampère om te rekenen. Standaard 230 V.",
+              "record_cycles": "Schrijft per cyclus van 10 seconden één regel met de invoer en de beslissingen van de regelaar, om van een echt kwartier een regressietest te maken. Roterend, hoogstens ongeveer 40 MB. Laat uit tenzij je een scenario wil vastleggen."
+            }
+          }
         }
       }
     },
@@ -56,42 +82,68 @@
         "description": "Werk de energiebronnen bij die bepalen wanneer apparaten mogen draaien.",
         "data": {
           "solar_production_sensor": "Zonneproductiesensor",
-          "grid_export_sensor": "Netvermogensensor (afname positief)",
-          "peak_tariff_sensor": "Piektariefsensor",
-          "workday_sensor": "Werkdagsensor",
-          "voltage": "Netspanning",
-          "connection_limit_kw": "Maximaal vermogen van de aansluiting (kW)",
-          "demand_power_current_peak_sensor": "Sensor gemiddelde kwartierafname (huidig kwartier)",
-          "demand_power_consumed_sensor": "Verbruiksvermogensensor (voor de schatting)",
-          "demand_month_max_sensor": "Sensor maandelijkse piekafname",
-          "minimal_peak_warning": "Minimale piekwaarschuwing (kW)",
-          "peak_high_safety": "Hoge veiligheidsmarge (kW)",
-          "peak_critical_safety": "Kritieke veiligheidsmarge (kW)",
-          "cost_peak": "Entiteit prijs afname piektarief (€/kWh)",
-          "cost_offpeak": "Entiteit prijs afname daltarief (€/kWh)",
-          "gain_peak": "Entiteit injectievergoeding piektarief (€/kWh)",
-          "gain_offpeak": "Entiteit injectievergoeding daltarief (€/kWh)",
-          "debug_log": "Volledige debuglog naar ems_debug.log schrijven",
-          "record_cycles": "Regelcycli opnemen in ems_cycles.jsonl"
+          "grid_export_sensor": "Netvermogensensor (afname positief)"
         },
         "data_description": {
           "solar_production_sensor": "Sensor die de zonneproductie in watt rapporteert (verplicht).",
-          "grid_export_sensor": "Sensor voor het netto netvermogen (watt): positief bij afname, negatief bij injectie. EMS leest er het overschot uit: wat geïnjecteerd wordt, plus wat de beheerde toestellen verbruiken.",
-          "peak_tariff_sensor": "Binaire sensor die aan is tijdens piekuren. Leeg laten als je contract een enkelvoudig tarief heeft: de modus Daltarief wordt dan niet aangeboden en de dalprijzen worden niet gebruikt.",
-          "workday_sensor": "Optionele binaire sensor van de Werkdag-integratie (aan = werkdag). EMS weet dan dat een dag een feestdag of een vrije dag is, en verwacht dat het huis zich gedraagt zoals op een vrije dag.",
-          "voltage": "Spanning (of een getalentiteit) om watt naar ampère om te rekenen. Standaard 230 V.",
-          "connection_limit_kw": "Optioneel. Wat je netaansluiting op elk moment mag afnemen, alle fasen samen. EMS laat een beheerd toestel of het laden van een batterij het huis daar dan nooit boven brengen, ook niet als het kwartier nog ruimte heeft. Blijf iets onder de hoofdzekering: EMS reageert binnen 10 tot 30 seconden en vervangt ze niet, en het bewaakt de fasen niet apart. Leeg laten voor geen limiet.",
-          "demand_power_current_peak_sensor": "Sensor met het lopende gemiddelde vermogen over het huidige kwartier van 15 minuten. Activeert de kwartiervermogen-sensoren.",
-          "demand_power_consumed_sensor": "Sensor met het huidige verbruik, gebruikt om de afname tot het einde van het kwartier te voorspellen.",
-          "demand_month_max_sensor": "Sensor met de hoogste kwartierafname van deze maand. Vereist voor de kwartiervermogen-sensoren.",
-          "minimal_peak_warning": "Ondergrens voor de maandpiek in kW (bv. 4). De limieten dalen nooit hieronder.",
-          "peak_high_safety": "kW afgetrokken van de maandpiek voor de Hoge limiet (bv. 0,4). Dit is de marge die bepaalt hoe voorzichtig EMS is: toestellen worden verlaagd en afgeschakeld tegen een vaste 0,1 kW onder deze limiet.",
-          "peak_critical_safety": "kW afgetrokken van de maandpiek voor de Kritieke limiet (bv. 0,2).",
-          "cost_peak": "Sensor- of getalentiteit met de prijs per kWh afgenomen tijdens piekuren. Leeg laten voor de standaardwaarde (0,40 €/kWh).",
-          "cost_offpeak": "Sensor- of getalentiteit met de prijs per kWh afgenomen tijdens daluren. Leeg laten voor de standaardwaarde (0,20 €/kWh).",
-          "gain_peak": "Sensor- of getalentiteit met de vergoeding per geïnjecteerde kWh tijdens piekuren; leeg laten voor de standaardwaarde (0,10 €/kWh). Elke cyclus opnieuw gelezen, dus dynamische tarieven werken. Samen met de twee afnameprijzen stuurt dit de break-even-beslissing van de modus Daltarief.",
-          "gain_offpeak": "Sensor- of getalentiteit met de vergoeding per geïnjecteerde kWh tijdens daluren; leeg laten voor de standaardwaarde (0,10 €/kWh). Gebruik dezelfde entiteit als bij piek wanneer je contract één injectieprijs heeft.",
-          "record_cycles": "Schrijft per cyclus van 10 seconden één regel met de invoer en de beslissingen van de regelaar, om van een echt kwartier een regressietest te maken. Roterend, hoogstens ongeveer 40 MB. Laat uit tenzij je een scenario wil vastleggen."
+          "grid_export_sensor": "Sensor voor het netto netvermogen (watt): positief bij afname, negatief bij injectie. EMS leest er het overschot uit: wat geïnjecteerd wordt, plus wat de beheerde toestellen verbruiken."
+        },
+        "sections": {
+          "peak": {
+            "name": "Piekbescherming",
+            "description": "De kwartiersensoren, de limieten en de netaansluiting.",
+            "data": {
+              "demand_power_current_peak_sensor": "Sensor gemiddelde kwartierafname (huidig kwartier)",
+              "demand_power_consumed_sensor": "Verbruiksvermogensensor (voor de schatting)",
+              "demand_month_max_sensor": "Sensor maandelijkse piekafname",
+              "connection_limit_kw": "Maximaal vermogen van de aansluiting (kW)",
+              "minimal_peak_warning": "Minimale piekwaarschuwing (kW)",
+              "peak_high_safety": "Hoge veiligheidsmarge (kW)",
+              "peak_critical_safety": "Kritieke veiligheidsmarge (kW)"
+            },
+            "data_description": {
+              "demand_power_current_peak_sensor": "Sensor met het lopende gemiddelde vermogen over het huidige kwartier van 15 minuten. Activeert de kwartiervermogen-sensoren.",
+              "demand_power_consumed_sensor": "Sensor met het huidige verbruik, gebruikt om de afname tot het einde van het kwartier te voorspellen.",
+              "demand_month_max_sensor": "Sensor met de hoogste kwartierafname van deze maand. Vereist voor de kwartiervermogen-sensoren.",
+              "connection_limit_kw": "Optioneel. Wat je netaansluiting op elk moment mag afnemen, alle fasen samen. EMS laat een beheerd toestel of het laden van een batterij het huis daar dan nooit boven brengen, ook niet als het kwartier nog ruimte heeft. Blijf iets onder de hoofdzekering: EMS reageert binnen 10 tot 30 seconden en vervangt ze niet, en het bewaakt de fasen niet apart. Leeg laten voor geen limiet.",
+              "minimal_peak_warning": "Ondergrens voor de maandpiek in kW (bv. 4). De limieten dalen nooit hieronder.",
+              "peak_high_safety": "kW afgetrokken van de maandpiek voor de Hoge limiet (bv. 0,4). Dit is de marge die bepaalt hoe voorzichtig EMS is: toestellen worden verlaagd en afgeschakeld tegen een vaste 0,1 kW onder deze limiet.",
+              "peak_critical_safety": "kW afgetrokken van de maandpiek voor de Kritieke limiet (bv. 0,2)."
+            }
+          },
+          "prices": {
+            "name": "Tarief en prijzen",
+            "description": "Piek- en daluren, en wat een kWh kost en opbrengt.",
+            "data": {
+              "peak_tariff_sensor": "Piektariefsensor",
+              "workday_sensor": "Werkdagsensor",
+              "cost_peak": "Entiteit prijs afname piektarief (€/kWh)",
+              "cost_offpeak": "Entiteit prijs afname daltarief (€/kWh)",
+              "gain_peak": "Entiteit injectievergoeding piektarief (€/kWh)",
+              "gain_offpeak": "Entiteit injectievergoeding daltarief (€/kWh)"
+            },
+            "data_description": {
+              "peak_tariff_sensor": "Binaire sensor die aan is tijdens piekuren. Leeg laten als je contract een enkelvoudig tarief heeft: de modus Daltarief wordt dan niet aangeboden en de dalprijzen worden niet gebruikt.",
+              "workday_sensor": "Optionele binaire sensor van de Werkdag-integratie (aan = werkdag). EMS weet dan dat een dag een feestdag of een vrije dag is, en verwacht dat het huis zich gedraagt zoals op een vrije dag.",
+              "cost_peak": "Sensor- of getalentiteit met de prijs per kWh afgenomen tijdens piekuren. Leeg laten voor de standaardwaarde (0,40 €/kWh).",
+              "cost_offpeak": "Sensor- of getalentiteit met de prijs per kWh afgenomen tijdens daluren. Leeg laten voor de standaardwaarde (0,20 €/kWh).",
+              "gain_peak": "Sensor- of getalentiteit met de vergoeding per geïnjecteerde kWh tijdens piekuren; leeg laten voor de standaardwaarde (0,10 €/kWh). Elke cyclus opnieuw gelezen, dus dynamische tarieven werken. Samen met de twee afnameprijzen stuurt dit de break-even-beslissing van de modus Daltarief.",
+              "gain_offpeak": "Sensor- of getalentiteit met de vergoeding per geïnjecteerde kWh tijdens daluren; leeg laten voor de standaardwaarde (0,10 €/kWh). Gebruik dezelfde entiteit als bij piek wanneer je contract één injectieprijs heeft."
+            }
+          },
+          "advanced": {
+            "name": "Geavanceerd",
+            "description": "Netspanning en logboeken.",
+            "data": {
+              "voltage": "Netspanning",
+              "debug_log": "Volledige debuglog naar ems_debug.log schrijven",
+              "record_cycles": "Regelcycli opnemen in ems_cycles.jsonl"
+            },
+            "data_description": {
+              "voltage": "Spanning (of een getalentiteit) om watt naar ampère om te rekenen. Standaard 230 V.",
+              "record_cycles": "Schrijft per cyclus van 10 seconden één regel met de invoer en de beslissingen van de regelaar, om van een echt kwartier een regressietest te maken. Roterend, hoogstens ongeveer 40 MB. Laat uit tenzij je een scenario wil vastleggen."
+            }
+          }
         }
       }
     }
@@ -112,33 +164,59 @@
             "priority": "Prioriteit",
             "fixed_amps": "Te gebruiken ampère",
             "fixed_current": "Vaste stroom (A)",
-            "fixed_amps_hysteresis_seconds": "Vasthoudtijd ampère (seconden)",
-            "power_sensor": "Vermogenssensor",
-            "partial_min_excess_amps": "Minimaal overschot bij gedeeltelijk zon (A)",
-            "off_peak_full_by_day": "Daluren overdag: laden tot de pieklimiet",
-            "idle_off_at_peak": "Bij een piek ook uitschakelen als het niets verbruikt",
-            "connected_sensor": "Verbonden-sensor",
-            "ev_soc_sensor": "Laadtoestand-sensor van de auto (SoC)",
-            "ev_car_sensor": "Sensor aangesloten auto",
-            "hysteresis_on_off_seconds": "Aan/uit-hysteresis (seconden)",
-            "averaging_window_seconds": "Middelingsvenster (seconden)",
-            "is_battery": "Dit toestel is een batterij"
+            "power_sensor": "Vermogenssensor"
           },
           "data_description": {
             "priority": "Lagere nummers draaien eerst wanneer het overschot beperkt is.",
             "fixed_amps": "Optioneel. Getalentiteit ('te gebruiken ampère') die de optimalisator instelt op basis van het beschikbare overschot; de eigen min/max worden de stroomlimieten van het apparaat. Laat leeg voor een aan/uit-toestel en vul dan 'Vaste stroom' in.",
             "fixed_current": "Voor een toestel dat enkel aan en uit kan: de stroom die het verbruikt. Wordt gebruikt wanneer er geen ampère-instelwaarde gekozen is; het toestel start dan pas wanneer zoveel beschikbaar is en wordt nooit teruggeregeld. Laat leeg voor een toestel met een instelwaarde-entiteit.",
-            "fixed_amps_hysteresis_seconds": "Minimale tijd dat het ampère-setpunt wordt vastgehouden voordat het opnieuw mag wijzigen.",
-            "power_sensor": "Optionele sensor met het werkelijke vermogen van het apparaat (W); gebruikt voor de budgettering in plaats van een schatting.",
-            "partial_min_excess_amps": "Minimaal gemiddeld overschot (A) om te draaien in de modus Gedeeltelijk zon; 0 schakelt de drempel uit. Starten vereist dit plus de aan/uit-marge van 0,5 A.",
-            "off_peak_full_by_day": "Voor de modus Daltarief. Uit: in daluren met zon, zoals in het weekend, draait het op de minimale stroom plus het zonne-overschot, en pas na zonsondergang op vol vermogen. Aan: in alle daluren op vol vermogen, tot de pieklimiet. Vereist de kwartiersensoren.",
-            "idle_off_at_peak": "Speelt alleen als de kwartierpiek in gevaar is. Aan: het toestel gaat dan ook uit als het niets verbruikt, zoals een laadpaal met een volle auto, zodat het tijdens de piek niet kan beginnen verbruiken. Uit: het blijft aan zolang het niets verbruikt, want uitschakelen levert niets op; begint het tijdens de piek toch te verbruiken, dan wordt het verlaagd en uitgeschakeld zoals elk ander toestel. Aan laten vereist een vermogenssensor.",
-            "connected_sensor": "Optionele binaire sensor; het apparaat wordt overgeslagen zolang die uit is.",
-            "ev_soc_sensor": "Optioneel. Sensor met de laadtoestand (%) van de auto aan deze lader. Zodra ingesteld is het apparaat een laadpaal: is de auto aangesloten (verbonden-sensor aan) en zit de laadtoestand onder de drempel 'Geforceerd laden onder', dan laadt hij van het net zoals in de modus Altijd aan (piekbeveiliging blijft gelden). Een onbekende/onbeschikbare SoC forceert nooit.",
-            "ev_car_sensor": "Optioneel, voor een lader die meerdere auto's bedient. Een entiteit waarvan de toestand de naam is van de aangesloten auto (een template-sensor of een input_select). EMS toont de naam bij de status van het apparaat en behandelt een andere naam als een andere auto: wat het over de vorige auto geleerd had (de vastgehouden laadtoestand, hoeveel hij onder zijn instelwaarde laadt) vervalt, ook als de lader tussendoor nooit \"niet verbonden\" meldde.",
-            "hysteresis_on_off_seconds": "Minimale tijd dat een aan/uit-toestand wordt vastgehouden voordat die mag wijzigen, om snel schakelen te voorkomen.",
-            "averaging_window_seconds": "Venster waarover het overschotvermogen wordt gemiddeld.",
-            "is_battery": "Zet aan voor een lader zonder laadtoestand-sensor van de auto, of voor een tweede thuisbatterij. De thuisbatterij ontlaadt er nooit voor. Een toestel met een laadtoestand-sensor van de auto telt al als batterij."
+            "power_sensor": "Optionele sensor met het werkelijke vermogen van het apparaat (W); gebruikt voor de budgettering in plaats van een schatting."
+          },
+          "sections": {
+            "behaviour": {
+              "name": "Gedrag",
+              "description": "Wanneer het draait en hoe snel.",
+              "data": {
+                "partial_min_excess_amps": "Minimaal overschot bij gedeeltelijk zon (A)",
+                "off_peak_full_by_day": "Daluren overdag: laden tot de pieklimiet",
+                "idle_off_at_peak": "Bij een piek ook uitschakelen als het niets verbruikt"
+              },
+              "data_description": {
+                "partial_min_excess_amps": "Minimaal gemiddeld overschot (A) om te draaien in de modus Gedeeltelijk zon; 0 schakelt de drempel uit. Starten vereist dit plus de aan/uit-marge van 0,5 A.",
+                "off_peak_full_by_day": "Voor de modus Daltarief. Uit: in daluren met zon, zoals in het weekend, draait het op de minimale stroom plus het zonne-overschot, en pas na zonsondergang op vol vermogen. Aan: in alle daluren op vol vermogen, tot de pieklimiet. Vereist de kwartiersensoren.",
+                "idle_off_at_peak": "Speelt alleen als de kwartierpiek in gevaar is. Aan: het toestel gaat dan ook uit als het niets verbruikt, zoals een laadpaal met een volle auto, zodat het tijdens de piek niet kan beginnen verbruiken. Uit: het blijft aan zolang het niets verbruikt, want uitschakelen levert niets op; begint het tijdens de piek toch te verbruiken, dan wordt het verlaagd en uitgeschakeld zoals elk ander toestel. Aan laten vereist een vermogenssensor."
+              }
+            },
+            "charger": {
+              "name": "Laadpaal en auto",
+              "description": "Voor een laadpaal: of er een auto aangesloten is, welke, en hoe vol ze is.",
+              "data": {
+                "connected_sensor": "Verbonden-sensor",
+                "ev_soc_sensor": "Laadtoestand-sensor van de auto (SoC)",
+                "ev_car_sensor": "Sensor aangesloten auto",
+                "is_battery": "Dit toestel is een batterij"
+              },
+              "data_description": {
+                "connected_sensor": "Optionele binaire sensor; het apparaat wordt overgeslagen zolang die uit is.",
+                "ev_soc_sensor": "Optioneel. Sensor met de laadtoestand (%) van de auto aan deze lader. Zodra ingesteld is het apparaat een laadpaal: is de auto aangesloten (verbonden-sensor aan) en zit de laadtoestand onder de drempel 'Geforceerd laden onder', dan laadt hij van het net zoals in de modus Altijd aan (piekbeveiliging blijft gelden). Een onbekende/onbeschikbare SoC forceert nooit.",
+                "ev_car_sensor": "Optioneel, voor een lader die meerdere auto's bedient. Een entiteit waarvan de toestand de naam is van de aangesloten auto (een template-sensor of een input_select). EMS toont de naam bij de status van het apparaat en behandelt een andere naam als een andere auto: wat het over de vorige auto geleerd had (de vastgehouden laadtoestand, hoeveel hij onder zijn instelwaarde laadt) vervalt, ook als de lader tussendoor nooit \"niet verbonden\" meldde.",
+                "is_battery": "Zet aan voor een lader zonder laadtoestand-sensor van de auto, of voor een tweede thuisbatterij. De thuisbatterij ontlaadt er nooit voor. Een toestel met een laadtoestand-sensor van de auto telt al als batterij."
+              }
+            },
+            "timing": {
+              "name": "Tijden",
+              "description": "Hoelang een keuze vastgehouden wordt, en over hoelang het overschot gemiddeld wordt.",
+              "data": {
+                "fixed_amps_hysteresis_seconds": "Vasthoudtijd ampère (seconden)",
+                "hysteresis_on_off_seconds": "Aan/uit-hysteresis (seconden)",
+                "averaging_window_seconds": "Middelingsvenster (seconden)"
+              },
+              "data_description": {
+                "fixed_amps_hysteresis_seconds": "Minimale tijd dat het ampère-setpunt wordt vastgehouden voordat het opnieuw mag wijzigen.",
+                "hysteresis_on_off_seconds": "Minimale tijd dat een aan/uit-toestand wordt vastgehouden voordat die mag wijzigen, om snel schakelen te voorkomen.",
+                "averaging_window_seconds": "Venster waarover het overschotvermogen wordt gemiddeld."
+              }
+            }
           }
         },
         "reconfigure_basic": {
@@ -149,33 +227,59 @@
             "priority": "Prioriteit",
             "fixed_amps": "Te gebruiken ampère",
             "fixed_current": "Vaste stroom (A)",
-            "fixed_amps_hysteresis_seconds": "Vasthoudtijd ampère (seconden)",
-            "power_sensor": "Vermogenssensor",
-            "partial_min_excess_amps": "Minimaal overschot bij gedeeltelijk zon (A)",
-            "off_peak_full_by_day": "Daluren overdag: laden tot de pieklimiet",
-            "idle_off_at_peak": "Bij een piek ook uitschakelen als het niets verbruikt",
-            "connected_sensor": "Verbonden-sensor",
-            "ev_soc_sensor": "Laadtoestand-sensor van de auto (SoC)",
-            "ev_car_sensor": "Sensor aangesloten auto",
-            "hysteresis_on_off_seconds": "Aan/uit-hysteresis (seconden)",
-            "averaging_window_seconds": "Middelingsvenster (seconden)",
-            "is_battery": "Dit toestel is een batterij"
+            "power_sensor": "Vermogenssensor"
           },
           "data_description": {
             "priority": "Lagere nummers draaien eerst wanneer het overschot beperkt is.",
             "fixed_amps": "Optioneel. Getalentiteit ('te gebruiken ampère') die de optimalisator instelt op basis van het beschikbare overschot; de eigen min/max worden de stroomlimieten van het apparaat. Laat leeg voor een aan/uit-toestel en vul dan 'Vaste stroom' in.",
             "fixed_current": "Voor een toestel dat enkel aan en uit kan: de stroom die het verbruikt. Wordt gebruikt wanneer er geen ampère-instelwaarde gekozen is; het toestel start dan pas wanneer zoveel beschikbaar is en wordt nooit teruggeregeld. Laat leeg voor een toestel met een instelwaarde-entiteit.",
-            "fixed_amps_hysteresis_seconds": "Minimale tijd dat het ampère-setpunt wordt vastgehouden voordat het opnieuw mag wijzigen.",
-            "power_sensor": "Optionele sensor met het werkelijke vermogen van het apparaat (W); gebruikt voor de budgettering in plaats van een schatting.",
-            "partial_min_excess_amps": "Minimaal gemiddeld overschot (A) om te draaien in de modus Gedeeltelijk zon; 0 schakelt de drempel uit. Starten vereist dit plus de aan/uit-marge van 0,5 A.",
-            "off_peak_full_by_day": "Voor de modus Daltarief. Uit: in daluren met zon, zoals in het weekend, draait het op de minimale stroom plus het zonne-overschot, en pas na zonsondergang op vol vermogen. Aan: in alle daluren op vol vermogen, tot de pieklimiet. Vereist de kwartiersensoren.",
-            "idle_off_at_peak": "Speelt alleen als de kwartierpiek in gevaar is. Aan: het toestel gaat dan ook uit als het niets verbruikt, zoals een laadpaal met een volle auto, zodat het tijdens de piek niet kan beginnen verbruiken. Uit: het blijft aan zolang het niets verbruikt, want uitschakelen levert niets op; begint het tijdens de piek toch te verbruiken, dan wordt het verlaagd en uitgeschakeld zoals elk ander toestel. Aan laten vereist een vermogenssensor.",
-            "connected_sensor": "Optionele binaire sensor; het apparaat wordt overgeslagen zolang die uit is.",
-            "ev_soc_sensor": "Optioneel. Sensor met de laadtoestand (%) van de auto aan deze lader. Zodra ingesteld is het apparaat een laadpaal: is de auto aangesloten (verbonden-sensor aan) en zit de laadtoestand onder de drempel 'Geforceerd laden onder', dan laadt hij van het net zoals in de modus Altijd aan (piekbeveiliging blijft gelden). Een onbekende/onbeschikbare SoC forceert nooit.",
-            "ev_car_sensor": "Optioneel, voor een lader die meerdere auto's bedient. Een entiteit waarvan de toestand de naam is van de aangesloten auto (een template-sensor of een input_select). EMS toont de naam bij de status van het apparaat en behandelt een andere naam als een andere auto: wat het over de vorige auto geleerd had (de vastgehouden laadtoestand, hoeveel hij onder zijn instelwaarde laadt) vervalt, ook als de lader tussendoor nooit \"niet verbonden\" meldde.",
-            "hysteresis_on_off_seconds": "Minimale tijd dat een aan/uit-toestand wordt vastgehouden voordat die mag wijzigen, om snel schakelen te voorkomen.",
-            "averaging_window_seconds": "Venster waarover het overschotvermogen wordt gemiddeld.",
-            "is_battery": "Zet aan voor een lader zonder laadtoestand-sensor van de auto, of voor een tweede thuisbatterij. De thuisbatterij ontlaadt er nooit voor. Een toestel met een laadtoestand-sensor van de auto telt al als batterij."
+            "power_sensor": "Optionele sensor met het werkelijke vermogen van het apparaat (W); gebruikt voor de budgettering in plaats van een schatting."
+          },
+          "sections": {
+            "behaviour": {
+              "name": "Gedrag",
+              "description": "Wanneer het draait en hoe snel.",
+              "data": {
+                "partial_min_excess_amps": "Minimaal overschot bij gedeeltelijk zon (A)",
+                "off_peak_full_by_day": "Daluren overdag: laden tot de pieklimiet",
+                "idle_off_at_peak": "Bij een piek ook uitschakelen als het niets verbruikt"
+              },
+              "data_description": {
+                "partial_min_excess_amps": "Minimaal gemiddeld overschot (A) om te draaien in de modus Gedeeltelijk zon; 0 schakelt de drempel uit. Starten vereist dit plus de aan/uit-marge van 0,5 A.",
+                "off_peak_full_by_day": "Voor de modus Daltarief. Uit: in daluren met zon, zoals in het weekend, draait het op de minimale stroom plus het zonne-overschot, en pas na zonsondergang op vol vermogen. Aan: in alle daluren op vol vermogen, tot de pieklimiet. Vereist de kwartiersensoren.",
+                "idle_off_at_peak": "Speelt alleen als de kwartierpiek in gevaar is. Aan: het toestel gaat dan ook uit als het niets verbruikt, zoals een laadpaal met een volle auto, zodat het tijdens de piek niet kan beginnen verbruiken. Uit: het blijft aan zolang het niets verbruikt, want uitschakelen levert niets op; begint het tijdens de piek toch te verbruiken, dan wordt het verlaagd en uitgeschakeld zoals elk ander toestel. Aan laten vereist een vermogenssensor."
+              }
+            },
+            "charger": {
+              "name": "Laadpaal en auto",
+              "description": "Voor een laadpaal: of er een auto aangesloten is, welke, en hoe vol ze is.",
+              "data": {
+                "connected_sensor": "Verbonden-sensor",
+                "ev_soc_sensor": "Laadtoestand-sensor van de auto (SoC)",
+                "ev_car_sensor": "Sensor aangesloten auto",
+                "is_battery": "Dit toestel is een batterij"
+              },
+              "data_description": {
+                "connected_sensor": "Optionele binaire sensor; het apparaat wordt overgeslagen zolang die uit is.",
+                "ev_soc_sensor": "Optioneel. Sensor met de laadtoestand (%) van de auto aan deze lader. Zodra ingesteld is het apparaat een laadpaal: is de auto aangesloten (verbonden-sensor aan) en zit de laadtoestand onder de drempel 'Geforceerd laden onder', dan laadt hij van het net zoals in de modus Altijd aan (piekbeveiliging blijft gelden). Een onbekende/onbeschikbare SoC forceert nooit.",
+                "ev_car_sensor": "Optioneel, voor een lader die meerdere auto's bedient. Een entiteit waarvan de toestand de naam is van de aangesloten auto (een template-sensor of een input_select). EMS toont de naam bij de status van het apparaat en behandelt een andere naam als een andere auto: wat het over de vorige auto geleerd had (de vastgehouden laadtoestand, hoeveel hij onder zijn instelwaarde laadt) vervalt, ook als de lader tussendoor nooit \"niet verbonden\" meldde.",
+                "is_battery": "Zet aan voor een lader zonder laadtoestand-sensor van de auto, of voor een tweede thuisbatterij. De thuisbatterij ontlaadt er nooit voor. Een toestel met een laadtoestand-sensor van de auto telt al als batterij."
+              }
+            },
+            "timing": {
+              "name": "Tijden",
+              "description": "Hoelang een keuze vastgehouden wordt, en over hoelang het overschot gemiddeld wordt.",
+              "data": {
+                "fixed_amps_hysteresis_seconds": "Vasthoudtijd ampère (seconden)",
+                "hysteresis_on_off_seconds": "Aan/uit-hysteresis (seconden)",
+                "averaging_window_seconds": "Middelingsvenster (seconden)"
+              },
+              "data_description": {
+                "fixed_amps_hysteresis_seconds": "Minimale tijd dat het ampère-setpunt wordt vastgehouden voordat het opnieuw mag wijzigen.",
+                "hysteresis_on_off_seconds": "Minimale tijd dat een aan/uit-toestand wordt vastgehouden voordat die mag wijzigen, om snel schakelen te voorkomen.",
+                "averaging_window_seconds": "Venster waarover het overschotvermogen wordt gemiddeld."
+              }
+            }
           }
         },
         "remove": {
@@ -215,49 +319,75 @@
             "priority": "Prioriteit",
             "soc_sensor": "Laadtoestand-sensor",
             "charge_power_sensor": "Sensor laadvermogen",
-            "discharge_power_sensor": "Sensor ontlaadvermogen",
-            "power_entity": "Instelwaarde vermogen",
-            "direction_entity": "Keuze richting",
-            "control_entity": "Keuze werkmodus",
-            "capacity_kwh": "Capaciteit (kWh)",
-            "max_charge_w": "Maximaal laadvermogen (W)",
-            "max_discharge_w": "Maximaal ontlaadvermogen (W)",
-            "floor_soc": "Ontlaadondergrens van het toestel (%)",
-            "full_soc": "Laadlimiet van het toestel (%)",
-            "efficiency": "Rendement heen en terug (%)",
-            "charge_energy_sensor": "Teller geladen energie",
-            "discharge_energy_sensor": "Teller ontladen energie",
-            "cycle_cost": "Kost per cyclus (per kWh)",
-            "min_discharge_w": "Minimaal ontlaadvermogen (W)",
-            "setpoint_scale": "Watt per eenheid van de instelwaarde",
-            "invert_setpoint": "Instelwaarde ontlaadt bij een positieve waarde",
-            "invert_sensor": "Vermogenssensor is negatief bij laden",
-            "setpoint_readback_sensor": "Sensor die het setpoint terugleest",
-            "invert_readback": "Teruggelezen setpoint is positief bij ontladen"
+            "discharge_power_sensor": "Sensor ontlaadvermogen"
           },
           "data_description": {
             "priority": "Boven de reserve neemt de batterij de zon in deze volgorde met de toestellen: lagere nummers eerst. Onder de reserve gaat ze altijd voor.",
             "soc_sensor": "De laadtoestand van de batterij in procent.",
             "charge_power_sensor": "Waarmee de batterij laadt (W), bij voorkeur aan haar netaansluiting (AC-zijde). Zonder sensor voor het ontlaadvermogen hieronder geldt hij als getekend: positief laden, negatief ontladen.",
-            "discharge_power_sensor": "Optioneel. Waarmee de batterij ontlaadt (W), voor een toestel dat de twee richtingen apart meldt.",
-            "power_entity": "De number-entiteit die het vermogen van de batterij in watt instelt. Haar eigen minimum, maximum en stap worden gebruikt. Zonder keuze voor de richting geldt ze als getekend: negatief ontlaadt.",
-            "direction_entity": "Optioneel. De keuze-entiteit die zegt of het vermogen laadt of ontlaadt. De volgende stap vraagt welke optie wat is.",
-            "control_entity": "Optioneel. De werkmodus van de batterij. EMS zet ze op de optie die de instelwaarde volgt (gevraagd in de volgende stap) voor het schrijft.",
-            "capacity_kwh": "Optioneel. Gebruikt voor de reserve in kWh en om ruimte te laten voor de zon.",
-            "max_charge_w": "Optioneel. Lager dan het maximum van de vermogen-entiteit, om met minder te laden.",
-            "max_discharge_w": "Optioneel. Lager dan het maximum van de vermogen-entiteit: bijvoorbeeld 800 W op een gewoon stopcontact.",
-            "floor_soc": "De laadtoestand waaronder het toestel zelf nooit ontlaadt. Wat tussen die grens en de reserve ligt, is waar een piek uit kan putten.",
-            "full_soc": "De laadtoestand waarop het toestel stopt met laden.",
-            "efficiency": "Wat er weer uitkomt van wat erin gaat. Met de prijzen uit de instellingen bepaalt het of opslaan en ontladen loont.",
-            "charge_energy_sensor": "Optioneel. De eigen levensduurteller van de batterij voor wat ze laadde (kWh). Samen met de ontlaadteller hieronder leert EMS er het rendement uit en gebruikt dat in plaats van het getal hierboven, zodra de batterij drie keer haar capaciteit geladen heeft. Wat ze in stand-by verliest, telt niet mee.",
-            "discharge_energy_sensor": "Optioneel. De eigen levensduurteller van de batterij voor wat ze ontlaadde (kWh).",
-            "cycle_cost": "De slijtage van de batterij per ontladen kWh, in de munt van je prijzen: aankoopprijs ÷ (capaciteit × aantal cycli). Bij 0 telt het niet mee.",
-            "min_discharge_w": "Voor een tekort hieronder, gemiddeld over een minuut, wordt niet ontladen; eenmaal bezig tot de helft ervan. Bij 0 wordt voor elk tekort ontladen.",
-            "setpoint_scale": "Optioneel. Alleen voor een instelwaarde die niet in W of kW staat: hoeveel watt één eenheid is (230 voor een instelwaarde in ampère op 230 V, een honderdste van het nominaal vermogen voor een in procent).",
-            "invert_setpoint": "Voor een getekende instelwaarde (zonder keuze voor de richting) waarbij een positieve waarde ontlaadt en een negatieve laadt.",
-            "invert_sensor": "Voor één getekende vermogenssensor die negatief is bij laden en positief bij ontladen.",
-            "setpoint_readback_sensor": "Optioneel. Een sensor die het setpoint leest dat het toestel zelf vasthoudt (W), voor een integratie waarvan de setpoint-entiteit alleen toont wat laatst geschreven is. EMS schrijft het ongewijzigde setpoint dan alleen opnieuw als het toestel een ander setpoint heeft, in plaats van één keer per uur. Voor een Anker SOLIX: een Modbus-sensor op holding register 10071 (int32).",
-            "invert_readback": "Voor een uitlezing die positief is bij ontladen en negatief bij laden (Anker SOLIX register 10071)."
+            "discharge_power_sensor": "Optioneel. Waarmee de batterij ontlaadt (W), voor een toestel dat de twee richtingen apart meldt."
+          },
+          "sections": {
+            "control": {
+              "name": "Sturing",
+              "description": "De entiteiten waar EMS naar schrijft, en hoe ze tellen.",
+              "data": {
+                "power_entity": "Instelwaarde vermogen",
+                "direction_entity": "Keuze richting",
+                "control_entity": "Keuze werkmodus",
+                "setpoint_scale": "Watt per eenheid van de instelwaarde",
+                "invert_setpoint": "Instelwaarde ontlaadt bij een positieve waarde",
+                "invert_sensor": "Vermogenssensor is negatief bij laden",
+                "setpoint_readback_sensor": "Sensor die het setpoint terugleest",
+                "invert_readback": "Teruggelezen setpoint is positief bij ontladen"
+              },
+              "data_description": {
+                "power_entity": "De number-entiteit die het vermogen van de batterij in watt instelt. Haar eigen minimum, maximum en stap worden gebruikt. Zonder keuze voor de richting geldt ze als getekend: negatief ontlaadt.",
+                "direction_entity": "Optioneel. De keuze-entiteit die zegt of het vermogen laadt of ontlaadt. De volgende stap vraagt welke optie wat is.",
+                "control_entity": "Optioneel. De werkmodus van de batterij. EMS zet ze op de optie die de instelwaarde volgt (gevraagd in de volgende stap) voor het schrijft.",
+                "setpoint_scale": "Optioneel. Alleen voor een instelwaarde die niet in W of kW staat: hoeveel watt één eenheid is (230 voor een instelwaarde in ampère op 230 V, een honderdste van het nominaal vermogen voor een in procent).",
+                "invert_setpoint": "Voor een getekende instelwaarde (zonder keuze voor de richting) waarbij een positieve waarde ontlaadt en een negatieve laadt.",
+                "invert_sensor": "Voor één getekende vermogenssensor die negatief is bij laden en positief bij ontladen.",
+                "setpoint_readback_sensor": "Optioneel. Een sensor die het setpoint leest dat het toestel zelf vasthoudt (W), voor een integratie waarvan de setpoint-entiteit alleen toont wat laatst geschreven is. EMS schrijft het ongewijzigde setpoint dan alleen opnieuw als het toestel een ander setpoint heeft, in plaats van één keer per uur. Voor een Anker SOLIX: een Modbus-sensor op holding register 10071 (int32).",
+                "invert_readback": "Voor een uitlezing die positief is bij ontladen en negatief bij laden (Anker SOLIX register 10071)."
+              }
+            },
+            "limits": {
+              "name": "Capaciteit en limieten",
+              "description": "Hoeveel erin kan, en hoe hard en hoe ver het mag gaan.",
+              "data": {
+                "capacity_kwh": "Capaciteit (kWh)",
+                "max_charge_w": "Maximaal laadvermogen (W)",
+                "max_discharge_w": "Maximaal ontlaadvermogen (W)",
+                "floor_soc": "Ontlaadondergrens van het toestel (%)",
+                "full_soc": "Laadlimiet van het toestel (%)",
+                "min_discharge_w": "Minimaal ontlaadvermogen (W)"
+              },
+              "data_description": {
+                "capacity_kwh": "Optioneel. Gebruikt voor de reserve in kWh en om ruimte te laten voor de zon.",
+                "max_charge_w": "Optioneel. Lager dan het maximum van de vermogen-entiteit, om met minder te laden.",
+                "max_discharge_w": "Optioneel. Lager dan het maximum van de vermogen-entiteit: bijvoorbeeld 800 W op een gewoon stopcontact.",
+                "floor_soc": "De laadtoestand waaronder het toestel zelf nooit ontlaadt. Wat tussen die grens en de reserve ligt, is waar een piek uit kan putten.",
+                "full_soc": "De laadtoestand waarop het toestel stopt met laden.",
+                "min_discharge_w": "Voor een tekort hieronder, gemiddeld over een minuut, wordt niet ontladen; eenmaal bezig tot de helft ervan. Bij 0 wordt voor elk tekort ontladen."
+              }
+            },
+            "cost": {
+              "name": "Rendement en kosten",
+              "description": "Wat een opgeslagen kWh verliest en kost.",
+              "data": {
+                "efficiency": "Rendement heen en terug (%)",
+                "charge_energy_sensor": "Teller geladen energie",
+                "discharge_energy_sensor": "Teller ontladen energie",
+                "cycle_cost": "Kost per cyclus (per kWh)"
+              },
+              "data_description": {
+                "efficiency": "Wat er weer uitkomt van wat erin gaat. Met de prijzen uit de instellingen bepaalt het of opslaan en ontladen loont.",
+                "charge_energy_sensor": "Optioneel. De eigen levensduurteller van de batterij voor wat ze laadde (kWh). Samen met de ontlaadteller hieronder leert EMS er het rendement uit en gebruikt dat in plaats van het getal hierboven, zodra de batterij drie keer haar capaciteit geladen heeft. Wat ze in stand-by verliest, telt niet mee.",
+                "discharge_energy_sensor": "Optioneel. De eigen levensduurteller van de batterij voor wat ze ontlaadde (kWh).",
+                "cycle_cost": "De slijtage van de batterij per ontladen kWh, in de munt van je prijzen: aankoopprijs ÷ (capaciteit × aantal cycli). Bij 0 telt het niet mee."
+              }
+            }
           }
         },
         "device": {
@@ -284,49 +414,75 @@
             "priority": "Prioriteit",
             "soc_sensor": "Laadtoestand-sensor",
             "charge_power_sensor": "Sensor laadvermogen",
-            "discharge_power_sensor": "Sensor ontlaadvermogen",
-            "power_entity": "Instelwaarde vermogen",
-            "direction_entity": "Keuze richting",
-            "control_entity": "Keuze werkmodus",
-            "capacity_kwh": "Capaciteit (kWh)",
-            "max_charge_w": "Maximaal laadvermogen (W)",
-            "max_discharge_w": "Maximaal ontlaadvermogen (W)",
-            "floor_soc": "Ontlaadondergrens van het toestel (%)",
-            "full_soc": "Laadlimiet van het toestel (%)",
-            "efficiency": "Rendement heen en terug (%)",
-            "charge_energy_sensor": "Teller geladen energie",
-            "discharge_energy_sensor": "Teller ontladen energie",
-            "cycle_cost": "Kost per cyclus (per kWh)",
-            "min_discharge_w": "Minimaal ontlaadvermogen (W)",
-            "setpoint_scale": "Watt per eenheid van de instelwaarde",
-            "invert_setpoint": "Instelwaarde ontlaadt bij een positieve waarde",
-            "invert_sensor": "Vermogenssensor is negatief bij laden",
-            "setpoint_readback_sensor": "Sensor die het setpoint terugleest",
-            "invert_readback": "Teruggelezen setpoint is positief bij ontladen"
+            "discharge_power_sensor": "Sensor ontlaadvermogen"
           },
           "data_description": {
             "priority": "Boven de reserve neemt de batterij de zon in deze volgorde met de toestellen: lagere nummers eerst. Onder de reserve gaat ze altijd voor.",
             "soc_sensor": "De laadtoestand van de batterij in procent.",
             "charge_power_sensor": "Waarmee de batterij laadt (W), bij voorkeur aan haar netaansluiting (AC-zijde). Zonder sensor voor het ontlaadvermogen hieronder geldt hij als getekend: positief laden, negatief ontladen.",
-            "discharge_power_sensor": "Optioneel. Waarmee de batterij ontlaadt (W), voor een toestel dat de twee richtingen apart meldt.",
-            "power_entity": "De number-entiteit die het vermogen van de batterij in watt instelt. Haar eigen minimum, maximum en stap worden gebruikt. Zonder keuze voor de richting geldt ze als getekend: negatief ontlaadt.",
-            "direction_entity": "Optioneel. De keuze-entiteit die zegt of het vermogen laadt of ontlaadt. De volgende stap vraagt welke optie wat is.",
-            "control_entity": "Optioneel. De werkmodus van de batterij. EMS zet ze op de optie die de instelwaarde volgt (gevraagd in de volgende stap) voor het schrijft.",
-            "capacity_kwh": "Optioneel. Gebruikt voor de reserve in kWh en om ruimte te laten voor de zon.",
-            "max_charge_w": "Optioneel. Lager dan het maximum van de vermogen-entiteit, om met minder te laden.",
-            "max_discharge_w": "Optioneel. Lager dan het maximum van de vermogen-entiteit: bijvoorbeeld 800 W op een gewoon stopcontact.",
-            "floor_soc": "De laadtoestand waaronder het toestel zelf nooit ontlaadt. Wat tussen die grens en de reserve ligt, is waar een piek uit kan putten.",
-            "full_soc": "De laadtoestand waarop het toestel stopt met laden.",
-            "efficiency": "Wat er weer uitkomt van wat erin gaat. Met de prijzen uit de instellingen bepaalt het of opslaan en ontladen loont.",
-            "charge_energy_sensor": "Optioneel. De eigen levensduurteller van de batterij voor wat ze laadde (kWh). Samen met de ontlaadteller hieronder leert EMS er het rendement uit en gebruikt dat in plaats van het getal hierboven, zodra de batterij drie keer haar capaciteit geladen heeft. Wat ze in stand-by verliest, telt niet mee.",
-            "discharge_energy_sensor": "Optioneel. De eigen levensduurteller van de batterij voor wat ze ontlaadde (kWh).",
-            "cycle_cost": "De slijtage van de batterij per ontladen kWh, in de munt van je prijzen: aankoopprijs ÷ (capaciteit × aantal cycli). Bij 0 telt het niet mee.",
-            "min_discharge_w": "Voor een tekort hieronder, gemiddeld over een minuut, wordt niet ontladen; eenmaal bezig tot de helft ervan. Bij 0 wordt voor elk tekort ontladen.",
-            "setpoint_scale": "Optioneel. Alleen voor een instelwaarde die niet in W of kW staat: hoeveel watt één eenheid is (230 voor een instelwaarde in ampère op 230 V, een honderdste van het nominaal vermogen voor een in procent).",
-            "invert_setpoint": "Voor een getekende instelwaarde (zonder keuze voor de richting) waarbij een positieve waarde ontlaadt en een negatieve laadt.",
-            "invert_sensor": "Voor één getekende vermogenssensor die negatief is bij laden en positief bij ontladen.",
-            "setpoint_readback_sensor": "Optioneel. Een sensor die het setpoint leest dat het toestel zelf vasthoudt (W), voor een integratie waarvan de setpoint-entiteit alleen toont wat laatst geschreven is. EMS schrijft het ongewijzigde setpoint dan alleen opnieuw als het toestel een ander setpoint heeft, in plaats van één keer per uur. Voor een Anker SOLIX: een Modbus-sensor op holding register 10071 (int32).",
-            "invert_readback": "Voor een uitlezing die positief is bij ontladen en negatief bij laden (Anker SOLIX register 10071)."
+            "discharge_power_sensor": "Optioneel. Waarmee de batterij ontlaadt (W), voor een toestel dat de twee richtingen apart meldt."
+          },
+          "sections": {
+            "control": {
+              "name": "Sturing",
+              "description": "De entiteiten waar EMS naar schrijft, en hoe ze tellen.",
+              "data": {
+                "power_entity": "Instelwaarde vermogen",
+                "direction_entity": "Keuze richting",
+                "control_entity": "Keuze werkmodus",
+                "setpoint_scale": "Watt per eenheid van de instelwaarde",
+                "invert_setpoint": "Instelwaarde ontlaadt bij een positieve waarde",
+                "invert_sensor": "Vermogenssensor is negatief bij laden",
+                "setpoint_readback_sensor": "Sensor die het setpoint terugleest",
+                "invert_readback": "Teruggelezen setpoint is positief bij ontladen"
+              },
+              "data_description": {
+                "power_entity": "De number-entiteit die het vermogen van de batterij in watt instelt. Haar eigen minimum, maximum en stap worden gebruikt. Zonder keuze voor de richting geldt ze als getekend: negatief ontlaadt.",
+                "direction_entity": "Optioneel. De keuze-entiteit die zegt of het vermogen laadt of ontlaadt. De volgende stap vraagt welke optie wat is.",
+                "control_entity": "Optioneel. De werkmodus van de batterij. EMS zet ze op de optie die de instelwaarde volgt (gevraagd in de volgende stap) voor het schrijft.",
+                "setpoint_scale": "Optioneel. Alleen voor een instelwaarde die niet in W of kW staat: hoeveel watt één eenheid is (230 voor een instelwaarde in ampère op 230 V, een honderdste van het nominaal vermogen voor een in procent).",
+                "invert_setpoint": "Voor een getekende instelwaarde (zonder keuze voor de richting) waarbij een positieve waarde ontlaadt en een negatieve laadt.",
+                "invert_sensor": "Voor één getekende vermogenssensor die negatief is bij laden en positief bij ontladen.",
+                "setpoint_readback_sensor": "Optioneel. Een sensor die het setpoint leest dat het toestel zelf vasthoudt (W), voor een integratie waarvan de setpoint-entiteit alleen toont wat laatst geschreven is. EMS schrijft het ongewijzigde setpoint dan alleen opnieuw als het toestel een ander setpoint heeft, in plaats van één keer per uur. Voor een Anker SOLIX: een Modbus-sensor op holding register 10071 (int32).",
+                "invert_readback": "Voor een uitlezing die positief is bij ontladen en negatief bij laden (Anker SOLIX register 10071)."
+              }
+            },
+            "limits": {
+              "name": "Capaciteit en limieten",
+              "description": "Hoeveel erin kan, en hoe hard en hoe ver het mag gaan.",
+              "data": {
+                "capacity_kwh": "Capaciteit (kWh)",
+                "max_charge_w": "Maximaal laadvermogen (W)",
+                "max_discharge_w": "Maximaal ontlaadvermogen (W)",
+                "floor_soc": "Ontlaadondergrens van het toestel (%)",
+                "full_soc": "Laadlimiet van het toestel (%)",
+                "min_discharge_w": "Minimaal ontlaadvermogen (W)"
+              },
+              "data_description": {
+                "capacity_kwh": "Optioneel. Gebruikt voor de reserve in kWh en om ruimte te laten voor de zon.",
+                "max_charge_w": "Optioneel. Lager dan het maximum van de vermogen-entiteit, om met minder te laden.",
+                "max_discharge_w": "Optioneel. Lager dan het maximum van de vermogen-entiteit: bijvoorbeeld 800 W op een gewoon stopcontact.",
+                "floor_soc": "De laadtoestand waaronder het toestel zelf nooit ontlaadt. Wat tussen die grens en de reserve ligt, is waar een piek uit kan putten.",
+                "full_soc": "De laadtoestand waarop het toestel stopt met laden.",
+                "min_discharge_w": "Voor een tekort hieronder, gemiddeld over een minuut, wordt niet ontladen; eenmaal bezig tot de helft ervan. Bij 0 wordt voor elk tekort ontladen."
+              }
+            },
+            "cost": {
+              "name": "Rendement en kosten",
+              "description": "Wat een opgeslagen kWh verliest en kost.",
+              "data": {
+                "efficiency": "Rendement heen en terug (%)",
+                "charge_energy_sensor": "Teller geladen energie",
+                "discharge_energy_sensor": "Teller ontladen energie",
+                "cycle_cost": "Kost per cyclus (per kWh)"
+              },
+              "data_description": {
+                "efficiency": "Wat er weer uitkomt van wat erin gaat. Met de prijzen uit de instellingen bepaalt het of opslaan en ontladen loont.",
+                "charge_energy_sensor": "Optioneel. De eigen levensduurteller van de batterij voor wat ze laadde (kWh). Samen met de ontlaadteller hieronder leert EMS er het rendement uit en gebruikt dat in plaats van het getal hierboven, zodra de batterij drie keer haar capaciteit geladen heeft. Wat ze in stand-by verliest, telt niet mee.",
+                "discharge_energy_sensor": "Optioneel. De eigen levensduurteller van de batterij voor wat ze ontlaadde (kWh).",
+                "cycle_cost": "De slijtage van de batterij per ontladen kWh, in de munt van je prijzen: aankoopprijs ÷ (capaciteit × aantal cycli). Bij 0 telt het niet mee."
+              }
+            }
           }
         },
         "preset": {
