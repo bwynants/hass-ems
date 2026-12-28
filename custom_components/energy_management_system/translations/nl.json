@@ -155,13 +155,13 @@
   "config_subentries": {
     "appliance": {
       "initiate_flow": {
-        "user": "Apparaat toevoegen",
-        "reconfigure": "Apparaat herconfigureren"
+        "user": "Toestel toevoegen",
+        "reconfigure": "Toestel herconfigureren"
       },
-      "entry_type": "Apparaat",
+      "entry_type": "Toestel",
       "step": {
         "user": {
-          "title": "Apparaat toevoegen",
+          "title": "Toestel toevoegen",
           "data": {
             "name": "Naam",
             "entity_id": "Aangestuurde schakelaar",
@@ -172,9 +172,9 @@
           },
           "data_description": {
             "priority": "Lagere nummers draaien eerst wanneer het overschot beperkt is.",
-            "fixed_amps": "Optioneel. Getalentiteit ('te gebruiken ampère') die de optimalisator instelt op basis van het beschikbare overschot; de eigen min/max worden de stroomlimieten van het apparaat. Laat leeg voor een aan/uit-toestel en vul dan 'Vaste stroom' in.",
+            "fixed_amps": "Optioneel. Getalentiteit ('te gebruiken ampère') die de optimalisator instelt op basis van het beschikbare overschot; de eigen min/max worden de stroomlimieten van het toestel. Laat leeg voor een aan/uit-toestel en vul dan 'Vaste stroom' in.",
             "fixed_current": "Voor een toestel dat enkel aan en uit kan: de stroom die het verbruikt. Wordt gebruikt wanneer er geen ampère-instelwaarde gekozen is; het toestel start dan pas wanneer zoveel beschikbaar is en wordt nooit teruggeregeld. Laat leeg voor een toestel met een instelwaarde-entiteit.",
-            "power_sensor": "Optionele sensor met het werkelijke vermogen van het apparaat (W); gebruikt voor de budgettering in plaats van een schatting."
+            "power_sensor": "Optionele sensor met het werkelijke vermogen van het toestel (W); gebruikt voor de budgettering in plaats van een schatting."
           },
           "sections": {
             "behaviour": {
@@ -182,7 +182,7 @@
               "description": "Wanneer het draait en hoe snel.",
               "data": {
                 "partial_min_excess_amps": "Minimaal overschot bij gedeeltelijk zon (A)",
-                "off_peak_full_by_day": "Daluren overdag: laden tot de pieklimiet",
+                "off_peak_full_by_day": "Daluren overdag: vol vermogen tot de pieklimiet",
                 "idle_off_at_peak": "Bij een piek ook uitschakelen als het niets verbruikt"
               },
               "data_description": {
@@ -191,9 +191,9 @@
                 "idle_off_at_peak": "Speelt alleen als de kwartierpiek in gevaar is. Aan: het toestel gaat dan ook uit als het niets verbruikt, zoals een laadpaal met een volle auto, zodat het tijdens de piek niet kan beginnen verbruiken. Uit: het blijft aan zolang het niets verbruikt, want uitschakelen levert niets op; begint het tijdens de piek toch te verbruiken, dan wordt het verlaagd en uitgeschakeld zoals elk ander toestel. Aan laten vereist een vermogenssensor."
               }
             },
-            "charger": {
-              "name": "Laadpaal en auto",
-              "description": "Voor een laadpaal: of er een auto aangesloten is, welke, en hoe vol ze is.",
+            "connection": {
+              "name": "Aansluiting en batterij",
+              "description": "Voor een toestel dat niet altijd aangesloten is, of dat zelf een batterij heeft, zoals een auto aan een laadpaal.",
               "data": {
                 "connected_sensor": "Verbonden-sensor",
                 "ev_soc_sensor": "Laadtoestand-sensor van de auto (SoC)",
@@ -201,10 +201,10 @@
                 "is_battery": "Dit toestel is een batterij"
               },
               "data_description": {
-                "connected_sensor": "Optionele binaire sensor; het apparaat wordt overgeslagen zolang die uit is.",
-                "ev_soc_sensor": "Optioneel. Sensor met de laadtoestand (%) van de auto aan deze lader. Zodra ingesteld is het apparaat een laadpaal: is de auto aangesloten (verbonden-sensor aan) en zit de laadtoestand onder de drempel 'Geforceerd laden onder', dan laadt hij van het net zoals in de modus Altijd aan (piekbeveiliging blijft gelden). Een onbekende/onbeschikbare SoC forceert nooit.",
-                "ev_car_sensor": "Optioneel, voor een lader die meerdere auto's bedient. Een entiteit waarvan de toestand de naam is van de aangesloten auto (een template-sensor of een input_select). EMS toont de naam bij de status van het apparaat en behandelt een andere naam als een andere auto: wat het over de vorige auto geleerd had (de vastgehouden laadtoestand, hoeveel hij onder zijn instelwaarde laadt) vervalt, ook als de lader tussendoor nooit \"niet verbonden\" meldde.",
-                "is_battery": "Zet aan voor een lader zonder laadtoestand-sensor van de auto, of voor een tweede thuisbatterij. De thuisbatterij ontlaadt er nooit voor. Een toestel met een laadtoestand-sensor van de auto telt al als batterij."
+                "connected_sensor": "Optionele binaire sensor die zegt of er iets aangesloten is, zoals een auto aan de laadpaal; het toestel wordt overgeslagen zolang die uit is.",
+                "ev_soc_sensor": "Optioneel. Sensor met de laadtoestand (%) van de auto aan deze lader. Zodra ingesteld is het toestel een laadpaal: is de auto aangesloten (verbonden-sensor aan) en zit de laadtoestand onder de drempel 'Geforceerd laden onder', dan laadt hij van het net zoals in de modus Altijd aan (piekbeveiliging blijft gelden). Een onbekende/onbeschikbare SoC forceert nooit.",
+                "ev_car_sensor": "Optioneel, voor een lader die meerdere auto's bedient. Een entiteit waarvan de toestand de naam is van de aangesloten auto (een template-sensor of een input_select). EMS toont de naam bij de status van het toestel en behandelt een andere naam als een andere auto: wat het over de vorige auto geleerd had (de vastgehouden laadtoestand, hoeveel hij onder zijn instelwaarde laadt) vervalt, ook als de lader tussendoor nooit \"niet verbonden\" meldde.",
+                "is_battery": "De thuisbatterij ontlaadt er dan niet voor, behalve bij eenmalig laden met de batterij. Zet aan voor een tweede thuisbatterij, of voor een lader zonder laadtoestand-sensor van de auto. Een toestel met een laadtoestand-sensor van de auto telt al als batterij."
               }
             },
             "timing": {
@@ -224,7 +224,7 @@
           }
         },
         "reconfigure_basic": {
-          "title": "Apparaat herconfigureren",
+          "title": "Toestel herconfigureren",
           "data": {
             "name": "Naam",
             "entity_id": "Aangestuurde schakelaar",
@@ -235,9 +235,9 @@
           },
           "data_description": {
             "priority": "Lagere nummers draaien eerst wanneer het overschot beperkt is.",
-            "fixed_amps": "Optioneel. Getalentiteit ('te gebruiken ampère') die de optimalisator instelt op basis van het beschikbare overschot; de eigen min/max worden de stroomlimieten van het apparaat. Laat leeg voor een aan/uit-toestel en vul dan 'Vaste stroom' in.",
+            "fixed_amps": "Optioneel. Getalentiteit ('te gebruiken ampère') die de optimalisator instelt op basis van het beschikbare overschot; de eigen min/max worden de stroomlimieten van het toestel. Laat leeg voor een aan/uit-toestel en vul dan 'Vaste stroom' in.",
             "fixed_current": "Voor een toestel dat enkel aan en uit kan: de stroom die het verbruikt. Wordt gebruikt wanneer er geen ampère-instelwaarde gekozen is; het toestel start dan pas wanneer zoveel beschikbaar is en wordt nooit teruggeregeld. Laat leeg voor een toestel met een instelwaarde-entiteit.",
-            "power_sensor": "Optionele sensor met het werkelijke vermogen van het apparaat (W); gebruikt voor de budgettering in plaats van een schatting."
+            "power_sensor": "Optionele sensor met het werkelijke vermogen van het toestel (W); gebruikt voor de budgettering in plaats van een schatting."
           },
           "sections": {
             "behaviour": {
@@ -245,7 +245,7 @@
               "description": "Wanneer het draait en hoe snel.",
               "data": {
                 "partial_min_excess_amps": "Minimaal overschot bij gedeeltelijk zon (A)",
-                "off_peak_full_by_day": "Daluren overdag: laden tot de pieklimiet",
+                "off_peak_full_by_day": "Daluren overdag: vol vermogen tot de pieklimiet",
                 "idle_off_at_peak": "Bij een piek ook uitschakelen als het niets verbruikt"
               },
               "data_description": {
@@ -254,9 +254,9 @@
                 "idle_off_at_peak": "Speelt alleen als de kwartierpiek in gevaar is. Aan: het toestel gaat dan ook uit als het niets verbruikt, zoals een laadpaal met een volle auto, zodat het tijdens de piek niet kan beginnen verbruiken. Uit: het blijft aan zolang het niets verbruikt, want uitschakelen levert niets op; begint het tijdens de piek toch te verbruiken, dan wordt het verlaagd en uitgeschakeld zoals elk ander toestel. Aan laten vereist een vermogenssensor."
               }
             },
-            "charger": {
-              "name": "Laadpaal en auto",
-              "description": "Voor een laadpaal: of er een auto aangesloten is, welke, en hoe vol ze is.",
+            "connection": {
+              "name": "Aansluiting en batterij",
+              "description": "Voor een toestel dat niet altijd aangesloten is, of dat zelf een batterij heeft, zoals een auto aan een laadpaal.",
               "data": {
                 "connected_sensor": "Verbonden-sensor",
                 "ev_soc_sensor": "Laadtoestand-sensor van de auto (SoC)",
@@ -264,10 +264,10 @@
                 "is_battery": "Dit toestel is een batterij"
               },
               "data_description": {
-                "connected_sensor": "Optionele binaire sensor; het apparaat wordt overgeslagen zolang die uit is.",
-                "ev_soc_sensor": "Optioneel. Sensor met de laadtoestand (%) van de auto aan deze lader. Zodra ingesteld is het apparaat een laadpaal: is de auto aangesloten (verbonden-sensor aan) en zit de laadtoestand onder de drempel 'Geforceerd laden onder', dan laadt hij van het net zoals in de modus Altijd aan (piekbeveiliging blijft gelden). Een onbekende/onbeschikbare SoC forceert nooit.",
-                "ev_car_sensor": "Optioneel, voor een lader die meerdere auto's bedient. Een entiteit waarvan de toestand de naam is van de aangesloten auto (een template-sensor of een input_select). EMS toont de naam bij de status van het apparaat en behandelt een andere naam als een andere auto: wat het over de vorige auto geleerd had (de vastgehouden laadtoestand, hoeveel hij onder zijn instelwaarde laadt) vervalt, ook als de lader tussendoor nooit \"niet verbonden\" meldde.",
-                "is_battery": "Zet aan voor een lader zonder laadtoestand-sensor van de auto, of voor een tweede thuisbatterij. De thuisbatterij ontlaadt er nooit voor. Een toestel met een laadtoestand-sensor van de auto telt al als batterij."
+                "connected_sensor": "Optionele binaire sensor die zegt of er iets aangesloten is, zoals een auto aan de laadpaal; het toestel wordt overgeslagen zolang die uit is.",
+                "ev_soc_sensor": "Optioneel. Sensor met de laadtoestand (%) van de auto aan deze lader. Zodra ingesteld is het toestel een laadpaal: is de auto aangesloten (verbonden-sensor aan) en zit de laadtoestand onder de drempel 'Geforceerd laden onder', dan laadt hij van het net zoals in de modus Altijd aan (piekbeveiliging blijft gelden). Een onbekende/onbeschikbare SoC forceert nooit.",
+                "ev_car_sensor": "Optioneel, voor een lader die meerdere auto's bedient. Een entiteit waarvan de toestand de naam is van de aangesloten auto (een template-sensor of een input_select). EMS toont de naam bij de status van het toestel en behandelt een andere naam als een andere auto: wat het over de vorige auto geleerd had (de vastgehouden laadtoestand, hoeveel hij onder zijn instelwaarde laadt) vervalt, ook als de lader tussendoor nooit \"niet verbonden\" meldde.",
+                "is_battery": "De thuisbatterij ontlaadt er dan niet voor, behalve bij eenmalig laden met de batterij. Zet aan voor een tweede thuisbatterij, of voor een lader zonder laadtoestand-sensor van de auto. Een toestel met een laadtoestand-sensor van de auto telt al als batterij."
               }
             },
             "timing": {
@@ -287,19 +287,19 @@
           }
         },
         "remove": {
-          "title": "Apparaat verwijderen",
+          "title": "Toestel verwijderen",
           "description": "{name} verwijderen?"
         }
       },
       "error": {
-        "duplicate_name": "Er bestaat al een apparaat met deze naam.",
+        "duplicate_name": "Er bestaat al een toestel met deze naam.",
         "setpoint_or_current": "Kies een entiteit voor de ampère-instelwaarde, of vul de vaste stroom in die het toestel verbruikt."
       },
       "abort": {
-        "reconfigure_successful": "Apparaat bijgewerkt.",
+        "reconfigure_successful": "Toestel bijgewerkt.",
         "reconfigure_not_supported": "Herconfiguratie wordt niet ondersteund.",
-        "subentry_removed": "Apparaat verwijderd.",
-        "remove_failed": "Kon het apparaat niet verwijderen."
+        "subentry_removed": "Toestel verwijderd.",
+        "remove_failed": "Kon het toestel niet verwijderen."
       }
     },
     "battery": {

@@ -74,7 +74,7 @@ After setup, open the EMS **Options** to add appliances one at a time. What ever
 | `off_peak_full_by_day` | ❌ | For the `off_peak` mode: charge up to the peak limit in the cheap hours by day too, not only after sundown (default: off). See [Runtime modes](modes.md#off-peak-by-day) |
 | `idle_off_at_peak` | ❌ | When the quarter-hour peak is in danger, switch the appliance off also while it draws nothing (default: on). Off leaves it on until it draws; that needs a `power_sensor`. See [Peak protection](peak-protection.md#an-appliance-that-draws-nothing) |
 
-**Charger and car**
+**Connection and battery**
 
 | Field | Required | Description |
 |---|---|---|

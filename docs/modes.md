@@ -25,7 +25,7 @@ Each appliance gets a **Select** entity to change its mode from the HA UI. Modes
 
 ## Off-peak by day
 
-In the cheap hours an `off_peak` appliance always runs. How fast depends on the sun and on one setting of the appliance, *Off-peak by day: charge up to the peak limit* (`off_peak_full_by_day`):
+In the cheap hours an `off_peak` appliance always runs. How fast depends on the sun and on one setting of the appliance, *Off-peak by day: full rate up to the peak limit* (`off_peak_full_by_day`):
 
 | | After sundown (solar at most 100 W) | With sun, as in the weekend |
 |---|---|---|

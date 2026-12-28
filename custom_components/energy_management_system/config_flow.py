@@ -301,7 +301,7 @@ _APPLIANCE_SECTIONS = {
     "behaviour": (
         CONF_PARTIAL_MIN_EXCESS_AMPS, CONF_OFF_PEAK_FULL_BY_DAY, CONF_IDLE_OFF_AT_PEAK,
     ),
-    "charger": (
+    "connection": (
         CONF_CONNECTED_SENSOR, CONF_EV_SOC_SENSOR, CONF_EV_CAR_SENSOR, CONF_IS_BATTERY,
     ),
     "timing": (
