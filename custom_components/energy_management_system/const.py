@@ -63,6 +63,9 @@ CONF_PEAK_TARIFF_SENSOR = "peak_tariff_sensor"
 # load about a public holiday or a day's leave, which the habits cannot know.
 CONF_WORKDAY_SENSOR = "workday_sensor"
 CONF_VOLTAGE = "voltage"
+# What the grid connection may carry (kW), in total and at any moment.
+# Optional: without it nothing but the quarter-hour limits bounds the import.
+CONF_CONNECTION_LIMIT_KW = "connection_limit_kw"
 
 # Electricity prices (€/kWh), used by the off_peak-mode breakeven decision.
 CONF_COST_PEAK = "cost_peak"
@@ -114,6 +117,9 @@ CONF_FIXED_CURRENT = "fixed_current"
 CONF_FIXED_AMPS_HYSTERESIS_SECONDS = "fixed_amps_hysteresis_seconds"
 CONF_POWER_SENSOR = "power_sensor"
 CONF_PARTIAL_MIN_EXCESS_AMPS = "partial_min_excess_amps"
+# In `off_peak` mode, charge up to the peak limit in the cheap hours by day
+# too, not only after sundown.
+CONF_OFF_PEAK_FULL_BY_DAY = "off_peak_full_by_day"
 CONF_CONNECTED_SENSOR = "connected_sensor"
 # EV charger: the car's state-of-charge sensor (%). Its presence is what makes
 # an appliance an EV charger. Deliberately NOT the battery-era

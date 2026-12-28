@@ -37,6 +37,17 @@ The thresholds are entered as plain numbers in the options; no helper entities a
 
 The quarter is the meter's, not the clock of Home Assistant: EMS learns how far the meter runs behind and counts on that. See [Peak protection in depth](advanced/peak-protection.md#the-quarter-is-the-meters).
 
+## The connection's own limit
+
+The limits above are about the average of a quarter. In a quarter that started quietly the draw of the moment may go well past them. On a small connection set *Maximum power of the connection* (`connection_limit_kw`) as well: a ceiling on what the house imports at any moment.
+
+- **What it does.** No managed appliance is started, raised or kept on past it, whatever the quarter has room for. The setpoint is lowered first; an appliance that does not fit at its minimum is switched off after about 30 s. Charging the home battery from the grid stays under it too.
+- **It works without the quarter-hour sensors.** It only limits then: `forced` still runs at `min_amps`.
+- **It does not replace the fuse.** EMS answers within 10 to 30 seconds, so set it a little under what the connection can carry. What EMS does not manage it cannot lower.
+- **It counts the total.** One phase can be overloaded while the total is under the limit.
+- **A discharging home battery is not counted on.** The limit is judged as if the battery were idle, except during a boost.
+- **The status is the same** as for the peak: *held down by the peak limit*, *shed for the peak*.
+
 ## What happens as a quarter fills up
 
 In this order:

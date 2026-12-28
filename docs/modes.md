@@ -23,6 +23,18 @@ Each appliance gets a **Select** entity to change its mode from the HA UI. Modes
 | `off_peak` | Runs freely during the **cheapest** tariff period. That is normally the off-peak window; but with dynamic tariffs, when the peak price drops **below** the off-peak price the peak window becomes the cheap one and it runs freely there too. Otherwise (peak hours, peak dearer) it uses a breakeven calculation against export/peak tariff rates. During off-peak hours **at sundown** (solar ≤ `SUNDOWN_SOLAR_W`) it scales up on cheap grid like `forced` — additive budget up to the peak limit — instead of running at `min_amps`. (Eligibility only — the quarter-hour demand cap still applies.) |
 | `unmanaged` | EMS ignores the appliance entirely: it neither switches it on/off nor adjusts its amps, and its draw is treated as base load. This is how an appliance is taken out of EMS's hands |
 
+## Off-peak by day
+
+In the cheap hours an `off_peak` appliance always runs. How fast depends on the sun and on one setting of the appliance, *Off-peak by day: charge up to the peak limit* (`off_peak_full_by_day`):
+
+| | After sundown (solar at most 100 W) | With sun, as in the weekend |
+|---|---|---|
+| **Off** (default) | Up to the peak limit | At `min_amps`, more only on solar surplus |
+| **On** | Up to the peak limit | Up to the peak limit, the solar surplus on top |
+
+- **It needs the quarter-hour sensors.** Without them there is no limit to scale up to, and the setting does nothing.
+- **It changes the cheap hours only.** In the dear hours the breakeven decides as before.
+
 ## A single tariff
 
 A contract with one price around the clock has no cheap period, so there is nothing for `off_peak` to wait for. EMS takes the contract to be single-tariff when no `peak_tariff_sensor` is configured.

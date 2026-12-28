@@ -2853,3 +2853,122 @@ def test_a_full_car_is_not_reported_as_held_down_by_the_peak_limit():
     assert reason(0.0, 14.0) == reason(0.0, 60.0) == "off_peak_tariff"
     # A car that charges is held down by the limit, as before.
     assert reason(10.0, 14.0) == "peak_limited"
+
+
+# ---- off_peak by day: up to the peak limit (a setting) ----------------------
+
+def _off_peak_charger(**kw):
+    return _app(mode=MODE_OFF_PEAK, has_fixed_amps=True, fixed_amps_value=6.0, **kw)
+
+
+def test_off_peak_by_day_scales_up_when_set():
+    app = _off_peak_charger(off_peak_full_by_day=True)
+    res = optimize([app], {}, excess_amps=2.0, peak_amps=10.0,
+                   energy=_energy(off_peak=True, solar_w=1450.0), now=T0)
+    # The sun comes on top of the grid room: 2 + 10, a step down (0.5 A).
+    assert res.fixed_amps_commands[0].value == 11.5
+
+
+def test_off_peak_by_day_changes_nothing_in_the_dear_hours_or_without_a_limit():
+    dear = _energy(off_peak=False, solar_w=1450.0)
+    app = _off_peak_charger(off_peak_full_by_day=True)
+    assert optimize([app], {}, excess_amps=0.0, peak_amps=20.0,
+                    energy=dear, now=T0).active == []
+    res = optimize([app], {}, excess_amps=0.0, peak_amps=None,
+                   energy=_energy(off_peak=True, solar_w=1450.0), now=T0)
+    assert res.fixed_amps_commands[0].value == 6.0
+
+
+# ---- the connection's own limit ---------------------------------------------
+
+def _charging(amps, **kw):
+    state = ApplianceState(is_on=True, last_change=T0 - timedelta(hours=1),
+                           last_fixed_amps=amps,
+                           last_fixed_amps_change=T0 - timedelta(hours=1))
+    app = _app(**{**dict(mode=MODE_FORCED, max_amps=32, has_fixed_amps=True,
+                         fixed_amps_value=amps, entity_on=True, measured_amps=amps,
+                         has_power_sensor=True, fixed_amps_step=0.1), **kw})
+    return app, {"a": state}
+
+
+def _run_charger(house, seconds, limit, peak=16.0, room=60.0, start=16.0, **kw):
+    """A charger that draws its setpoint, beside a house of ``house(t)`` amps,
+    in a quarter with ``room`` amps left. Yields ``(t, import, on)``."""
+    app, states = _charging(start, **kw)
+    projections = {} if peak is None else dict(
+        proj_amps=room, aim_amps=room, high_proj_amps=room)
+    begin = T0 + timedelta(seconds=300)
+    for t in range(0, seconds, 10):
+        yield t, house(t) + (app.measured_amps or 0.0), states["a"].is_on
+        record_excess([app], states, -house(t))
+        res = optimize([app], states, excess_amps=-house(t), peak_amps=peak,
+                       energy=_energy(), now=begin + timedelta(seconds=t),
+                       limit_amps=limit, **projections)
+        on = res.active == ["a"]
+        app.entity_on = on
+        app.fixed_amps_value = states["a"].last_fixed_amps
+        app.measured_amps = (app.fixed_amps_value or app.min_amps) if on else 0.0
+
+
+def test_a_quiet_quarter_does_not_take_the_house_over_the_connection_limit():
+    free = [a for _, a, _ in _run_charger(lambda t: 2.0, 400, None)]
+    held = [a for _, a, _ in _run_charger(lambda t: 2.0, 400, 25.0)]
+    assert max(free) > 30.0
+    assert 24.0 < max(held) <= 25.0
+
+
+def test_a_load_over_the_connection_limit_is_answered_at_once():
+    # A 10 A load comes on: the quarter has room to wait, the fuse has not.
+    seen = list(_run_charger(lambda t: 2.0 if t < 300 else 12.0, 500, 25.0))
+    assert max(a for t, a, _ in seen if t < 300) <= 25.0
+    assert max(a for t, a, _ in seen if t >= 320) <= 25.0
+    assert all(on for *_, on in seen)
+
+
+def test_an_appliance_that_does_not_fit_the_connection_is_shed():
+    seen = list(_run_charger(lambda t: 2.0 if t < 100 else 22.0, 300, 25.0))
+    assert seen[-1][2] is False
+    assert all(a <= 25.0 for t, a, _ in seen if t >= 160)
+
+
+def test_a_plug_is_not_kept_or_started_over_the_connection_limit():
+    seen = list(_run_charger(lambda t: 18.0, 100, 25.0, start=9.0, min_amps=9, max_amps=9,
+                             has_fixed_amps=False))
+    assert seen[0][2] and not seen[-1][2]
+    plug = _app(mode=MODE_FORCED, min_amps=9, max_amps=9)
+    for limit, active in ((25.0, []), (30.0, ["a"])):
+        assert optimize([plug], {}, excess_amps=-18.0, peak_amps=40.0,
+                        energy=_energy(), now=T0, limit_amps=limit).active == active
+
+
+def test_the_connection_limit_works_without_the_demand_sensors():
+    app = _app(mode=MODE_FORCED, has_fixed_amps=True, fixed_amps_value=6.0)
+    res = optimize([app], {}, excess_amps=0.0, peak_amps=None,
+                   energy=_energy(), now=T0, limit_amps=25.0)
+    # It opens no grid budget: still the minimum.
+    assert res.fixed_amps_commands[0].value == 6.0
+    assert optimize([app], {}, excess_amps=-20.0, peak_amps=None,
+                    energy=_energy(), now=T0, limit_amps=25.0).active == []
+    seen = list(_run_charger(lambda t: 20.0, 100, 25.0, peak=None, start=6.0))
+    assert seen[-1][2] is False
+
+
+def test_two_chargers_share_the_connection_limit():
+    a, states = _charging(16.0)
+    b, other = _charging(16.0, name="b", priority=200)
+    states["b"] = other["a"]
+    seen = []
+    for t in range(0, 500, 10):
+        seen.append(2.0 + a.measured_amps + b.measured_amps)
+        record_excess([a, b], states, -2.0)
+        optimize([a, b], states, excess_amps=-2.0, peak_amps=40.0, energy=_energy(),
+                 now=T0 + timedelta(seconds=300 + t), proj_amps=60.0, aim_amps=60.0,
+                 high_proj_amps=60.0, limit_amps=25.0)
+        for app in (a, b):
+            app.fixed_amps_value = app.measured_amps = states[app.uid].last_fixed_amps
+    assert seen[0] == 34.0
+    # A raise of the first counts from the cycle after it, when the second
+    # makes way: never more than one step over, and not for long.
+    assert max(seen[1:]) <= 25.0 + FIXED_AMPS_MAX_STEP_UP
+    assert max(seen[6:]) <= 25.0
+    assert min(seen[6:]) > 24.0

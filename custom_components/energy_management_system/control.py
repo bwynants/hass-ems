@@ -15,7 +15,7 @@ from homeassistant.core import split_entity_id
 from .const import (
     CONF_GRID_EXPORT, CONF_SOLAR_PRODUCTION,
     CONF_PEAK_TARIFF_SENSOR, CONF_NAME, CONF_ENTITY_ID, CONF_PRIORITY,
-    CONF_MIN_AMPS, CONF_MAX_AMPS, CONF_FIXED_AMPS, CONF_FIXED_CURRENT, CONF_FIXED_AMPS_HYSTERESIS_SECONDS,
+    CONF_OFF_PEAK_FULL_BY_DAY, CONF_MIN_AMPS, CONF_MAX_AMPS, CONF_FIXED_AMPS, CONF_FIXED_CURRENT, CONF_FIXED_AMPS_HYSTERESIS_SECONDS,
     CONF_POWER_SENSOR, CONF_PARTIAL_MIN_EXCESS_AMPS, CONF_CONNECTED_SENSOR,
     CONF_HYSTERESIS_ON_OFF_SECONDS, CONF_AVERAGING_WINDOW,
     CONF_EV_SOC_SENSOR, CONF_EV_CAR_SENSOR, CONF_FORCE_CHARGE_BELOW_SOC, DEFAULT_FORCE_CHARGE_BELOW_SOC,
@@ -257,6 +257,7 @@ def build_appliance_inputs(hass, appliances, coordinator, voltage: float):
                 soc=soc,
                 car=car,
                 force_charge_below_soc=_resolve_force_charge_below_soc(coordinator, app),
+                off_peak_full_by_day=bool(app.get(CONF_OFF_PEAK_FULL_BY_DAY, False)),
             )
         )
         raw_by_uid[uid] = app

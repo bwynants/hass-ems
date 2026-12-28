@@ -495,19 +495,24 @@ def _should_run(
     return condition_met
 
 
+def _off_peak_on_grid(app: ApplianceInput, energy: EnergyInput) -> bool:
+    """Whether ``off_peak`` mode charges up to the peak limit this cycle: on
+    the cheap tariff, after sundown or (a setting) by day as well."""
+    return energy.off_peak and (
+        app.off_peak_full_by_day or energy.solar_w <= SUNDOWN_SOLAR_W
+    )
+
+
 def _on_grid_power(app: ApplianceInput, energy: EnergyInput) -> bool:
     """Whether the appliance's mode runs it on grid power up to the peak
     limit this cycle: ``forced`` (the car-SoC override and a one-off charge
     included), or
-    ``off_peak`` on the cheap tariff after sundown."""
+    ``off_peak`` on the cheap tariff (see ``_off_peak_on_grid``)."""
     if app.mode == MODE_UNMANAGED:
         return False
     if effective_mode(app) == MODE_FORCED:
         return True
-    return (
-        app.mode == MODE_OFF_PEAK and energy.off_peak
-        and energy.solar_w <= SUNDOWN_SOLAR_W
-    )
+    return app.mode == MODE_OFF_PEAK and _off_peak_on_grid(app, energy)
 
 
 def optimize(
@@ -525,6 +530,7 @@ def optimize(
     quarter_offset: float = 0.0,
     claim_priority: int | None = None,
     claim_amps: float = 0.0,
+    limit_amps: float | None = None,
 ) -> OptimizeResult:
     """Allocate the surplus across appliances in priority order.
 
@@ -582,6 +588,12 @@ def optimize(
     ahead of it do not. A claim that comes before every appliance is simply
     taken off ``excess_amps`` by the caller.
 
+    ``limit_amps`` is what the connection itself may carry (the main fuse),
+    a ceiling on the draw of this moment and not on the quarter: whatever
+    the quarter has room for, no appliance is started, ramped up or kept on
+    past it. It holds without the demand feature too; it is then the only
+    ceiling, and opens no grid budget that would not be there without it.
+
     ``measurement_lost`` (the grid sensor has been unavailable for a while)
     replaces all of that: the budget is not to be trusted, so nothing is
     decided on it. See ``_hold_at_min``.
@@ -591,7 +603,7 @@ def optimize(
     return _Cycle(
         appliances, states, excess_amps, peak_amps, energy, now, hold_ramp,
         proj_amps, aim_amps, high_proj_amps, quarter_offset,
-        claim_priority, claim_amps,
+        claim_priority, claim_amps, limit_amps,
     ).run()
 
 
@@ -641,7 +653,7 @@ class _Cycle:
     def __init__(
         self, appliances, states, excess_amps, peak_amps, energy, now, hold_ramp,
         proj_amps, aim_amps, high_proj_amps, quarter_offset,
-        claim_priority=None, claim_amps=0.0,
+        claim_priority=None, claim_amps=0.0, limit_amps=None,
     ) -> None:
         # A consumer in the priority order that is not an appliance (the
         # home battery): taken off the budget when its place is reached.
@@ -674,8 +686,15 @@ class _Cycle:
         )
         if self.stale_ceilings:
             proj_amps = aim_amps = high_proj_amps = None
+        # Whether the demand feature gives a ceiling. Only then is there a
+        # grid budget to scale a setpoint into; the connection limit alone
+        # bounds, and offers nothing.
+        self.quarter_limits = peak_amps is not None
+        if peak_amps is not None and limit_amps is not None:
+            peak_amps = min(peak_amps, limit_amps)
         self.ceilings = _Ceilings(
-            peak_amps, proj_amps, aim_amps, high_proj_amps, hold_ramp, self.seconds_left
+            peak_amps, proj_amps, aim_amps, high_proj_amps, hold_ramp, self.seconds_left,
+            limit_amps,
         )
         # The quarter the shed lockout is keyed on; only meaningful with the
         # demand feature (an instantaneous ceiling) on.
@@ -820,11 +839,9 @@ class _Cycle:
         # An `off_peak` appliance behaves like forced too, but only during
         # off-peak hours at sundown (no solar to follow): cheap night grid should
         # charge it at full rate up to the peak limit, not dribble at min_amps.
-        off_peak_night = (
-            p.mode == MODE_OFF_PEAK and self.energy.off_peak
-            and self.energy.solar_w <= SUNDOWN_SOLAR_W
-        )
-        p.forced_additive = (p.mode == MODE_FORCED or off_peak_night) and c.peak is not None
+        # With `off_peak_full_by_day` it does so by day as well.
+        off_peak_grid = p.mode == MODE_OFF_PEAK and _off_peak_on_grid(app, self.energy)
+        p.forced_additive = (p.mode == MODE_FORCED or off_peak_grid) and self.quarter_limits
         p.solar_avail = max(self.remaining, 0.0)
         if p.forced_additive:
             # Solar is used freely; the grid portion is bounded by the
@@ -1274,6 +1291,16 @@ class _Cycle:
                         # the window like any move after the sun.
                         scaled = max(scaled, cap)
 
+        if c.limit is not None and app.has_fixed_amps:
+            # The connection limit is about this moment: it is not planned,
+            # averaged over the quarter or weighed against a write.
+            cap = max(self.remaining - p.reserve + c.limit, float(min_a))
+            if cap > min_a:
+                cap += p.gap
+            if scaled > cap:
+                scaled = cap
+                p.peak_cut = True
+
         # Grid reading frozen (stale source): never let a running appliance's
         # setpoint climb. The surplus add-back would otherwise feed a runaway
         # (add-back = setpoint → higher budget → higher setpoint → …) when the
@@ -1470,7 +1497,8 @@ class _Ceilings:
     judged on (``select``). All are None when they do not apply.
     """
 
-    def __init__(self, peak_amps, proj_amps, aim_amps, high_proj_amps, hold_ramp, seconds_left):
+    def __init__(self, peak_amps, proj_amps, aim_amps, high_proj_amps, hold_ramp, seconds_left,
+                 limit_amps=None):
         # Two ceilings, the effective one being the lower. The instantaneous one
         # is the High limit itself; the projected one aims the quarter at the
         # shed limit (High − the shed margin), which is the only safety: in a
@@ -1484,7 +1512,10 @@ class _Ceilings:
         # allocated. That minimum is what an appliance may START or RAMP UP
         # against; whether a running one may STAY on is judged on the projection
         # alone (`keep_ceiling`).
-        self.peak = peak_amps
+        # The connection's own limit bounds every one of them. Without the
+        # demand feature it is the instantaneous ceiling, and the only one.
+        self.limit = limit_amps
+        self.peak = peak_amps if peak_amps is not None else limit_amps
         self.shed = proj_amps if peak_amps is not None else None
         # The same two for an appliance with a setpoint: the projection to the
         # High limit (what it is kept on against) and to the aim limit (what its
@@ -1532,6 +1563,8 @@ class _Ceilings:
 
     def draw(self, grid_used: float) -> None:
         """Take an appliance's grid draw off every ceiling."""
+        if self.limit is not None:
+            self.limit -= grid_used
         if self.peak is not None:
             self.peak -= grid_used
             if self.shed is not None:
@@ -1563,9 +1596,8 @@ class _Ceilings:
         """
         if self.proj is None or self.hold_ramp:
             return None
-        if self.proj <= self.peak:
-            return None
-        return self.proj
+        keep = self.proj if self.limit is None else min(self.proj, self.limit)
+        return keep if keep > self.peak else None
 
     def ramp_ceiling(self) -> float:
         """Grid headroom a RUNNING appliance's setpoint is scaled against.
@@ -1588,14 +1620,19 @@ class _Ceilings:
 
         Without an aim ceiling (none configured, or an appliance judged on
         the shed limit) the projection in force stands in for it, and the
-        High limit in the first minute.
+        High limit in the first minute. Never past the connection limit.
         """
         aim = self.aim if self.throttlable and self.aim is not None else self.proj
         if aim is None:
             return self.peak
         if self.hold_ramp or aim <= self.peak:
             return min(aim, self.peak)
-        return self.peak + (aim - self.peak) * self.spread
+        ramp = self.peak + (aim - self.peak) * self.spread
+        return ramp if self.limit is None else min(ramp, self.limit)
+
+    def _over_limit(self, draw: float, base: float) -> bool:
+        """Whether ``draw`` on top of ``base`` is over the connection limit now."""
+        return self.limit is not None and draw > base + self.limit
 
     def cut_can_wait(self, draw: float, floor: float, base: float) -> bool:
         """Whether a running appliance's setpoint may be planned, not chased.
@@ -1615,7 +1652,10 @@ class _Ceilings:
         off: so that must still fit after the guard period.
 
         In the first minute the High limit stands in for the projection.
+        Never while the connection limit is passed: that cannot be made up.
         """
+        if self._over_limit(draw, base):
+            return False
         ceiling = self.proj if self.proj is not None else self.peak
         room = base + ceiling
         run_on = draw * self.guard_seconds / self.seconds_left
@@ -1644,9 +1684,10 @@ class _Ceilings:
         In the first minute there is no projection; the High limit stands in
         for it (the quarter has barely started, so the two are within the shed
         margin of each other and the error is that margin over one minute).
-        Off while the grid reading is stale, like the keep ceiling.
+        Off while the grid reading is stale, like the keep ceiling, and
+        while the connection limit is passed.
         """
-        if self.hold_ramp:
+        if self.hold_ramp or self._over_limit(draw, base):
             return False
         ceiling = self.proj if self.proj is not None else self.peak
         return draw * self.guard_seconds / self.seconds_left <= base + ceiling

@@ -19,6 +19,7 @@
 | `peak_tariff_sensor` | ❌ | Binary sensor — `on` during **peak**-tariff hours (off ⇒ off-peak). Leave it unset on a single tariff: the `off_peak` mode is then not offered, see [A single tariff](modes.md#a-single-tariff). An unavailable sensor keeps its last value for 15 minutes, then counts as peak. A change of period is acted on once it has been read for 30 seconds, so a sensor that flips for a moment during a restart or reload does not switch a night charge off |
 | `workday_sensor` | ❌ | Binary sensor of Home Assistant's Workday integration — `on` on a working day. Tells the learned house load about public holidays and days off. Without it nothing changes |
 | `voltage` | ❌ | Grid voltage in Volts (default: `230`) |
+| `connection_limit_kw` | ❌ | What the grid connection may draw at any moment, kW, all phases together (default: empty, no limit). See [The connection's own limit](peak-protection.md#the-connections-own-limit) |
 | `demand_power_current_peak_sensor` | ❌ | Sensor with the running average power over the current 15-min quarter (kW/W). Enables the quarterly-demand feature |
 | `demand_power_consumed_sensor` | ❌ | Current power-consumption sensor, used to project demand to the quarter's end |
 | `demand_month_max_sensor` | ❌ | Sensor with the highest quarter-hour demand recorded this month |
@@ -48,6 +49,7 @@ After setup, open the EMS **Options** to add appliances one at a time.
 | `fixed_amps_hysteresis_seconds` | ❌ | Minimum seconds the `fixed_amps` setpoint is held before it may change to another value, preventing it from switching too often (default: `120`) |
 | `power_sensor` | ❌ | Sensor (W) reporting the appliance's real power draw; when set, the optimizer deducts measured consumption from the budget instead of estimating. Falls back to `fixed_amps` setpoint, then `min_amps` |
 | `partial_min_excess_amps` | ❌ | Minimum averaged excess **amps** required in `partial_solar` mode (default: `4.0`). Compared directly against the averaged surplus current; `0` disables the threshold |
+| `off_peak_full_by_day` | ❌ | For the `off_peak` mode: charge up to the peak limit in the cheap hours by day too, not only after sundown (default: off). See [Runtime modes](modes.md#off-peak-by-day) |
 | `connected_sensor` | ❌ | Binary sensor — `off` means appliance is disconnected and will be skipped |
 | `hysteresis_seconds` | ❌ | Seconds to hold state before allowing next change (default: `120`) |
 | `averaging_window_seconds` | ❌ | Rolling window in seconds for excess power averaging (default: `180`) |

@@ -27,7 +27,7 @@ from .const import (
     GRID_LOST_SECONDS, TARIFF_HOLD_SECONDS, COMMAND_VERIFY_SECONDS,
     DEMAND_QUARTER_SECONDS,
     CONF_RUNTIME_MODE, CONF_RUNTIME_MODES, DEFAULT_MODE, MODE_OFF_PEAK,
-    CONF_EV_SOC_SENSOR, CONF_CHARGE_ONCE_SOC, CONF_CHARGE_ONCE_HOURS,
+    CONF_CONNECTION_LIMIT_KW, CONF_EV_SOC_SENSOR, CONF_CHARGE_ONCE_SOC, CONF_CHARGE_ONCE_HOURS,
     get_battery, CONF_IS_BATTERY, CONF_BATTERY_SOC_SENSOR,
     CONF_BATTERY_CHARGE_POWER_SENSOR, CONF_BATTERY_DISCHARGE_POWER_SENSOR,
     CONF_BATTERY_POWER_ENTITY, CONF_BATTERY_CAPACITY_KWH, CONF_BATTERY_ROOM_FOR_SUN,
@@ -992,6 +992,9 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
                 aim -= hidden
         return {
             "peak": peak, "proj": proj, "aim": aim, "high_proj": high_proj,
+            "limit": ems_core.kw_to_amps(
+                _parse_number(self.entry.data.get(CONF_CONNECTION_LIMIT_KW)), voltage
+            ),
             "quarter_offset": quarter_offset, "quarter": quarter,
             "seconds_left": seconds_left, "current": current,
         }
@@ -1211,6 +1214,10 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         if ceil["peak"] is not None:
             steer = ceil["aim"] if ceil["aim"] is not None else ceil["proj"]
             ceiling = (ceil["peak"] if steer is None else min(ceil["peak"], steer)) * voltage
+        if ceil["limit"] is not None:
+            # What the connection may carry bounds a charge from the grid too.
+            limit_w = ceil["limit"] * voltage
+            ceiling = limit_w if ceiling is None else min(ceiling, limit_w)
         # On what the battery is counted to give (``battery.readings``: the
         # setpoint while it follows it or has just been written), not on the
         # bare measurement. That lags a write by up to a cycle: the meter
@@ -1892,6 +1899,7 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
                 aim_amps=aim_amps, high_proj_amps=high_proj_amps,
                 measurement_lost=measurement_lost, quarter_offset=quarter_offset,
                 claim_priority=claim_priority, claim_amps=claim_amps,
+                limit_amps=ceil["limit"],
             )
             if self.cycle_recorder is not None else None
         )
@@ -1901,6 +1909,7 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             aim_amps=aim_amps, high_proj_amps=high_proj_amps,
             measurement_lost=measurement_lost, quarter_offset=quarter_offset,
             claim_priority=claim_priority, claim_amps=claim_amps,
+            limit_amps=ceil["limit"],
         )
         if snapshot is not None:
             self.cycle_recorder.write(replay.with_battery(

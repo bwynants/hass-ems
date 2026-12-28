@@ -47,7 +47,8 @@ PEAK_GATE_SHED_CYCLES = 3
 # Solar production (W) at or below which it is treated as "sundown" (no solar to
 # follow). An off_peak-mode appliance, during off-peak hours at sundown, then
 # scales up on cheap grid like a forced appliance (additive budget, up to the
-# peak limit) instead of dribbling at min_amps.
+# peak limit) instead of dribbling at min_amps. With the appliance's
+# ``off_peak_full_by_day`` it does so by day as well.
 SUNDOWN_SOLAR_W = 100.0
 
 # EV charger: below this car SoC (%) a plugged-in car is charged as if the
@@ -307,7 +308,7 @@ SETPOINT_UP_AVERAGING_SECONDS = 30
 # end of the quarter. Past the High limit it is therefore spread over at
 # least this many seconds: with less than that left, the leftover is counted
 # as if this much time remained. The appliance's own maximum is the other
-# bound; the connection's own limit (the main fuse) is not known here.
+# bound, and the connection's limit where one is configured.
 PEAK_BUDGET_MIN_HORIZON_SECONDS = 180
 # Where a running appliance WITH A SETPOINT steers the quarter: this many kW
 # under the High limit (the aim limit). Such an appliance is its own reserve

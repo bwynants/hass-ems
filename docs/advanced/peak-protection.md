@@ -77,7 +77,7 @@ When the charger is on but the car draws less than 0.5 A, the setpoint is not ra
 
 Priority decides who gets what is left, not who runs.
 
-- Every appliance that runs on grid power (`forced`, a force-charged car, `off_peak` at night) has its **minimum set aside**, plus 0.5 A (`RESERVE_MARGIN_AMPS`), before any setpoint is raised. A charger first in priority leaves a second one its minimum and takes the rest.
+- Every appliance that runs on grid power (`forced`, a force-charged car, `off_peak` at night or with `off_peak_full_by_day`) has its **minimum set aside**, plus 0.5 A (`RESERVE_MARGIN_AMPS`), before any setpoint is raised. A charger first in priority leaves a second one its minimum and takes the rest.
 - An appliance that is **off** gets that only when its minimum still fits beside the minimums of the appliances ahead of it. Those lower their setpoint first; it starts once the room is really there.
 - When the minimums do **not** fit, the appliance last in priority goes first: it is throttled to its minimum and then shed. An appliance is not shed while one after it in priority is still on.
 - A short burst sheds neither: the appliances wait it out together, as a single one does.
@@ -129,14 +129,14 @@ A shed costs the rest of the quarter because of the lockout, and a load peak is 
 
 - **Bounded steps.** An upward setpoint write is at most 2 A (`FIXED_AMPS_MAX_STEP_UP`). Downward writes are never limited.
 - **Hold after a cut.** After a cut made for the grid ceiling, in any mode, there is no upward write for 60 s (`PEAK_CUT_HOLD_SECONDS`): the load that pushed the setpoint down is usually still there.
-- **Faster on grid power.** In `forced` mode, and in `off_peak` at night, the setpoint steps up every 30 s (`FIXED_AMPS_RAMP_UP_SECONDS`) instead of once per write window, so 6 → 16 A takes minutes rather than most of a quarter. The hold after a cut stays the brake.
+- **Faster on grid power.** In `forced` mode, and in `off_peak` at night (or in all cheap hours with `off_peak_full_by_day`), the setpoint steps up every 30 s (`FIXED_AMPS_RAMP_UP_SECONDS`) instead of once per write window, so 6 → 16 A takes minutes rather than most of a quarter. The hold after a cut stays the brake.
 - **Up on the average, down on the moment.** A setpoint goes up on the lower of the current budget and its 30 s average (`SETPOINT_UP_AVERAGING_SECONDS`), and down on the current budget alone.
 - **Using the quarter's budget.** Where the projected ceiling is the looser one (a quarter that started quietly), a running appliance's setpoint is scaled against the projection instead of the High limit, so it uses what the quarter still has room for. Three things bound it:
   - **The appliance's own maximum.** The setpoint also climbs there in steps of 2 A per write, not in one go.
   - **A minimum horizon.** In the last 3 minutes of a quarter (`PEAK_BUDGET_MIN_HORIZON_SECONDS`) the room beyond the High limit is counted as if 3 minutes were left, so it shrinks toward the boundary instead of growing. The setpoint steps down with it and arrives at the boundary close to what the next quarter can hold.
   - **No extra for a start or a first setpoint.** A start is judged on the lower of the two ceilings, and a setpoint written for the first time (after a restart) stays at what the High limit allows and climbs from there.
 
-  At the quarter boundary the setpoint is cut back to what a whole quarter can hold at once. EMS does not know the main fuse: on a small connection with a charger larger than it can carry next to the rest of the house, lower the charger's maximum current.
+  At the quarter boundary the setpoint is cut back to what a whole quarter can hold at once. On a small connection, set [the connection's own limit](../peak-protection.md#the-connections-own-limit): without it EMS does not know the main fuse.
 - **Lockout.** An appliance shed for the peak, by the optimizer or the Critical backstop, stays off until the next quarter: a restart would meet the same tight projection and be shed again. The lockout is stored, so a reload mid-quarter honours it.
 
 ## When High and Critical turn on

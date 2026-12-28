@@ -63,6 +63,8 @@ from .const import (
     CONF_PEAK_TARIFF_SENSOR,
     CONF_WORKDAY_SENSOR,
     CONF_VOLTAGE,
+    CONF_CONNECTION_LIMIT_KW,
+    CONF_OFF_PEAK_FULL_BY_DAY,
     CONF_NAME,
     CONF_ENTITY_ID,
     CONF_PRIORITY,
@@ -200,6 +202,10 @@ def _global_schema(current: dict | None) -> vol.Schema:
         _suggest_marker(CONF_PEAK_TARIFF_SENSOR, current): BINARY_SENSOR_ENTITY_SELECTOR,
         _suggest_marker(CONF_WORKDAY_SENSOR, current): WORKDAY_SENSOR_SELECTOR,
         _suggest_marker(CONF_VOLTAGE, current): SENSOR_ENTITY_SELECTOR,
+        # What the connection may carry (the main fuse). Clearable: no limit.
+        _suggest_marker(CONF_CONNECTION_LIMIT_KW, current): vol.All(
+            vol.Coerce(float), vol.Range(min=1, max=100)
+        ),
         _default_marker(CONF_MINIMAL_PEAK_WARNING, current, DEFAULT_MINIMAL_PEAK_WARNING): vol.All(vol.Coerce(float), vol.Range(min=0)),
         _default_marker(CONF_PEAK_HIGH_SAFETY, current, DEFAULT_PEAK_HIGH_SAFETY): vol.All(vol.Coerce(float), vol.Range(min=0)),
         _default_marker(CONF_PEAK_CRITICAL_SAFETY, current, DEFAULT_PEAK_CRITICAL_SAFETY): vol.All(vol.Coerce(float), vol.Range(min=0)),
@@ -237,6 +243,7 @@ def _appliance_schema(current: dict | None) -> vol.Schema:
         _default_marker(CONF_FIXED_AMPS_HYSTERESIS_SECONDS, current, DEFAULT_FIXED_AMPS_HYSTERESIS_SECONDS): vol.All(int, vol.Range(min=0)),
         _suggest_marker(CONF_POWER_SENSOR, current): SENSOR_ENTITY_SELECTOR,
         _suggest_marker(CONF_PARTIAL_MIN_EXCESS_AMPS, current): vol.All(vol.Coerce(float), vol.Range(min=0)),
+        _default_marker(CONF_OFF_PEAK_FULL_BY_DAY, current, False): bool,
         _suggest_marker(CONF_CONNECTED_SENSOR, current): BINARY_SENSOR_ENTITY_SELECTOR,
         # EV charger: the car's SoC sensor (%). Optional and clearable; setting
         # it is what turns on the force-charge-below-SoC feature (the threshold
@@ -340,6 +347,7 @@ class SolarApplianceOptionsFlow(OptionsFlow):
                     CONF_PEAK_TARIFF_SENSOR,
     CONF_WORKDAY_SENSOR,
                     CONF_VOLTAGE,
+                    CONF_CONNECTION_LIMIT_KW,
                     CONF_COST_PEAK,
                     CONF_COST_OFFPEAK,
                     CONF_GAIN_PEAK,

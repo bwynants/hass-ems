@@ -73,6 +73,9 @@ class ApplianceInput:
     # A one-off charge is running (see ems_core.charge_once): the appliance
     # is driven as `forced` whatever its mode, except `unmanaged`.
     charge_once: bool = False
+    # `off_peak` mode, cheap tariff, sun on the panels: charge up to the peak
+    # limit as after sundown, instead of at the minimum plus the surplus.
+    off_peak_full_by_day: bool = False
 
 
 @dataclass
