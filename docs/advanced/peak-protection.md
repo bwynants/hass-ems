@@ -69,7 +69,7 @@ When the charger is on but the car draws less than 0.5 A, the setpoint is not ra
 
 - The setpoint may still be lowered, so a car that starts drawing starts no higher than the budget allows.
 - The learnt setpoint gap is dropped.
-- The charger stays switched on, so the car can still take power.
+- The charger stays switched on, so the car can still take power. Whether that holds when the quarter has no room is [a setting](../peak-protection.md#an-appliance-that-draws-nothing).
 - As soon as the car draws again, the setpoint is steered as usual.
 - It needs a power sensor.
 

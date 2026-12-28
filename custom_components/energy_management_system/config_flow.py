@@ -65,6 +65,7 @@ from .const import (
     CONF_VOLTAGE,
     CONF_CONNECTION_LIMIT_KW,
     CONF_OFF_PEAK_FULL_BY_DAY,
+    CONF_IDLE_OFF_AT_PEAK,
     CONF_NAME,
     CONF_ENTITY_ID,
     CONF_PRIORITY,
@@ -244,6 +245,7 @@ def _appliance_schema(current: dict | None) -> vol.Schema:
         _suggest_marker(CONF_POWER_SENSOR, current): SENSOR_ENTITY_SELECTOR,
         _suggest_marker(CONF_PARTIAL_MIN_EXCESS_AMPS, current): vol.All(vol.Coerce(float), vol.Range(min=0)),
         _default_marker(CONF_OFF_PEAK_FULL_BY_DAY, current, False): bool,
+        _default_marker(CONF_IDLE_OFF_AT_PEAK, current, True): bool,
         _suggest_marker(CONF_CONNECTED_SENSOR, current): BINARY_SENSOR_ENTITY_SELECTOR,
         # EV charger: the car's SoC sensor (%). Optional and clearable; setting
         # it is what turns on the force-charge-below-SoC feature (the threshold

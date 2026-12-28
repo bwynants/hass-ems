@@ -2972,3 +2972,76 @@ def test_two_chargers_share_the_connection_limit():
     assert max(seen[1:]) <= 25.0 + FIXED_AMPS_MAX_STEP_UP
     assert max(seen[6:]) <= 25.0
     assert min(seen[6:]) > 24.0
+
+
+# ---- an appliance that draws nothing when the quarter has no room -----------
+
+def _peak_cycles(apps, states, n, start=600, **kw):
+    """``n`` cycles of a quarter that is lost: 20 A of house, no room left."""
+    kw = {**dict(excess_amps=-20.0, peak_amps=10.0, proj_amps=5.0, aim_amps=5.0,
+                 high_proj_amps=5.0), **kw}
+    out = []
+    for i in range(n):
+        out.append(optimize(apps, states, energy=_energy(),
+                            now=T0 + timedelta(seconds=start + 10 * i), **kw))
+        for app in apps:
+            app.entity_on = app.uid in out[-1].active
+            if app.has_fixed_amps and states[app.uid].last_fixed_amps is not None:
+                app.fixed_amps_value = states[app.uid].last_fixed_amps
+    return out
+
+
+@pytest.mark.parametrize("setpoint", [6.0, 16.0, None])
+def test_an_idle_appliance_at_a_peak_goes_off_or_stays_on_as_set(setpoint):
+    for off_at_peak in (True, False):
+        app, states = _charging(
+            setpoint, measured_amps=0.0, idle_off_at_peak=off_at_peak,
+            has_fixed_amps=setpoint is not None,
+        )
+        last = _peak_cycles([app], states, 12)[-1]
+        assert (last.active == []) is off_at_peak
+        if not off_at_peak:
+            assert last.peak_limited == []
+            assert setpoint is None or states["a"].last_fixed_amps == 6.0
+
+
+def test_an_idle_appliance_left_on_is_shed_once_it_draws():
+    app, states = _charging(6.0, measured_amps=0.0, idle_off_at_peak=False)
+    assert _peak_cycles([app], states, 12)[-1].active == ["a"]
+    app.measured_amps = 6.0
+    assert _peak_cycles([app], states, 4, start=720)[-1].active == []
+
+
+def test_the_idle_setting_does_nothing_while_the_quarter_has_room():
+    for off_at_peak in (True, False):
+        app, states = _charging(6.0, measured_amps=0.0, idle_off_at_peak=off_at_peak)
+        out = _peak_cycles([app], states, 12, proj_amps=60.0, aim_amps=60.0, high_proj_amps=60.0)
+        assert [r.active for r in out] == [["a"]] * 12
+
+
+def test_staying_on_idle_needs_a_live_reading():
+    for kw in (dict(measured_live=False), dict(has_power_sensor=False)):
+        app, states = _charging(6.0, **{**dict(measured_amps=0.0, idle_off_at_peak=False), **kw})
+        assert _peak_cycles([app], states, 12)[-1].active == []
+
+
+def test_a_load_does_not_wait_for_an_idle_appliance_after_it_to_give_way():
+    # The idle one stays on, so "the lower priority gives way first" would
+    # keep the first one drawing through the whole peak.
+    app, states = _charging(6.0)
+    idle, other = _charging(6.0, name="b", priority=200, measured_amps=0.0,
+                            idle_off_at_peak=False)
+    states["b"] = other["a"]
+    assert _peak_cycles([app, idle], states, 12)[-1].active == ["b"]
+
+
+def test_critical_leaves_an_idle_appliance_on_when_set():
+    for off_at_peak in (True, False):
+        app, states = _charging(6.0, measured_amps=0.0, idle_off_at_peak=off_at_peak)
+        shed = critical_shed([app], states, T0)
+        assert shed.kept == ([] if off_at_peak else ["a"])
+        assert shed.kept_amps == 0.0
+        assert states["a"].is_on is not off_at_peak
+    assert shed.decisions[0].reason == "idle_kept"
+    app.measured_amps = 6.0
+    assert critical_shed([app], states, T0).kept == []

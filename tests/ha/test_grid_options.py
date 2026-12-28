@@ -1,6 +1,9 @@
-"""Two settings on grid power, from the form to the decision: the
-connection's own limit and full-rate charging in the cheap hours by day."""
+"""Settings from the form to the decision: the connection's own limit,
+full-rate charging in the cheap hours by day, and what an appliance that
+draws nothing does at a peak."""
 from datetime import datetime, timezone
+
+import pytest
 
 from .conftest import PLUG, make_entry, run_cycles, set_sources, setup
 from .test_battery import batt_calls, set_battery  # noqa: F401
@@ -102,3 +105,26 @@ async def test_off_peak_by_day_stays_at_the_minimum_by_default(hass, freezer, ca
 async def test_off_peak_by_day_charges_at_full_rate_when_set(hass, freezer, calls):
     written = await _off_peak_setpoints(hass, freezer, calls, off_peak_full_by_day=True)
     assert max(written) > 10.0
+
+
+@pytest.mark.parametrize(("setting", "commands"), [
+    ({}, [("turn_off", PLUG)]),
+    ({"idle_off_at_peak": True}, [("turn_off", PLUG)]),
+    ({"idle_off_at_peak": False}, []),
+])
+async def test_an_idle_plug_at_a_peak(hass, freezer, calls, setting, commands):
+    # The house alone is at 6 kW against a month peak of 4 kW.
+    freezer.move_to(datetime(2026, 12, 27, 11, 8, 0, tzinfo=timezone.utc))
+    set_sources(hass, grid=6000, house=6000, plug="on", plug_power=0)
+    for entity_id, value in (("average", 3.0), ("power", 6.0), ("month_max", 4.0)):
+        hass.states.async_set(
+            f"sensor.{entity_id}", str(value),
+            {"device_class": "power", "unit_of_measurement": "kW"},
+        )
+    await setup(hass, make_entry("forced", entry_data={
+        "demand_power_current_peak_sensor": "sensor.average",
+        "demand_power_consumed_sensor": "sensor.power",
+        "demand_month_max_sensor": "sensor.month_max",
+    }, **setting))
+    await run_cycles(hass, freezer, calls, 12)
+    assert calls.all == commands

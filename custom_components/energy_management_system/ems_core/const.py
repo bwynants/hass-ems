@@ -106,6 +106,7 @@ REASON_PEAK_SHED = "peak_shed"                  # off: shed for the peak this cy
 REASON_PEAK_LOCKOUT = "peak_lockout"            # off: shed earlier this quarter
 REASON_MEASUREMENT_LOST = "measurement_lost"    # grid reading lost: held at min / not started
 REASON_CRITICAL_THROTTLE = "critical_throttle"  # on: demand critical, cut to min
+REASON_IDLE_KEPT = "idle_kept"                  # on: demand critical, but it draws nothing
 REASON_CRITICAL_OFF = "critical_off"            # off: demand critical
 DECISION_REASONS = [
     REASON_UNMANAGED, REASON_WARMING_UP, REASON_AUTO_OFF, REASON_NOT_CONNECTED,
@@ -117,7 +118,7 @@ DECISION_REASONS = [
     REASON_PEAK_SHED_DEFERRED, REASON_PEAK_SHED_PENDING,
     REASON_PEAK_BLOCKED, REASON_PEAK_SHED, REASON_PEAK_LOCKOUT,
     REASON_MEASUREMENT_LOST,
-    REASON_CRITICAL_THROTTLE, REASON_CRITICAL_OFF,
+    REASON_CRITICAL_THROTTLE, REASON_IDLE_KEPT, REASON_CRITICAL_OFF,
 ]
 # Entries the decision log keeps (one per change of an appliance's on/off
 # state, reason or setpoint — not one per cycle).

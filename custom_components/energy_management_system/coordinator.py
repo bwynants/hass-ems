@@ -23,7 +23,7 @@ from .const import (
     SHED_SETTLE_SECONDS,
     NOT_CONSUMING_AMPS,
     ISSUE_SOURCE_UNAVAILABLE_SECONDS, ISSUE_WRITE_FAILURES,
-    REASON_UNMANAGED, REASON_WARMING_UP, REASON_AUTO_OFF,
+    REASON_UNMANAGED, REASON_WARMING_UP, REASON_AUTO_OFF, REASON_CRITICAL_THROTTLE,
     GRID_LOST_SECONDS, TARIFF_HOLD_SECONDS, COMMAND_VERIFY_SECONDS,
     DEMAND_QUARTER_SECONDS,
     CONF_RUNTIME_MODE, CONF_RUNTIME_MODES, DEFAULT_MODE, MODE_OFF_PEAK,
@@ -1836,7 +1836,10 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
                 "auto_switching": self.enabled,
                 "demand_critical": True,
                 "decisions": self._record_decisions(decisions, names_by_uid, now),
-                "peak_limited_appliances": kept_names if self.enabled else [],
+                # Not one that is left on because it draws nothing.
+                "peak_limited_appliances": _names(
+                    d.uid for d in decisions if d.reason == REASON_CRITICAL_THROTTLE
+                ),
                 "peak_action_until": self._peak_action_until,
                 "managed_amps": round(kept_amps, 2),
                 "managed_power": _kw(kept_amps),

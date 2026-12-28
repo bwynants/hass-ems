@@ -120,6 +120,9 @@ CONF_PARTIAL_MIN_EXCESS_AMPS = "partial_min_excess_amps"
 # In `off_peak` mode, charge up to the peak limit in the cheap hours by day
 # too, not only after sundown.
 CONF_OFF_PEAK_FULL_BY_DAY = "off_peak_full_by_day"
+# When the quarter has no room: switch the appliance off also while it draws
+# nothing (default), or leave it on until it draws.
+CONF_IDLE_OFF_AT_PEAK = "idle_off_at_peak"
 CONF_CONNECTED_SENSOR = "connected_sensor"
 # EV charger: the car's state-of-charge sensor (%). Its presence is what makes
 # an appliance an EV charger. Deliberately NOT the battery-era

@@ -49,7 +49,7 @@ from .const import (
     REASON_PEAK_LIMITED, REASON_PEAK_KEEP, REASON_PEAK_THROTTLE,
     REASON_PEAK_SHED_DEFERRED, REASON_PEAK_SHED_PENDING,
     REASON_PEAK_BLOCKED, REASON_PEAK_SHED, REASON_PEAK_LOCKOUT,
-    REASON_CRITICAL_THROTTLE, REASON_CRITICAL_OFF, REASON_MEASUREMENT_LOST,
+    REASON_CRITICAL_THROTTLE, REASON_CRITICAL_OFF, REASON_IDLE_KEPT, REASON_MEASUREMENT_LOST,
     RESERVE_MARGIN_AMPS,
 )
 from .models import (
@@ -201,6 +201,16 @@ def draws_nothing(app: ApplianceInput) -> bool:
         and app.measured_amps is not None
         and app.measured_amps < NOT_CONSUMING_AMPS
     )
+
+
+def kept_idle(app: ApplianceInput) -> bool:
+    """Draws nothing, and is set to stay on then, whatever the peak.
+
+    Switching it off takes nothing off the grid. It gives nothing way
+    either, so no other appliance may wait for it to. Once it draws it is
+    throttled and shed like any other.
+    """
+    return not app.idle_off_at_peak and draws_nothing(app)
 
 
 def force_charge_active(app: ApplianceInput) -> bool:
@@ -1066,6 +1076,12 @@ class _Cycle:
                     "but the quarter has room (%.1f A projected); kept on",
                     name, reachable, need, keep_reachable,
                 )
+            elif state.is_on and not above_min and kept_idle(app):
+                # No room, not even in the quarter, but it draws nothing and
+                # is set to stay on then. Nothing is cut, so nothing is
+                # reported. A setpoint above the minimum is throttled first
+                # (below), so a car that starts drawing starts at the minimum.
+                state.peak_gate_low_cycles = 0
             elif state.is_on and self.lower_running.get(app.uid):
                 # No room for it, but an appliance after it in priority is
                 # still on: that one gives way first (its own gate sees an
@@ -1737,7 +1753,10 @@ def _grid_reserves(
             if app.mode == MODE_UNMANAGED or not app.connected:
                 continue
             st = states.get(app.uid)
-            is_on = st is not None and st.is_on
+            # One that is on, draws nothing and stays on regardless counts as
+            # one that is off: it sets its minimum aside only where that
+            # fits, and nothing ahead of it waits for it to give way.
+            is_on = st is not None and st.is_on and not kept_idle(app)
             amount = 0.0
             if _on_grid_power(app, energy):
                 floor = float(app.min_amps)
@@ -1918,7 +1937,8 @@ def critical_shed(
 
     Each running appliance above its minimum (with an adjustable fixed_amps
     setpoint) is throttled to ``min_amps`` and kept on; appliances already at the
-    minimum, or without an adjustable setpoint, are switched off. Returns the
+    minimum, or without an adjustable setpoint, are switched off, except one that
+    draws nothing and is set to stay on then (``kept_idle``). Returns the
     kept appliance uids/amps and the fixed_amps commands (throttle-to-min writes).
 
     An appliance switched off is locked out of restarting for the rest of
@@ -1963,6 +1983,13 @@ def critical_shed(
                 "demand CRITICAL: %s throttled %.1f A -> min %d A (will shed if still critical)",
                 name, current, min_a,
             )
+        elif kept_idle(app):
+            # Draws nothing and is set to stay on then: nothing to gain.
+            state.is_on = True
+            kept.append(app.uid)
+            decisions.append(ApplianceDecision(
+                app.uid, True, REASON_IDLE_KEPT, mode=app.mode, setpoint=current, draw=0.0,
+            ))
         else:
             # Already at min, or no adjustable setpoint: switch off.
             state.is_on = False

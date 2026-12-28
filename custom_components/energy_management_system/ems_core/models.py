@@ -76,6 +76,9 @@ class ApplianceInput:
     # `off_peak` mode, cheap tariff, sun on the panels: charge up to the peak
     # limit as after sundown, instead of at the minimum plus the surplus.
     off_peak_full_by_day: bool = False
+    # When the quarter has no room for it: switch it off also while it draws
+    # nothing. False leaves it on until it draws (needs a power sensor).
+    idle_off_at_peak: bool = True
 
 
 @dataclass

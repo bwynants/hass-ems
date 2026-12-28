@@ -50,6 +50,7 @@ After setup, open the EMS **Options** to add appliances one at a time.
 | `power_sensor` | ❌ | Sensor (W) reporting the appliance's real power draw; when set, the optimizer deducts measured consumption from the budget instead of estimating. Falls back to `fixed_amps` setpoint, then `min_amps` |
 | `partial_min_excess_amps` | ❌ | Minimum averaged excess **amps** required in `partial_solar` mode (default: `4.0`). Compared directly against the averaged surplus current; `0` disables the threshold |
 | `off_peak_full_by_day` | ❌ | For the `off_peak` mode: charge up to the peak limit in the cheap hours by day too, not only after sundown (default: off). See [Runtime modes](modes.md#off-peak-by-day) |
+| `idle_off_at_peak` | ❌ | When the quarter-hour peak is in danger, switch the appliance off also while it draws nothing (default: on). Off leaves it on until it draws; that needs a `power_sensor`. See [Peak protection](peak-protection.md#an-appliance-that-draws-nothing) |
 | `connected_sensor` | ❌ | Binary sensor — `off` means appliance is disconnected and will be skipped |
 | `hysteresis_seconds` | ❌ | Seconds to hold state before allowing next change (default: `120`) |
 | `averaging_window_seconds` | ❌ | Rolling window in seconds for excess power averaging (default: `180`) |

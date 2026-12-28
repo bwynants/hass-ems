@@ -64,6 +64,15 @@ The status sensor's `peak_limited_appliances` attribute lists the appliances the
 
 The details of each step (how the setpoint is planned, why the switch-off waits, how it ramps back up) are in [Peak protection in depth](advanced/peak-protection.md).
 
+### An appliance that draws nothing
+
+A charger with a full car is switched on but draws nothing. While the quarter has room for it, it stays on. Once the quarter has none, or at Critical, the appliance's setting *At a peak, switch off even when it draws nothing* (`idle_off_at_peak`) decides:
+
+- **On (default): it is switched off** like any other, so it cannot start drawing in the middle of the peak.
+- **Off: it stays on** as long as it draws less than 0.5 A (about 115 W), since switching it off takes nothing off the meter. A setpoint above the minimum is lowered to it. If it starts drawing and there is still no room, it is shed in the usual steps, so for about 30 s it may add its minimum to the peak. This needs a `power_sensor`; without a live reading it is switched off.
+
+Outside a peak the setting does nothing. With [the connection's own limit](#the-connections-own-limit) set, it applies there as well.
+
 ## The High and Critical sensors
 
 `Quarterly Demand High` means *a peak risk EMS cannot remove itself*.
