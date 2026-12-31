@@ -450,11 +450,14 @@ def _should_run(
     mode: str,
     trace: dict | None = None,
     avg_offset: float = 0.0,
+    no_start: bool = False,
 ) -> bool:
     """Run condition plus the on/off hysteresis; mutates ``state``.
 
     ``avg_offset`` comes off the averaged surplus: what the appliances
     ahead of this one need at their minimum (see the sharing in ``optimize``).
+
+    ``no_start`` keeps an appliance that is off off, whatever its mode says.
 
     ``trace`` (optional) receives ``"reason"`` — why the appliance ends up on
     or off — and, while the hysteresis holds a wanted change back,
@@ -482,6 +485,11 @@ def _should_run(
     # Already in the desired state: nothing to do, leave the timer untouched.
     if condition_met == state.is_on:
         return state.is_on
+
+    if condition_met and no_start:
+        _LOGGER.debug("%s would start, but there is no grid reading", name)
+        trace["reason"] = REASON_MEASUREMENT_LOST
+        return False
 
     # A transition is wanted. Hysteresis only damps changes away from an
     # already-settled state; the first decision (last_change is None) and a
@@ -541,6 +549,7 @@ def optimize(
     claim_priority: int | None = None,
     claim_amps: float = 0.0,
     limit_amps: float | None = None,
+    no_start: bool = False,
 ) -> OptimizeResult:
     """Allocate the surplus across appliances in priority order.
 
@@ -604,6 +613,11 @@ def optimize(
     past it. It holds without the demand feature too; it is then the only
     ceiling, and opens no grid budget that would not be there without it.
 
+    ``no_start`` (no grid reading this cycle): nothing that is off is
+    started. With a surplus of 0 standing in for the reading, a mode that
+    runs on grid power would start on the full ceiling, as if the house drew
+    nothing.
+
     ``measurement_lost`` (the grid sensor has been unavailable for a while)
     replaces all of that: the budget is not to be trusted, so nothing is
     decided on it. See ``_hold_at_min``.
@@ -613,7 +627,7 @@ def optimize(
     return _Cycle(
         appliances, states, excess_amps, peak_amps, energy, now, hold_ramp,
         proj_amps, aim_amps, high_proj_amps, quarter_offset,
-        claim_priority, claim_amps, limit_amps,
+        claim_priority, claim_amps, limit_amps, no_start,
     ).run()
 
 
@@ -663,8 +677,9 @@ class _Cycle:
     def __init__(
         self, appliances, states, excess_amps, peak_amps, energy, now, hold_ramp,
         proj_amps, aim_amps, high_proj_amps, quarter_offset,
-        claim_priority=None, claim_amps=0.0, limit_amps=None,
+        claim_priority=None, claim_amps=0.0, limit_amps=None, no_start=False,
     ) -> None:
+        self.no_start = no_start
         # A consumer in the priority order that is not an appliance (the
         # home battery): taken off the budget when its place is reached.
         self.claim = (
@@ -790,7 +805,7 @@ class _Cycle:
         trace: dict = {}
         if _should_run(
             app, state, self.remaining, self.excess_amps, self.energy, self.now, p.mode, trace,
-            avg_offset=p.solar_claimed,
+            avg_offset=p.solar_claimed, no_start=self.no_start,
         ):
             self.active.append(app.uid)
             self.active_names.append(name)

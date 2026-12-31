@@ -399,6 +399,25 @@ def test_hold_ramp_prevents_setpoint_climb():
     assert all(c.value <= 10.0 for c in held.fixed_amps_commands)
 
 
+@pytest.mark.parametrize("mode, energy", [
+    (MODE_FORCED, {}), (MODE_OFF_PEAK, {"off_peak": True}), (MODE_PARTIAL_SOLAR, {}),
+])
+def test_without_a_grid_reading_nothing_is_started(mode, energy):
+    # The surplus stands in as 0 and the full ceiling seems free.
+    def decide(is_on, no_start):
+        app = _app(mode=mode, has_fixed_amps=True, fixed_amps_value=6, entity_on=is_on,
+                   measured_amps=6.0 if is_on else 0.0)
+        state = ApplianceState(is_on=is_on, last_change=T0 - timedelta(hours=1))
+        state.excess_history.extend([8.0] * 18)      # a healthy average from before
+        res = optimize([app], {"a": state}, excess_amps=0.0, peak_amps=16.0,
+                       energy=_energy(**energy), now=T0, hold_ramp=True, no_start=no_start)
+        return res.active, res.decisions[0].reason, state.is_on
+    assert decide(False, False)[0] == ["a"]
+    assert decide(False, True) == ([], "measurement_lost", False)
+    # One that runs is not touched.
+    assert decide(True, True)[0] == ["a"]
+
+
 def test_hold_ramp_still_allows_ramp_down():
     # The guard caps the top, not the bottom: a shrinking budget still throttles.
     app = _app(mode=MODE_FORCED, min_amps=6, max_amps=16,

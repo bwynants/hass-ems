@@ -100,7 +100,7 @@ def snapshot_optimize(
     appliances, states, excess_amps, peak_amps, energy, now,
     hold_ramp=False, proj_amps=None, measurement_lost=False,
     aim_amps=None, high_proj_amps=None, quarter_offset=0.0,
-    claim_priority=None, claim_amps=0.0, limit_amps=None,
+    claim_priority=None, claim_amps=0.0, limit_amps=None, no_start=False,
 ) -> dict:
     """The inputs of an ``optimize`` call. Take it BEFORE the call (the call
     mutates ``states``) and after ``record_excess``."""
@@ -118,6 +118,7 @@ def snapshot_optimize(
         "claim_amps": claim_amps,
         "limit_amps": limit_amps,
         "hold_ramp": bool(hold_ramp),
+        "no_start": bool(no_start),
         "measurement_lost": bool(measurement_lost),
         "energy": _dump(energy),
         "appliances": _dump_appliances(appliances, states),
@@ -193,6 +194,7 @@ def replay(record: dict) -> dict:
         claim_priority=record.get("claim_priority"),
         claim_amps=record.get("claim_amps") or 0.0,
         limit_amps=record.get("limit_amps"),
+        no_start=record.get("no_start", False),
     ))
 
 

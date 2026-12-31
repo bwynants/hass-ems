@@ -1913,7 +1913,7 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
                 aim_amps=aim_amps, high_proj_amps=high_proj_amps,
                 measurement_lost=measurement_lost, quarter_offset=quarter_offset,
                 claim_priority=claim_priority, claim_amps=claim_amps,
-                limit_amps=ceil["limit"],
+                limit_amps=ceil["limit"], no_start=grid_unknown,
             )
             if self.cycle_recorder is not None else None
         )
@@ -1923,7 +1923,7 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             aim_amps=aim_amps, high_proj_amps=high_proj_amps,
             measurement_lost=measurement_lost, quarter_offset=quarter_offset,
             claim_priority=claim_priority, claim_amps=claim_amps,
-            limit_amps=ceil["limit"],
+            limit_amps=ceil["limit"], no_start=grid_unknown,
         )
         if snapshot is not None:
             self.cycle_recorder.write(replay.with_battery(

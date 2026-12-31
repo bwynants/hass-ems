@@ -76,6 +76,30 @@ async def test_a_short_gap_in_the_grid_reading_neither_starts_nor_stops(hass, fr
     assert calls.all == []
 
 
+async def test_grid_power_starts_nothing_in_a_short_gap_either(hass, freezer, calls):
+    """A mode that runs on grid power waits for the reading too: without it
+    the house seems to draw nothing."""
+    set_sources(hass, grid=500, solar=0, house=500)
+    entry = make_entry("unmanaged")
+    coordinator = await setup(hass, entry)
+    await run_cycles(hass, freezer, calls, 3)
+    set_sources(hass, grid=STATE_UNAVAILABLE, solar=0, house=500)
+    await run_cycles(hass, freezer, calls, 1)
+    mode = next(
+        s.entity_id for s in hass.states.async_all("select") if s.entity_id.endswith("_mode")
+    )
+    await hass.services.async_call(
+        "select", "select_option", {"entity_id": mode, "option": "forced"}, blocking=True
+    )
+    await run_cycles(hass, freezer, calls, 3)
+    assert coordinator.data["measurement_lost"] is False
+    assert calls.all == []
+
+    set_sources(hass, grid=500, solar=0, house=500)
+    await run_cycles(hass, freezer, calls, 2)
+    assert calls.all == [("turn_on", PLUG)]
+
+
 async def test_an_entry_without_a_grid_sensor_starts_nothing_and_says_why(
     hass, freezer, calls
 ):

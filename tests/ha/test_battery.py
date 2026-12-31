@@ -1293,6 +1293,26 @@ async def test_a_boost_lets_the_battery_discharge_for_the_car_until_its_level(
     assert batt_calls.power[-1] == -300.0
 
 
+async def test_a_boost_survives_a_reload(hass, freezer, calls, batt_calls):
+    set_sources(hass, grid=1680.0, solar=0.0, house=300.0, plug="on", plug_power=1380.0)
+    set_battery(hass)
+    entry = make_entry(plug_mode="off_peak", plug={"is_battery": True}, boost_soc=40)
+    await setup(hass, entry)
+    await run_cycles(hass, freezer, calls, 2)
+    once = "select.plug_charge_once"
+    await hass.services.async_call(
+        "select", "select_option", {"entity_id": once, "option": "now_battery"}, blocking=True
+    )
+    await run_cycles(hass, freezer, calls, 4)
+    assert hass.states.get(once).attributes["phase"] == "active"
+
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    await run_cycles(hass, freezer, calls, 4)
+    assert hass.states.get(once).state == "now_battery"
+    assert hass.data[DOMAIN][entry.entry_id].battery_data["boost"] is True
+
+
 async def test_a_boost_is_not_offered_for_the_battery_itself(hass, freezer, calls, batt_calls):
     set_sources(hass)
     set_battery(hass)

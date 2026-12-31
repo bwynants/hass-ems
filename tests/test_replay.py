@@ -68,7 +68,7 @@ def test_a_record_survives_json_and_replays_to_the_same_decision():
     apps, states = [_app(), _app(uid="b", name="B", priority=2, mode=MODE_PARTIAL_SOLAR,
                                  has_fixed_amps=False, fixed_amps_value=None,
                                  entity_on=False, measured_amps=0.0)], _states()
-    args = dict(hold_ramp=False, proj_amps=14.0)
+    args = dict(hold_ramp=False, proj_amps=14.0, no_start=True)
     record_excess(apps, states, -1.5)
     snapshot = replay.snapshot_optimize(apps, states, -1.5, 19.5, _energy(), T0, **args)
     result = optimize(apps, states, -1.5, 19.5, _energy(), T0, **args)

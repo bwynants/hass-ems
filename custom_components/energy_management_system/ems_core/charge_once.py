@@ -132,7 +132,7 @@ class ChargeOnce:
         """
         choice = raw.get("choice")
         phase = raw.get("phase")
-        if choice not in (NOW, NEXT_OFF_PEAK) or phase not in PHASES or phase == PHASE_IDLE:
+        if choice not in (NOW, NOW_BATTERY, NEXT_OFF_PEAK) or phase not in PHASES or phase == PHASE_IDLE:
             return cls()
         car = raw.get("car")
         return cls(

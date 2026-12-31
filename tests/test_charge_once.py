@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from ems_core import charge_once
 from ems_core.charge_once import (
     ChargeOnce, step, choices_for,
-    OFF, NOW, NEXT_OFF_PEAK,
+    OFF, NOW, NOW_BATTERY, NEXT_OFF_PEAK,
     PHASE_IDLE, PHASE_WAITING, PHASE_ACTIVE, PHASE_PAUSED,
     EVENT_STARTED, EVENT_PAUSED, EVENT_RESUMED,
     END_LEVEL, END_UNPLUGGED, END_STOPPED_DRAWING, END_CAR_SWAP, END_TIME_LIMIT,
@@ -292,6 +292,13 @@ def test_survives_a_save():
     assert restored == ChargeOnce(
         choice=NEXT_OFF_PEAK, phase=PHASE_ACTIVE, started_at=T0, drew=True, car="Megane",
     )
+
+
+def test_a_boost_survives_a_save():
+    state = _running(NOW_BATTERY)
+    restored = ChargeOnce.from_dict(state.to_dict(), datetime.fromisoformat)
+    assert restored.choice == NOW_BATTERY and restored.boost
+    assert restored.started_at == state.started_at
 
 
 def test_a_waiting_charge_survives_a_save():
