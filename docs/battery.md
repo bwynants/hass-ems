@@ -7,7 +7,7 @@
 - **A preset fills in the entities** of a battery EMS knows: for now the Anker SOLIX Solarbank Max AC.
 - **Below its reserve the battery comes first.** It takes the sun before any appliance, and is charged back up from the grid in the cheap tariff period.
 - **Above its reserve it follows its priority and its mode**, like an appliance.
-- **It never charges another battery** (a car, for one), unless you ask for it once: a [boost](#a-boost-the-battery-for-the-car-once). It discharges for the house and for appliances that are not themselves a battery.
+- **It never charges another battery** (a car, for one), unless you ask for it once: a [boost](#a-boost-the-battery-for-the-car-once). That holds for appliances EMS manages: a car on an `unmanaged` charger [counts as the house](#discharging). It discharges for the house and for appliances that are not themselves a battery.
 - **It weighs what a stored kWh costs** against your prices: storing and discharging happen when they pay.
 - **A new battery starts `unmanaged`.** EMS counts with it but does not drive it, and its status says what EMS would do. Choose another mode when that looks right.
 - **One battery** per EMS entry.
@@ -161,6 +161,7 @@ Above the reserve the battery covers what the house draws beyond the sun, in the
 
 - **Never more than the house draws.** Counted are the house itself and the managed appliances that are not a battery. An appliance with a car battery sensor is a battery; so is one with *This appliance is a battery* switched on.
 - **So it never charges another battery.** A car on grid power draws from the grid, whatever the battery does. The one exception is a [boost](#a-boost-the-battery-for-the-car-once).
+- **A car on an `unmanaged` charger does get the battery's power.** What an unmanaged appliance draws counts as house load, and so does a car on a socket EMS does not know. When the battery discharges for the house, it discharges for that car too, down to the reserve. To prevent it, give the charger another mode, or set [Discharge for the house](#discharging-for-the-house-when) to *Never* while the car charges.
 - **Not for a small shortfall.** Under the *minimum discharge power* (100 W), averaged over a minute, the battery stays off; once discharging it goes on down to half of that. At a few tens of watts a battery mostly feeds its own losses.
 - **Only when it pays**: see [What a stored kWh is worth](advanced/battery.md#what-a-stored-kwh-is-worth).
 - **When you let it**: see [Discharging for the house: when](#discharging-for-the-house-when).
