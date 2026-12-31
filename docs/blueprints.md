@@ -6,7 +6,6 @@
 - **They are not installed with the integration.** Import each one once with its button below, then make as many automations from it as you need.
 - **They use EMS's own entities**, and where they need something of yours (a solar forecast, the car's state of charge, the charger's connected sensor) you pick it.
 - **Messages come in English or Dutch**, chosen per automation.
-- **The "charge now" blueprint is gone.** EMS does this itself with [Charge once](modes.md#charge-once). An automation made from it keeps working, since Home Assistant keeps its own copy of an imported blueprint, but the blueprint can no longer be re-imported. Delete the automation, the blueprint and its Toggle helper once you have switched.
 
 ## Importing
 
@@ -66,9 +65,10 @@ Sets the battery's [*Discharge for the house*](battery.md#discharging-for-the-ho
 | Discharge for the house | The battery's select of that name |
 | Solar forecast | A sensor in kWh for the day to decide on: tomorrow's production when checked in the evening, today's in the morning |
 | Check at | Time of day (default 21:00) |
-| Little sun below / Enough sun from | Under the first figure the "little sun" choice is set, from the second the "enough sun" choice. In between nothing changes, so a forecast near the line does not switch the battery from day to day |
-| With little sun / With enough sun | The choices to set (default *off* and *always*) |
+| Little sun below / Enough sun from | Default 5 and 10 kWh. Under the first figure the "little sun" choice is set, from the second the "enough sun" choice. In between nothing changes, so a forecast near the line does not switch the battery from day to day |
+| With little sun / With enough sun | The choices to set (default *off*, which the select shows as *Never*, and *always*) |
 | Notify | Optional: told when the choice changes |
+| Language of the message | English or Nederlands |
 
 Nothing is written without a forecast reading, or for a choice the select does not offer (a single tariff has only *always* and *off*).
 
@@ -86,6 +86,7 @@ Asks for a [one-off charge](modes.md#charge-once) when the car is plugged in, op
 | Car battery, Only below | Optional: only when the car reads under this level (default 50 %). Without a sensor every plug-in starts a charge |
 | Wait after plugging in | Time for the car's sensors to catch up (default 2 minutes) |
 | Notify | Optional: told when a charge is asked for |
+| Language of the message | English or Nederlands |
 
 A one-off charge that is already asked for is left alone. The level it charges to and the longest it lasts are the appliance's own *Charge once* settings.
 

@@ -3,10 +3,10 @@
 ## In short
 
 - **What it is for.** The Belgian *capaciteitstarief* bills the highest quarter-hour average of the month. EMS keeps the managed appliances from setting a new one.
-- **What you need.** Three sensors from your meter: the running average of the current quarter, the current power, and the month's highest quarter. Without them this feature does nothing.
+- **What you need.** Three sensors from your meter: the running average of the current quarter, the current power, and the month's highest quarter. Without the first and the last this feature does nothing.
 - **How it acts.** It lowers an appliance's ampere setpoint step by step as the quarter fills up, cuts it to the minimum when that is not enough, and switches the appliance off only as a last resort.
 - **A shed lasts until the next quarter.** An appliance switched off for the peak stays off for the rest of that quarter hour.
-- **It applies in every mode** except `unmanaged`, the solar ones included: what the house already imports counts against the limit, and a setpoint over the limit is cut at once.
+- **It applies in every mode** except `unmanaged`, the solar ones included: what the house already imports counts against the limit, and a setpoint the quarter has no room for is cut at once.
 - **You are warned only when EMS cannot fix it.** The High and Critical sensors stay off while there is still a managed appliance to cut.
 
 ## What you need
@@ -19,7 +19,7 @@ Set these in the integration's options (see [Configuration](configuration.md)):
 | `demand_power_consumed_sensor` | The current power consumption, used to project the quarter to its end |
 | `demand_month_max_sensor` | The highest quarter-hour demand recorded this month |
 
-Peak-aware control is always on; it has no effect until these are configured. The values refresh about every 10 seconds.
+Peak-aware control is always on; it has no effect until the first and the last of these are configured. Without `demand_power_consumed_sensor` the estimate does not look ahead: it is the average so far, and High and Critical come late. The values refresh about every 10 seconds.
 
 ## The limits
 
@@ -30,8 +30,8 @@ All values are in kW and are exposed as sensors (see [Entities](entities.md#quar
 | Month peak | The month's highest quarter so far, never below `minimal_peak_warning` (default 4) | What must not be exceeded |
 | Critical limit | Month peak − `peak_critical_safety` (default 0.2) | Backstop: everything managed is shed |
 | High limit | Month peak − `peak_high_safety` (default 0.4) | The instantaneous ceiling for grid import |
-| Aim limit | High limit − 0.1 (fixed; a setting up to 0.17) | Where an appliance with a setpoint steers the quarter to end. The 0.1 kW covers the lag between writing a setpoint and the meter showing it |
-| Shed limit | The aim limit (a setting of its own up to 0.17) | What an on/off appliance is kept on against, and what a start is judged on |
+| Aim limit | High limit − 0.1 (fixed) | Where an appliance with a setpoint steers the quarter to end. The 0.1 kW covers the lag between writing a setpoint and the meter showing it |
+| Shed limit | The aim limit | What an on/off appliance is kept on against, and what a start is judged on |
 
 The thresholds are entered as plain numbers in the options; no helper entities are needed.
 
@@ -47,8 +47,8 @@ The limits above are about the average of a quarter. In a quarter that started q
 | Three-phase with neutral, 3 × 400 V + N | 3 × 25 A × 230 V = 17.3 kW |
 | Three-phase without neutral, 3 × 230 V | √3 × 25 A × 230 V = 10.0 kW |
 
-- **What it does.** No managed appliance is started, raised or kept on past it, whatever the quarter has room for. The setpoint is lowered first; an appliance that does not fit at its minimum is switched off after about 30 s. Charging the home battery from the grid stays under it too.
-- **It works without the quarter-hour sensors.** It only limits then: `forced` still runs at `min_amps`.
+- **What it does.** No managed appliance is started, raised or kept on past it, whatever the quarter has room for. The setpoint is lowered first; an appliance that does not fit at its minimum is switched off after about 30 s, and with the quarter-hour sensors set it then stays off until the next quarter. Charging the home battery from the grid stays under it too.
+- **It works without the quarter-hour sensors.** It only limits then: `forced` still imports at `min_amps` only.
 - **It does not replace the fuse.** EMS answers within 10 to 30 seconds, and a fuse takes a small excess for that long. What EMS does not manage it cannot lower.
 - **It counts the total.** One phase can be overloaded while the total is under the limit. Where one phase carries much more than the others, such as a single-phase charger on a three-phase connection, enter a lower value.
 - **A discharging home battery is not counted on.** The limit is judged as if the battery were idle, except during a boost.
@@ -83,10 +83,11 @@ Outside a peak the setting does nothing. With [the connection's own limit](#the-
 
 `Quarterly Demand High` means *a peak risk EMS cannot remove itself*.
 
-- **High** turns on when the estimate is at or over the High limit (from minute 6 of the quarter, with 0.2 kW hysteresis) **and** no managed appliance is still drawing power. While there is load to cut or shed, the controller does that instead, and a High that was on turns off again.
+- **High** turns on when the estimate is at or over the High limit (from minute 6 of the quarter, with 0.2 kW hysteresis) **and** no managed appliance is still drawing power. While there is load to cut or shed, the controller does that instead, and a High that was on turns off again. A home battery counts too while EMS has it charging, or while it covers the peak or waits with the power to.
 - **Critical** turns on when the estimate is at or over the Critical limit (from minute 8) **and** High is on. It never stands without High, so it cannot turn on either while an appliance is still running.
-- Once nothing sheddable is left (after a shed, or with a full car drawing nothing), High turns on in the next cycle if the estimate is still at the limit.
+- Once nothing sheddable is left (after a shed, or with a full car drawing nothing), High turns on if the estimate is still at the limit.
 - A shed is given 20 s to show on the meter before the flags are judged, and the hold-back lapses after 60 s when EMS evidently is not shedding: see [When High and Critical turn on](advanced/peak-protection.md#when-high-and-critical-turn-on).
+- With *Auto switching* off EMS cuts nothing, not even at Critical. Both sensors then go by the estimate alone, whatever is running.
 
 `Max Power To Peak Limit` is a monitoring sensor only; the optimizer does not use it.
 
@@ -98,7 +99,8 @@ Once High or Critical is on, EMS has nothing left to cut: what remains is yours 
 - **`reduce_by`** is how much the current draw (`power`) is over that. Switch off that much and the quarter ends at the month peak; a little more and it ends under it.
 - **`seconds_to_act`** is how long the house can go on at the current draw before all of that room is used up. A large `reduce_by` early in the quarter can wait, a small one near its end cannot: use this one to decide when to warn. It is empty while the draw fits, and 0 when there is no room left.
 - **0** as the value means the peak can no longer be kept this quarter. Every kW less still lowers the new peak.
-- The [dashboard card](dashboard-card.md) shows this as a warning in the quarter-hour block while High or Critical is on, and the `high` and `critical` announcements carry the same numbers.
+- In the first minute of a quarter the value is unknown.
+- The [dashboard card](dashboard-card.md) shows this as a warning in the quarter-hour block while High or Critical is on, and the `high` and `critical` announcements carry the room, the current draw and `reduce_by`.
 
 The figure is against the month peak itself, not the High limit: after a High the question is no longer the safety margin but the bill.
 
@@ -114,7 +116,7 @@ A `high` or `critical` announcement carries what to do about it: `power` (what t
 
 ## With a home battery
 
-A [home battery](battery.md) does not change any of the above: the appliances are planned, throttled and shed as without one.
+A [home battery](battery.md) does not change how the appliances are treated: they are planned, throttled and shed as without one.
 
 - What the battery discharges is added back to the grid reading and to the quarter so far before the appliances are judged, so its help is not room for a car charger.
 - Under its reserve the battery discharges for a peak only when no managed appliance is left to cut and the house alone would end the quarter over the High limit.

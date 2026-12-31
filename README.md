@@ -28,6 +28,7 @@ A Home Assistant custom integration (**EMS**) that switches and throttles househ
 - Home Assistant 2026.8.0 or later.
 - A sensor entity providing **solar production** in Watts (required).
 - A sensor entity providing the **net grid power** in Watts, import positive / export negative (required).
+- Optional: your meter's three demand sensors, for the peak protection.
 - Optional: peak-tariff sensor (`on` during peak hours).
 
 ## Installation
@@ -60,8 +61,8 @@ After installing, go to **Settings → Devices & Services → Add Integration** 
 
 ## Getting started
 
-1. Add the integration and select at least your **solar production** sensor. A net **grid power** sensor (import positive, export negative) is strongly recommended.
-2. Open the integration's options and **add an appliance**: its switch and the number entity that sets its current.
+1. Add the integration and select your **solar production** sensor and your net **grid power** sensor (import positive, export negative).
+2. On the integration's page, **add an appliance**: its switch and the number entity that sets its current.
 3. Pick the appliance's **mode** with its `Mode` select entity.
 4. Add the **EMS** card to a dashboard to watch it work.
 5. For the capacity tariff, add your meter's three **demand sensors** in the options.

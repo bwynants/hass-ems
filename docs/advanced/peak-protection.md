@@ -27,7 +27,7 @@ The optimizer scales each appliance against a **grid ceiling**, the lower of:
 
 The projection makes the setpoint step down progressively as a quarter tightens, well before the High limit itself is reached.
 
-- The projection is skipped in the **first minute** of a quarter, because the meter's running average lags the reset. Only the High limit applies then.
+- The projection is skipped in the **first minute** of a quarter, because the meter's running average lags the reset. The High limit applies then, with the aim limit as a flat rate for a start and for a setpoint.
 - The projection can only tighten the High limit, never loosen it for a start.
 - In a steady quarter the projection binds from the first minute and keeps the estimate under the High limit. The 0.1 kW under the High limit is therefore the only margin EMS keeps of its own; no extra reserve is held back on the High limit. How careful EMS is, is set with `peak_high_safety`: a larger value lowers the High limit and everything under it.
 
@@ -38,7 +38,7 @@ While it runs above its minimum, a peak elsewhere in the house is answered by lo
 - Its setpoint steers the quarter to the **aim limit** (0.1 kW under High). In the first minute, without a projection, it holds the aim limit as a flat rate, so the setpoint carries over the quarter boundary.
 - Whether it may **stay on** is judged on the projection to the **High limit**, not the shed limit.
 - An **on/off appliance** has nothing to lower and keeps the shed limit.
-- While an on/off appliance runs on grid power **beside** it, the appliance with a setpoint steers to the shed limit too and is judged on it, so it does not use up the room the on/off appliance is judged on.
+- While an on/off appliance runs on grid power **beside** it, or is about to, the appliance with a setpoint steers to the shed limit too and is judged on it, so it does not use up the room the on/off appliance is judged on.
 - A **start** is always judged on the shed limit (the aim limit in the first minute of a quarter), never on the High limit.
 
 ### The setpoint is planned, not chased
@@ -47,13 +47,13 @@ While such an appliance runs on grid power its setpoint follows what the house *
 
 - A **short burst** (a kettle) does not move the setpoint. The energy it cost comes back through the projection, spread over the rest of the quarter.
 - A **load that stays** moves it once, after about a minute and a half.
-- The setpoint is left alone inside a **band**: it goes up only for 0.5 A or more, down only for 0.2 A or more. A raise must also be worth it over the quarter, so late in a quarter it takes more (1 A with three minutes left, 3 A with one).
-- A **lowering** must be worth it as well: under 0.05 A of quarter average (`PLAN_LOWER_WORTH_AMPS`) it is not written. That is 0.75 A with a minute to go and 4.5 A with ten seconds, where the ceiling swings by amps for a few watts. A cut the peak gate asks for is always written.
-- **Ceilings from the previous quarter are not acted on.** The first cycle after a boundary can still hold the rest-of-quarter rate from seconds before it, hundreds of amps; that cycle raises nothing.
+- The setpoint is left alone inside a **band**: it goes up only for 0.5 A or more (or to its maximum), down only for 0.2 A or more. A raise must also be worth it over the quarter, so late in a quarter it takes more (1 A with three minutes left, 3 A with one).
+- A **lowering** must be worth it as well: under 0.05 A of quarter average (`PLAN_LOWER_WORTH_AMPS`) it is not written. That is 0.75 A with a minute to go and 4.5 A with ten seconds, where the ceiling swings by amps for a few watts. A cut the peak gate or the connection's own limit asks for is always written.
+- **Ceilings from the previous quarter are not acted on.** Seconds before a boundary the rest-of-quarter rate can be hundreds of amps. A [refresh between two cycles](restarts-and-lost-measurements.md#one-cycle-three-steps) just after it may still have that reading; it drops the projections and holds the aim limit as a flat rate.
 - **One reading does not cut to the minimum.** A car that starts to draw shows on the grid meter a cycle before its own power sensor reports it, so the house seems to draw that much more for one cycle. That reading is planned over like any burst.
 - In the **last minute** the setpoint is not raised past the High limit: what is left of the budget is not worth a sprint that is cut again at the boundary.
 
-All of this holds only while the appliance can still make up for it: as long as running on for another minute and acting then would still end the quarter under the High limit. Past that point the current reading decides and the cut is immediate.
+All of this holds only while the appliance can still make up for it: as long as running on for another minute and acting then would still end the quarter under the High limit. It also holds when the minimum would not save the quarter any more, but switching off a minute from now still does: a cut now gains nothing then. Past that point the current reading decides and the cut is immediate.
 
 ### The setpoint gap
 
@@ -77,7 +77,7 @@ When the charger is on but the car draws less than 0.5 A, the setpoint is not ra
 
 Priority decides who gets what is left, not who runs.
 
-- Every appliance that runs on grid power (`forced`, a force-charged car, `off_peak` at night or with `off_peak_full_by_day`) has its **minimum set aside**, plus 0.5 A (`RESERVE_MARGIN_AMPS`), before any setpoint is raised. A charger first in priority leaves a second one its minimum and takes the rest.
+- Every appliance that runs on grid power (`forced`, a force-charged car, a one-off charge, `off_peak` at night or with `off_peak_full_by_day`) has its **minimum set aside**, plus 0.5 A (`RESERVE_MARGIN_AMPS`), before any setpoint is raised. A charger first in priority leaves a second one its minimum and takes the rest.
 - An appliance that is **off** gets that only when its minimum still fits beside the minimums of the appliances ahead of it. Those lower their setpoint first; it starts once the room is really there.
 - When the minimums do **not** fit, the appliance last in priority goes first: it is throttled to its minimum and then shed. An appliance is not shed while one after it in priority is still on.
 - A short burst sheds neither: the appliances wait it out together, as a single one does.
@@ -109,7 +109,7 @@ An appliance's own draw is added back into the budget from its power sensor, whi
 
 ### Keeping a running appliance on
 
-Whether a **running** appliance may stay on is judged on the projected ceiling alone. Late in a quarter that started quietly, the momentary draw may pass the High limit while the quarter estimate is still under the shed limit. The quarter still has room then, so the appliance stays on.
+Whether a **running** appliance may stay on is judged on the projected ceiling alone (and on [the connection's own limit](../peak-protection.md#the-connections-own-limit), where one is set). Late in a quarter that started quietly, the momentary draw may pass the High limit while the quarter estimate is still under the shed limit. The quarter still has room then, so the appliance stays on.
 
 - It is kept on with its setpoint at least at `min_amps` (an on/off plug is simply left on), and is listed in `peak_limited_appliances`.
 - The switch-off wait only counts cycles in which the quarter has no room either.
@@ -123,18 +123,18 @@ A shed costs the rest of the quarter because of the lockout, and a load peak is 
 - The switch-off therefore comes when the house alone is about to fill the quarter. A short burst does not cost the appliance the quarter.
 - The price: a quarter that does need the shed ends close to the shed limit rather than well under it. That is what the 0.1 kW under the High limit is the margin for; raise `peak_high_safety` for more.
 - In the first minute, without a projection, the High limit stands in for it.
-- The deferral is off while the grid reading is stale, and it never starts an appliance.
+- The deferral is off while the grid reading is stale or the connection's own limit is passed, and it never starts an appliance.
 
 ## Ramping back up
 
-- **Bounded steps.** An upward setpoint write is at most 2 A (`FIXED_AMPS_MAX_STEP_UP`). Downward writes are never limited.
-- **Hold after a cut.** After a cut made for the grid ceiling, in any mode, there is no upward write for 60 s (`PEAK_CUT_HOLD_SECONDS`): the load that pushed the setpoint down is usually still there.
+- **Bounded steps.** With the quarter-hour sensors or a main fuse set, an upward setpoint write is at most 2 A (`FIXED_AMPS_MAX_STEP_UP`). Downward writes are never limited.
+- **Hold after a cut.** After a cut made for the grid ceiling, in any mode, there is no upward write for 60 s (`PEAK_CUT_HOLD_SECONDS`): the load that pushed the setpoint down is usually still there. A throttle to the minimum by the peak gate does not start this hold.
 - **Faster on grid power.** In `forced` mode, and in `off_peak` at night (or in all cheap hours with `off_peak_full_by_day`), the setpoint steps up every 30 s (`FIXED_AMPS_RAMP_UP_SECONDS`) instead of once per write window, so 6 → 16 A takes minutes rather than most of a quarter. The hold after a cut stays the brake.
-- **Up on the average, down on the moment.** A setpoint goes up on the lower of the current budget and its 30 s average (`SETPOINT_UP_AVERAGING_SECONDS`), and down on the current budget alone.
+- **Up on the average, down on the moment.** A setpoint that is not [planned](#the-setpoint-is-planned-not-chased) goes up on the lower of the current budget and its 30 s average (`SETPOINT_UP_AVERAGING_SECONDS`), and down on the current budget alone.
 - **Using the quarter's budget.** Where the projected ceiling is the looser one (a quarter that started quietly), a running appliance's setpoint is scaled against the projection instead of the High limit, so it uses what the quarter still has room for. Three things bound it:
   - **The appliance's own maximum.** The setpoint also climbs there in steps of 2 A per write, not in one go.
   - **A minimum horizon.** In the last 3 minutes of a quarter (`PEAK_BUDGET_MIN_HORIZON_SECONDS`) the room beyond the High limit is counted as if 3 minutes were left, so it shrinks toward the boundary instead of growing. The setpoint steps down with it and arrives at the boundary close to what the next quarter can hold.
-  - **No extra for a start or a first setpoint.** A start is judged on the lower of the two ceilings, and a setpoint written for the first time (after a restart) stays at what the High limit allows and climbs from there.
+  - **No extra for a start or a first setpoint.** A start is judged on the lower of the two ceilings, and a setpoint written for the first time (after a start, or after a restart that could not read the old one) stays at what the High limit allows and climbs from there.
 
   At the quarter boundary the setpoint is cut back to what a whole quarter can hold at once. On a small connection, set [the connection's own limit](../peak-protection.md#the-connections-own-limit): without it EMS does not know the main fuse.
 - **Lockout.** An appliance shed for the peak, by the optimizer or the Critical backstop, stays off until the next quarter: a restart would meet the same tight projection and be shed again. The lockout is stored, so a reload mid-quarter honours it.

@@ -49,7 +49,7 @@ Open the integration, **Add home battery**:
 | Power setpoint | ✅ | The number entity that sets the power. Its minimum, maximum and step are used |
 | Direction select | ❌ | The select that says whether the setpoint charges or discharges. Without one the setpoint is taken to be signed |
 | Operating mode select | ❌ | EMS switches it to the mode that obeys the setpoint before it writes |
-| Capacity (kWh) | ❌ | For the reserve in kWh and for [leaving room for the sun](#the-solar-forecast) |
+| Capacity (kWh) | ❌ | For the reserve in kWh, [leaving room for the sun](#leave-room-for-the-sun), *Smart* discharging, learning the efficiency and keeping what the stored energy was bought for |
 | Maximum charge power (W) | ❌ | Lower than the setpoint entity's maximum |
 | Maximum discharge power (W) | ❌ | Lower than the setpoint entity's maximum: 800 W on an ordinary socket, for example |
 | Discharge floor of the device (%) | ❌ | The state of charge the device itself never goes below (default 5) |
@@ -59,7 +59,6 @@ Open the integration, **Add home battery**:
 | Cost per cycle (per kWh) | ❌ | The wear per kWh discharged, in the currency of your prices (default 0: left out) |
 | Minimum discharge power (W) | ❌ | A shortfall under this is not discharged for (default 100; 0 discharges for any shortfall) |
 | Charge limit of the device (%) | ❌ | The state of charge at which it stops charging (default 100). Set it to the charge limit in the battery's own app: with a higher value here, a battery that stops at its own limit is reported as not doing what EMS asked |
-
 | Watts per unit of the setpoint | ❌ | Only for a setpoint that is not in W or kW: 230 for one in amps at 230 V, a hundredth of the rated power for one in percent |
 | Setpoint discharges on a positive value | ❌ | For a signed setpoint that works the other way round |
 | Power sensor is negative while charging | ❌ | For a single signed power sensor that works the other way round |
@@ -72,7 +71,7 @@ When you change the battery later (**Reconfigure**), these choices are in the *C
 
 Then:
 
-1. Leave the mode on **Unmanaged** for a day. The status sensor's `would_power` and `would_reason` attributes, and the [card](dashboard-card.md), show what EMS would do. Meanwhile the battery runs in its own mode: in a self-consumption mode with its own meter it also discharges into a car that is charging, which EMS cannot stop. Keep this phase short, or put the battery in a mode that does not discharge.
+1. Leave the mode on **Unmanaged** for a day. The status sensor's `would_power` and `would_reason` attributes, and the [card](dashboard-card.md), show what EMS would do in the mode *Solar only*. Meanwhile the battery runs in its own mode: in a self-consumption mode with its own meter it also discharges into a car that is charging, which EMS cannot stop. Keep this phase short, or put the battery in a mode that does not discharge.
 2. Set the **Peak reserve**.
 3. Choose a mode.
 
@@ -82,10 +81,10 @@ Not tested on the device. The preset was written from the source of the official
 
 - Use that integration, which talks to the battery locally over Modbus, and switch on third-party control in the Anker app.
 - **The preset fills in:** the state of charge, the battery charging and discharging power, the battery power setpoint, the battery power direction (*charge* / *discharge*), and the operating mode, with *third-party control* as the mode that obeys the setpoint and *self-consumption* as the mode to give the battery back in. The capacity and the device's two charge limits are read from the device.
-- **Maximum power:** the setpoint entity allows up to 10 kW, whatever the battery can do. The preset therefore fills in the factory defaults: 3,000 W charging and 800 W discharging. Raise the discharge power to 3,500 W only once the battery is on a dedicated circuit and that is unlocked in the Anker app.
+- **Maximum power:** the setpoint entity's own maximum is not always what your battery may do. The preset therefore fills in the factory defaults: 3,000 W charging and 800 W discharging. Raise the discharge power to 3,500 W only once the battery is on a dedicated circuit and that is unlocked in the Anker app.
 - **The setpoint and the direction only exist in third-party control.** In any other mode those two entities are unavailable in Home Assistant. That is expected: EMS switches the mode first and writes a cycle later.
 - Firmware up to 1.0.2.23 stops answering when the internet connection drops.
-- **Reading the setpoint back.** The integration's setpoint entity shows what was last written, not what the battery holds. Home Assistant's own `modbus` integration can read it next to the Anker integration (tested on a Solarbank Max AC); pick the sensor as *Setpoint readback sensor* and switch on *Readback is positive while discharging*:
+- **Reading the setpoint back.** The integration's setpoint entity shows what was last written, not what the battery holds. Home Assistant's own `modbus` integration can read it next to the Anker integration (tested on a Solarbank Max AC); pick the sensor as *Setpoint readback sensor*, with *Readback is positive while discharging* switched on (the preset does that):
 
   ```yaml
   modbus:
@@ -151,7 +150,7 @@ Above the reserve the battery charges according to its mode:
 | `unmanaged` | EMS does not drive the battery |
 
 - **The sun is shared by priority.** Appliances with a lower priority number take the surplus first; the battery takes what they leave, up to its maximum charge power; appliances after it get the rest. A full battery takes nothing.
-- **Charging from the grid stays under the quarter-hour limit**, and takes the room the appliances ahead of the battery leave.
+- **Charging from the grid stays under the quarter-hour limit** and, where a [main fuse](peak-protection.md#the-connections-own-limit) is set, under what the connection may carry. It takes the room the appliances ahead of the battery leave.
 - **[Charge once](modes.md#charge-once)** works for the battery too: one charge from the grid, now or in the next cheap period.
 
 In `full_solar` in winter there is little surplus, and the battery is then only the peak reserve.
@@ -185,7 +184,6 @@ The *Discharge for the house* select says in which tariff period the battery dis
 - **Without a peak tariff sensor** there is no off-peak period: only *Always* and *Never* are offered, and a stored *Smart* or *Only in the peak period* runs as *Always*.
 - With *Smart* and *Only in the peak period* the status reads *Kept for the peak period* in the off-peak period; the `offpeak_floor` attribute is the level it keeps.
 - *Smart* does not know when the next peak period starts or what the house will need in it: it only looks at whether the sun will refill what is discharged.
-- The select was called *Discharge in the off-peak period* up to 0.18.0, and *Only in the peak period* was its *Never*. An existing entity keeps its entity id and what it was set to.
 
 ### A boost: the battery for the car, once
 
@@ -196,6 +194,7 @@ The *Discharge for the house* select says in which tariff period the battery dis
 - **It is not weighed** against what a stored kWh costs, and ignores what is kept for the peak period: you asked for it.
 - **It stops at *Boost: discharge down to*** (a number on the battery; default the peak reserve). It never goes under the reserve, whatever is set. The charge then goes on from the grid: the select reads *Now*.
 - **It ends with the charge:** the car is full or unplugged, another car is plugged in, the time limit passes (*Charge once for at most*), or you choose another mode. See [Charge once](modes.md#charge-once).
+- **Not with an `unmanaged` battery:** the charge then runs as *Now*.
 - While a boost runs, every appliance sees what the battery gives, not only the one that asked.
 - The status reads *Discharging – boost for a one-off charge*.
 
@@ -214,7 +213,7 @@ When it waits, when it answers and what that does to the warnings is in [The qua
 
 With a solar forecast on the solar source of **Settings → Dashboards → Energy**, EMS works out what the sun is expected to offer the battery up to the end of the solar day: per hour, the part of the forecast that is counted on, less the house's learned load, up to the battery's maximum charge power.
 
-- **It is information**, on the *Expected sun for the battery* sensor and the card.
+- **By itself it is information**, on the *Expected sun for the battery* sensor and the card. It steers the battery only through [Leave room for the sun](#leave-room-for-the-sun) and the *Smart* choice of [Discharge for the house](#discharging-for-the-house-when).
 - How much of the forecast is counted on, and how today's own sun corrects it, is in [The solar forecast](advanced/battery.md#the-solar-forecast).
 
 ### Leave room for the sun
@@ -237,7 +236,7 @@ On the battery's own device:
 
 | Entity | Type | |
 |---|---|---|
-| **Status** | Sensor (enum) | What the battery is doing and why. Attributes: `mode`, `power` (the setpoint in force; positive charging), `would_power` and `would_reason` (what EMS would do, while `unmanaged`), `state_of_charge`, `charge_power`, `discharge_power`, `claimed_power` (what the appliances after it must leave), `before_appliances`, `peak_need`, `reserve`, `critical_reserve` (in force; 0 = off), `floor`, `usable_reserve_kwh`, `max_charge_power`, `max_discharge_power`, `charge_once`, `not_followed`, `boost`, `boost_floor`, `offpeak_floor`, `stored_cost` (what a kWh out of the battery costs, from what the energy above the reserve was [bought for](advanced/battery.md#what-a-stored-kwh-is-worth)) and `price_now` |
+| **Status** | Sensor (enum) | What the battery is doing and why. Attributes: `mode`, `power` (the setpoint in force; positive charging), `would_power` and `would_reason` (what EMS would do, while `unmanaged`), `state_of_charge`, `charge_power`, `discharge_power`, `claimed_power` (what the appliances after it must leave), `before_appliances`, `peak_need`, `reserve`, `critical_reserve` (in force; 0 = off), `floor`, `usable_reserve_kwh`, `max_charge_power`, `max_discharge_power`, `charge_once`, `not_followed`, `boost`, `boost_floor`, `offpeak_floor`, `stored_cost` (what a kWh out of the battery costs, from what the energy above the reserve was [bought for](advanced/battery.md#what-a-stored-kwh-is-worth)), `price_now` (what importing costs now), and the [efficiency](advanced/battery.md#the-efficiency-learnt): `efficiency`, `efficiency_learned`, `efficiency_charged_kwh`, `efficiency_needed_kwh` and `standby_kwh` |
 | **Helping prevent the peak** | Binary sensor | On while the battery discharges and that keeps the [quarter-hour peak](#the-quarter-hour-peak) down: nothing managed is left to cut and the house alone would end the quarter over the High limit. That is so below the reserve (status *Discharging – quarter-hour peak*) and above it, where it covers the house anyway. Attributes: `covers_peak` (it gives all of what the house is over, so the quarter is held under High; false when it is at its maximum and only lowers the quarter), `peak_need` and `discharge_power` (as on the status sensor) |
 | **Mode** | Select | See [Charging](#charging) |
 | **Peak reserve** | Number (%) | See [The reserve](#the-reserve) |
@@ -279,7 +278,7 @@ The states of *Status*:
 - **EMS sets the battery to 0 W** when *Auto switching* is switched off, when the grid sensors are stale or lost, when Home Assistant shuts down, and when the integration is reloaded or removed.
 - **After the mode is set to `unmanaged`** the battery is set to 0 W, given back in its own mode where that is configured, and then left alone: see [Taking over and giving back](advanced/battery.md#taking-over-and-giving-back).
 - **While the battery's sensors are unavailable** nothing is written. After a minute EMS assumes the worst case for the appliances: no charging is counted, and the last discharge is still counted.
-- **Nothing is charged from the grid while the house is over the quarter-hour limit.**
+- **No charge starts while the meter is over what the quarter-hour limit still allows.** One that already runs stops once no managed appliance is left to cut.
 - **What EMS cannot prevent:** if Home Assistant crashes or loses the battery, a battery without a watchdog keeps its last setpoint. A charge goes on to its charge limit and can set a peak; a discharge goes on to its floor.
 
 ## Repairs
@@ -287,9 +286,10 @@ The states of *Status*:
 | Issue | |
 |---|---|
 | *… does not do what EMS asked* | For 3 minutes the battery charged while told to stop, ran the other way, or did next to nothing on a setpoint of 500 W or more. Something else is driving it: its own app, another operating mode. Tapering off near full and stopping near empty are not reported |
-| *Commands to … are failing* | Writing the setpoint failed several cycles in a row |
+| *Commands to … are failing* | Writing the setpoint failed three cycles in a row |
+| *Source entity unavailable: …* | A sensor of the battery, or its operating mode select (without one: its power setpoint), has been missing or unavailable for more than 3 minutes |
 
-Both clear by themselves.
+They clear by themselves.
 
 ## Limits to know
 

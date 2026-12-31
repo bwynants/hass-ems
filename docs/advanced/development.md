@@ -43,20 +43,24 @@ container run --rm -v "$PWD":/src -w /src -e PYTHONDONTWRITEBYTECODE=1 \
 - **The core tests** still run on the machine itself with `python3 -m pytest tests -q`.
 - Docker or Podman take the same file: `docker build -t ems-ha-test -f tests/ha/Containerfile tests/ha`, then `docker run` with the same arguments.
 
-What they cover, each with one on/off appliance on a switch and sensors set by the test:
+What they cover, most with one on/off appliance on a switch and sensors set by the test:
 
 | File | What it checks |
 |---|---|
 | `test_startup.py` | The warm-up commands nothing until the sources, the demand ones included, report and gives up after the grace; a running appliance is taken over without a command; `unmanaged` is never commanded |
 | `test_shutdown.py` | Nothing is decided or commanded after `homeassistant_stop`, also in the last stage where `hass.is_stopping` is False again; a tariff change during shutdown is ignored |
 | `test_tariff_and_grid.py` | A tariff blip or an unavailable tariff sensor does not stop a night charge, a real change does; a lost grid reading starts nothing |
+| `test_single_tariff.py` | Without a tariff sensor `off_peak` is not offered; an appliance that still has it stored runs as `partial_solar` and is reported until another mode is chosen |
 | `test_reload.py` | A reload keeps the runtime state and sends no command; auto switching off commands nothing; a mode change is applied without a reload |
 | `test_car.py` | The connected-car sensor: the name is published, a dropout keeps the car, another name drops the held state of charge |
+| `test_charge_once.py` | *Charge once*: now and at the next off-peak period, how it ends, that it survives a reload, and that an `unmanaged` appliance is left alone |
 | `test_demand_room.py` | The room under the month peak, with what is drawn now and how much is too much |
 | `test_demand_alert.py` | The High / Critical announcement carries the power figures, and is not held once the shed has nothing left to do; a shed is not judged before the meter has seen it, and a plug whose sensor never drops does not hold High back |
 | `test_battery.py` | The home battery: the budget the appliances are left, a car is never fed, the reserve, a peak answered only once nothing is left to cut, the write order with a direction select, the stop on unload, the set-up flow, a stored kWh that costs too much, the off-peak choice, a boost, taking over a battery whose setpoint only exists in its control mode, giving it back, the Anker preset, the peak announcement held only while the battery covers the peak, the *Helping prevent the peak* binary sensor |
+| `test_sun.py` | The battery's sun plan follows how today's sun has gone so far, never above the forecast |
 | `test_grid_options.py` | The connection's own limit (a start refused, a switch-off, a battery charge from the grid, set and cleared in the form), `off_peak` at full rate by day, and an appliance that draws nothing at a peak |
 | `test_forms.py` | The set-up forms: every field in one section and with its text in each language, what is stored stays flat, a cleared field is dropped, an error keeps what was filled in |
+| `test_card.py` | The data behind the dashboard cards: the meter's own sensors in the layout, and today's forecast per hour |
 | `test_grid_stale.py` | A meter that is quiet on a flat load is not stale while the quarter average moves; with everything silent it is |
 | `test_one_loop.py` | The quarter is measured, decided on and judged in one cycle: the controller decides on that cycle's reading, a refresh between two cycles judges nothing, a control cycle that fails still judges, and so does one with auto-switching off |
 | `test_timing.py` | The peak scenarios with the meter late (`timing.py`: the clock moves a second at a time and the sensors show what was true 0, 10 or 20 s ago). Judged on rules that hold whatever the timing: no High or Critical in a quarter that ends under High, a quarter the house loses is announced, a home battery that can hold the quarter does, raises no flag while it does, and its discharge does not swing, and the ceilings the controller judges on were true a moment ago |
@@ -71,9 +75,12 @@ What they cover, each with one on/off appliance on a switch and sensors set by t
 | The home battery's decisions | `ems_core/battery.py` | `tests/test_battery.py` |
 | Reading entities, sending commands, start-up and shutdown | `control.py`, `battery_control.py`, `coordinator.py` | `tests/ha/` |
 | Battery presets: which entity of a known integration is what | `battery_presets.py` | `tests/ha/test_battery.py` |
-| Repairs, the card's data, the config flow | `issues.py`, `card.py`, `config_flow.py` | Not tested inside Home Assistant; checked on a running instance |
-| The dashboard card | `www/ems-card.js` | Not unit-tested |
+| The quarter-hour demand: reading the meter, High and Critical, the announcements | `ems_core/demand.py`, `ems_core/demand_alerts.py`, `demand_coordinator.py` | `tests/test_demand.py`, `tests/test_demand_alerts.py`, `tests/ha/` |
+| The solar forecast and the battery's sun plan | `ems_core/forecast.py`, `ems_core/profile.py`, `ems_core/solar_accuracy.py`, `sun.py` | `tests/test_forecast.py`, `tests/test_solar_accuracy.py`, `tests/ha/test_sun.py` |
+| Repairs, the cards' data, the config flow | `issues.py`, `card.py`, `config_flow.py` | `tests/test_issues.py`, `tests/ha/` |
+| The dashboard cards | `www/ems-card.js`, `www/ems-flow-card.js`, `www/ems-more-cards.js` | Not unit-tested |
 | The scenario viewer (a development tool) | `tools/scenario_viewer/` | `tests/test_scenario_viewer.py` |
+| The forecast backtest (a development tool) | `tools/forecast_backtest.py` | `tests/test_solar_accuracy.py` |
 
 Keep new decision logic in `ems_core/` so it stays testable.
 
@@ -101,7 +108,7 @@ Each line carries the state it started from, so any run of lines can be cut out 
 3. Commit the new file in `tests/scenarios/`. Give it a name that says what happened.
 4. Switch the recording off again.
 
-A recording holds appliance names, entity-independent ids and power readings. It holds no entity ids, tokens or location.
+A recording holds appliance names, entity-independent ids, power readings and, where configured, the car's name and state of charge. It holds no entity ids, tokens or location.
 
 ### When a scenario fails
 
@@ -119,7 +126,12 @@ That rewrites the recorded decisions to what the code decides now. Commit the sc
 
 ### The seed scenario
 
-`synthetic_base_load_step.jsonl` is generated, not recorded: one quarter with a car charging in `forced` mode and a base-load step from 1 to 3.2 kW between minutes 5 and 8, in a simple closed loop. It exists so the replay machinery is exercised before real scenarios are added. `python tests/scenario_tool.py synth` regenerates it.
+Two scenarios are generated, not recorded, each one quarter in a simple closed loop:
+
+- `synthetic_base_load_step.jsonl`: a car charging in `forced` mode and a base-load step from 1 to 3.2 kW between minutes 5 and 8.
+- `synthetic_two_chargers.jsonl`: two cars in `forced` mode, the second plugging in at minute 3, and a 2 kW kettle between minutes 8 and 9.
+
+`python tests/scenario_tool.py synth` regenerates both.
 
 ### Viewing one, with or without a battery
 
@@ -131,13 +143,13 @@ python3 tools/scenario_viewer/server.py      # then open http://localhost:8765
 
 - **What it shows:** per quarter and per cycle, the grid, solar, car and battery power; the meter's running quarter average (import only) against the High limit; High and Critical and their announcements as EMS works them out; the car's current and setpoint; the battery's charge and energy left; and every decision reason. Hover for the figures of one cycle; *Every cycle as a table* lists them all.
 - **A recorded battery is shown as it was:** the grid as the meter read it, the battery's power, charge and reasons, and the measured quarter next to the one without a battery.
-- **A battery can be put in.** Its power, capacity, starting charge, mode, priority, reserve and floor are set on the page, and it is run cycle by cycle as the coordinator runs it. The quarter table puts the result next to the recording.
+- **A battery can be put in.** Its power, capacity, starting charge, mode, priority, reserve, floor and when it discharges for the house are set on the page, and it is run cycle by cycle as the coordinator runs it. The quarter table puts the result next to the recording.
 - **The appliances are not decided again:** they draw what they drew in the recording. That holds for a peak discharge, which only comes once they are cut. A battery that charges ahead of an appliance would in reality have left it less; the page then says how much.
 - **Nobody switches off after Critical** holds the house and the appliances at their draw just before the first Critical cycle: what would have happened had nobody acted.
 - **The meter's quarter offset** comes from the recording, from the same site's newer recordings for an older one, or from a fit; it can be set by hand.
 - English and Dutch; the choice is kept in the link.
 
-`tests/test_scenario_viewer.py` replays every scenario with it and checks the 12 December cooking evening against what EMS did.
+`tests/test_scenario_viewer.py` replays every scenario with it and checks two recorded evenings against what EMS did.
 
 ## The solar forecast, hour by hour
 

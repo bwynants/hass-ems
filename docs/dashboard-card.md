@@ -5,7 +5,7 @@
 - **The card comes with the integration.** There is no dashboard resource to add: edit a dashboard, **Add card**, and pick **EMS**.
 - **It needs no entity ids.** It asks the integration which entities belong to it, so renamed entities keep working.
 - **It shows** the quarter-hour demand against its limits, each appliance with the reason it is on or off, and the most recent decisions.
-- **It controls** each appliance's mode and the *Auto switching* switch. The mode buttons can be hidden.
+- **It controls** each appliance's and the home battery's mode, *Charge once*, and the *Auto switching* switch. The mode and *Charge once* buttons can be hidden.
 - **A second card, *EMS flow*,** draws the same as a picture: see [The flow card](#the-flow-card).
 - **Six smaller cards** each answer one question: the running quarter, the battery, the decisions of the last hours, the month's peaks, the solar forecast, and a one-line tile. See [The smaller cards](#the-smaller-cards).
 - **After an update,** restart Home Assistant and reload the browser tab once.
@@ -33,7 +33,7 @@ All options are optional and can be set in the card's visual editor:
 |---|---|---|
 | `entry_id` | the first EMS entry | Which EMS entry to show |
 | `title` | the entry's title | |
-| `show_modes` | `true` | Show the mode buttons; `false` makes the appliance blocks read-only |
+| `show_modes` | `true` | Show the mode and *Charge once* buttons; `false` makes the appliance and battery blocks read-only |
 | `show_log` | `true` | Show the recent decisions |
 | `log_entries` | `8` | How many decisions to show (1–30) |
 
@@ -51,10 +51,10 @@ type: custom:ems-flow-card
 - **Right, where it goes:** the rest of the house, then the managed appliances in priority order.
 - **In the middle, EMS:** how many appliances are active and how much power is spare, or why it is not switching (auto switching off, waiting for the sensors, meter lost).
 - **A line is as thick as the power on it**, and its dots run the way the power flows. A battery that charges and a grid that is fed run the other way, in another colour.
-- **An appliance is coloured by what EMS decided:** green running, orange limited for the quarter-hour peak, red shed by the Critical backstop, blue waiting out a switch delay, grey off or unmanaged. Under its name is the reason, as on the status sensor.
+- **An appliance is coloured by what EMS decided:** green running, orange limited for the quarter-hour peak, red cut or shed by the Critical backstop, blue waiting out a switch delay, grey off or unmanaged. Under its name is the reason, as on the status sensor.
 - **The house** is what is left: what comes in, less what the battery takes and the appliances draw. An appliance without a power sensor is counted at its current times the voltage.
 - **Under the picture:** the quarter-hour estimate against the High limit and the month peak, with the time left.
-- **Click** a node for the history of its entity.
+- **Click** a node for the history of its entity (the house has none).
 
 It controls nothing; the modes are on the EMS card.
 
@@ -64,7 +64,7 @@ It controls nothing; the modes are on the EMS card.
 | `title` | the entry's title | |
 | `show_quarter` | `true` | Show the quarter-hour demand under the picture |
 
-It needs the solar and grid sensors of the set-up; without a grid sensor the grid and the house show no figure.
+It needs the solar and grid sensors of the set-up; while one of them gives no reading, that node and the house show no figure.
 
 ## The smaller cards
 
@@ -79,7 +79,7 @@ Six more cards come with the integration, each for one question. **Add card** an
 | EMS solar forecast | `custom:ems-forecast-card` | Today's forecast per hour against what came |
 | EMS tile | `custom:ems-tile-card` | One line for an overview or a phone |
 
-All take `entry_id` (default: the first EMS entry) and `title` (default: the card's own name; an empty title hides it). The decisions card also takes `hours` (default `12`, 1 to 48).
+All take `entry_id` (default: the first EMS entry) and `title` (default: the card's own name, none for the tile; an empty title hides it). The decisions card also takes `hours` (default `12`, 1 to 48).
 
 ### EMS quarter hour
 
@@ -111,7 +111,7 @@ All take `entry_id` (default: the first EMS entry) and `title` (default: the car
 
 - **Per hour of today**: the forecast as it stood when the hour began (light) and what was produced (solid). The running hour is lighter.
 - **Underneath**: how the last hours went against the forecast, and the share of the forecast EMS counts on, with the number of days it was learnt from. See [the forecast](battery.md).
-- The hours are recorded from the moment this version runs: on the first day there is little to see.
+- The hours are recorded from the moment EMS runs: on the first day there is little to see.
 
 ### EMS tile
 
