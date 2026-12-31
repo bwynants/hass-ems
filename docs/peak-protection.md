@@ -96,7 +96,8 @@ Once High or Critical is on, EMS has nothing left to cut: what remains is yours 
 
 - **Its value** is the average power the whole house may still draw from now to the end of the quarter without setting a new month peak.
 - **`reduce_by`** is how much the current draw (`power`) is over that. Switch off that much and the quarter ends at the month peak; a little more and it ends under it.
-- **0** means the peak can no longer be kept this quarter. Every kW less still lowers the new peak.
+- **`seconds_to_act`** is how long the house can go on at the current draw before all of that room is used up. A large `reduce_by` early in the quarter can wait, a small one near its end cannot: use this one to decide when to warn. It is empty while the draw fits, and 0 when there is no room left.
+- **0** as the value means the peak can no longer be kept this quarter. Every kW less still lowers the new peak.
 - The [dashboard card](dashboard-card.md) shows this as a warning in the quarter-hour block while High or Critical is on, and the `high` and `critical` announcements carry the same numbers.
 
 The figure is against the month peak itself, not the High limit: after a High the question is no longer the safety margin but the bill.

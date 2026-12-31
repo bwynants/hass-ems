@@ -35,4 +35,15 @@ async def test_room_under_the_month_peak(hass, freezer, calls):
     assert float(state.state) == 4.2
     assert state.attributes["power"] == 5.4
     assert state.attributes["reduce_by"] == 1.2
+    # 300 s left with room for 4.2 kW: at 5.4 kW that lasts 233 s.
+    assert state.attributes["seconds_to_act"] == 233
     assert state.attributes["month_max"] == 5.0
+
+    # Back to a draw that fits: nothing to do, so no time to do it in.
+    hass.states.async_set(
+        POWER, "3.0", {"device_class": "power", "unit_of_measurement": "kW"}
+    )
+    await run_cycles(hass, freezer, calls, 1)
+    state = hass.states.get(entity_id)
+    assert state.attributes["reduce_by"] == 0
+    assert state.attributes["seconds_to_act"] is None

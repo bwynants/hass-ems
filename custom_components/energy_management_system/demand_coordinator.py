@@ -18,7 +18,9 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
 from .helpers import read_kw
-from .ems_core.demand import quarter_flags, quarter_reset_offset, quarter_room, reduce_by_kw
+from .ems_core.demand import (
+    quarter_flags, quarter_reset_offset, quarter_room, reduce_by_kw, seconds_to_act,
+)
 from .ems_core.models import DemandResult
 from .ems_core.demand_alerts import DemandAlertState, resolve_quarter, step_alerts
 from .const import (
@@ -242,6 +244,7 @@ class QuarterlyDemandCoordinator(DataUpdateCoordinator):
             "peak_ceiling": None,
             "power": None,
             "reduce_by": None,
+            "seconds_to_act": None,
         }
 
     def _emit_alert(self, alerts: list[dict], alert_type: str, **attrs) -> None:
@@ -569,6 +572,7 @@ class QuarterlyDemandCoordinator(DataUpdateCoordinator):
         reduce_by = reduce_by_kw(power_consumed, peak_ceiling)
         if reduce_by is not None:
             reduce_by = round(reduce_by, 2)
+        seconds_left = max(DEMAND_QUARTER_SECONDS - reading.seconds_done, 1)
         return {
             "configured": True,
             "sourced": self._sourced_once,
@@ -596,6 +600,9 @@ class QuarterlyDemandCoordinator(DataUpdateCoordinator):
             "peak_ceiling": peak_ceiling,
             "power": round(power_consumed, 2),
             "reduce_by": reduce_by,
+            # How long it can go on like this before the room is used up;
+            # None while it fits.
+            "seconds_to_act": seconds_to_act(power_consumed, peak_ceiling, seconds_left),
             # The meter quarter these were worked out in, and how far it runs
             # behind the clock: the controller follows the same quarter and
             # does not act on ceilings from another one.
@@ -603,5 +610,5 @@ class QuarterlyDemandCoordinator(DataUpdateCoordinator):
             "quarter_offset": round(self.quarter_offset, 1),
             # The time left that the ceilings above are spread over: what
             # the controller takes off them is spread over the same.
-            "seconds_left": max(DEMAND_QUARTER_SECONDS - reading.seconds_done, 1),
+            "seconds_left": seconds_left,
         }

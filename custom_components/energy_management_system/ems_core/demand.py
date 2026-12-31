@@ -36,6 +36,22 @@ def reduce_by_kw(power_kw: float, peak_ceiling_kw: float | None) -> float | None
     return max(power_kw - peak_ceiling_kw, 0.0)
 
 
+def seconds_to_act(
+    power_kw: float, peak_ceiling_kw: float | None, seconds_left: float
+) -> int | None:
+    """How long (s) the house can go on drawing this much before the room is used up.
+
+    ``reduce_by_kw`` says how much has to go, this says how soon: the energy
+    still free under the month peak, at the draw as it is now. After that
+    even a house that draws nothing ends the quarter over it. 0 once there
+    is no room left. None while nothing has to be switched off, and without
+    a ceiling (the first seconds of a quarter).
+    """
+    if peak_ceiling_kw is None or power_kw <= peak_ceiling_kw:
+        return None
+    return int(max(seconds_left, 0) * max(peak_ceiling_kw, 0.0) / power_kw)
+
+
 def quarter_room(
     *,
     current_so_far: float,

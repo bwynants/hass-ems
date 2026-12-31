@@ -1,6 +1,6 @@
 """Tests for ems_core.demand — quarter-hour projection + High/Critical latch."""
 import pytest
-from ems_core.demand import compute_demand, reduce_by_kw, rest_of_quarter_kw
+from ems_core.demand import compute_demand, reduce_by_kw, rest_of_quarter_kw, seconds_to_act
 
 
 def _demand(**kw):
@@ -349,3 +349,28 @@ def test_reduce_by_is_what_the_draw_is_over_the_month_peak_ceiling():
     assert reduce_by_kw(3.6, 3.9) == 0.0
     # No ceiling yet (the first seconds of a quarter): not known.
     assert reduce_by_kw(3.6, None) is None
+
+
+def test_seconds_to_act_is_how_long_the_room_lasts_at_this_draw():
+    # 4.5 kW for 400 s is 0.5 kWh: at 6 kW that is gone in 300 s.
+    assert seconds_to_act(6.0, 4.5, 400) == 300
+    # Exactly then nothing is left, whatever the house does afterwards.
+    so_far, left, limit = 2.0, 400, 4.0
+    room = rest_of_quarter_kw(so_far, left, limit)
+    act = seconds_to_act(8.0, room, left)
+    assert rest_of_quarter_kw(so_far + 8.0 * act / 900, left - act, limit) == pytest.approx(0, abs=0.05)
+
+
+def test_seconds_to_act_is_not_known_while_nothing_has_to_go():
+    assert seconds_to_act(3.6, 3.9, 400) is None
+    assert seconds_to_act(3.9, 3.9, 400) is None
+    assert seconds_to_act(0.0, 0.0, 400) is None
+    # Exporting, and no ceiling yet (the first seconds of a quarter).
+    assert seconds_to_act(-1.0, 3.9, 400) is None
+    assert seconds_to_act(6.0, None, 890) is None
+
+
+def test_seconds_to_act_is_zero_without_room_and_never_past_the_quarter():
+    assert seconds_to_act(2.0, 0.0, 400) == 0
+    assert seconds_to_act(6.0, 4.5, 0) == 0
+    assert seconds_to_act(4.51, 4.5, 60) <= 60

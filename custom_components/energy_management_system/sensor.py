@@ -43,7 +43,8 @@ _DEMAND_SENSORS: list[tuple[str, str, dict[str, str] | None]] = [
     # For a person, once High or Critical is on: what the house may still
     # draw on average to the quarter's end without a new month peak.
     ("peak_ceiling", "peak_ceiling",
-     {"power": "power", "reduce_by": "reduce_by", "month_max": "month_max"}),
+     {"power": "power", "reduce_by": "reduce_by", "seconds_to_act": "seconds_to_act",
+      "month_max": "month_max"}),
 ]
 
 
