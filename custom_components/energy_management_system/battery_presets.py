@@ -39,11 +39,11 @@ PRESET_ANKER_SOLARBANK_MAX_AC = "anker_solarbank_max_ac"
 #   values       battery field -> value: fixed for this device
 PRESETS: dict[str, dict] = {
     # Anker SOLIX Solarbank Max AC through anker-charging/ha-anker-solix-official
-    # (read from its 1.5.1 source; not confirmed on a device). The setpoint
-    # and the direction only exist while the operating mode is third-party
-    # control, the direction has to be chosen before a setpoint is taken,
-    # and the setpoint's own maximum (10 kW) is not the device's: hence the
-    # maxima below, the factory defaults. 3500 W discharge needs a dedicated
+    # (in use on a device with its 1.6.0). The setpoint and the direction
+    # only exist while the operating mode is third-party control, the
+    # direction has to be chosen before a setpoint is taken, and the
+    # setpoint's own maximum is not always what the battery may do on its
+    # circuit: hence the maxima below, the factory defaults. 3500 W discharge needs a dedicated
     # circuit and is unlocked in the Anker app.
     PRESET_ANKER_SOLARBANK_MAX_AC: {
         "integration": "anker_solix_official",

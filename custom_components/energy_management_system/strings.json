@@ -27,8 +27,8 @@
               "peak_critical_safety": "Critical safety margin (kW)"
             },
             "data_description": {
-              "demand_power_current_peak_sensor": "Sensor reporting the running average power over the current 15-minute quarter. Enables the quarterly-demand sensors.",
-              "demand_power_consumed_sensor": "Sensor reporting current power consumption, used to project demand to the end of the quarter.",
+              "demand_power_current_peak_sensor": "Sensor reporting the running average power over the current 15-minute quarter. Together with the monthly peak sensor it enables the quarterly-demand sensors.",
+              "demand_power_consumed_sensor": "Optional. Sensor reporting current power consumption, used to project demand to the end of the quarter. Without it the estimate is only the average so far, and High and Critical come late.",
               "demand_month_max_sensor": "Sensor reporting the highest quarter-hour demand recorded this month. Required for the quarterly-demand sensors.",
               "main_fuse_amps": "Optional. The rating of your main fuse, per phase, as printed on it: 25 for 3 × 25 A. With the connection type below, EMS works out what the house may draw at any moment, and lets no managed appliance or battery charge take it over that, also when the quarter hour has room. EMS answers within 10 to 30 seconds and does not replace the fuse. It watches the total, not each phase: enter less if one phase carries much more than the others. Leave empty for no limit.",
               "connection_type": "How the house is connected; it is on your meter or your grid operator's contract. Only used with a main fuse.",
@@ -54,7 +54,7 @@
               "cost_peak": "Sensor or number entity with the price you pay per kWh imported during peak hours. Leave empty to use the default (0.40 €/kWh).",
               "cost_offpeak": "Sensor or number entity with the price you pay per kWh imported during off-peak hours. Leave empty to use the default (0.20 €/kWh).",
               "gain_peak": "Sensor or number entity with what you receive per kWh exported during peak hours; leave empty for the default (0.10 €/kWh). Read every cycle, so dynamic tariffs work. Together with the two import prices it drives the off_peak-mode breakeven decision.",
-              "gain_offpeak": "Sensor or number entity with what you receive per kWh exported during off-peak hours; leave empty for the default (0.10 €/kWh). Use the same entity as the peak one when your contract pays a single injection price."
+              "gain_offpeak": "Sensor or number entity with what you receive per kWh exported during off-peak hours; leave empty for the default (0.10 €/kWh). Use the same entity as the peak one when your contract pays a single injection price. Not used on a single tariff."
             }
           },
           "advanced": {
@@ -66,7 +66,7 @@
               "record_cycles": "Record control cycles to ems_cycles.jsonl"
             },
             "data_description": {
-              "voltage": "Voltage (or a number entity) used to convert watts to amps. Defaults to 230 V.",
+              "voltage": "Sensor or number entity with the grid voltage, used to convert watts to amps. Leave empty for 230 V.",
               "record_cycles": "Writes one line per 10-second cycle with the controller's inputs and decisions, for turning a real quarter into a regression test. Rotating, about 40 MB at most. Leave off unless you are capturing a scenario."
             }
           }
@@ -105,8 +105,8 @@
               "peak_critical_safety": "Critical safety margin (kW)"
             },
             "data_description": {
-              "demand_power_current_peak_sensor": "Sensor reporting the running average power over the current 15-minute quarter. Enables the quarterly-demand sensors.",
-              "demand_power_consumed_sensor": "Sensor reporting current power consumption, used to project demand to the end of the quarter.",
+              "demand_power_current_peak_sensor": "Sensor reporting the running average power over the current 15-minute quarter. Together with the monthly peak sensor it enables the quarterly-demand sensors.",
+              "demand_power_consumed_sensor": "Optional. Sensor reporting current power consumption, used to project demand to the end of the quarter. Without it the estimate is only the average so far, and High and Critical come late.",
               "demand_month_max_sensor": "Sensor reporting the highest quarter-hour demand recorded this month. Required for the quarterly-demand sensors.",
               "main_fuse_amps": "Optional. The rating of your main fuse, per phase, as printed on it: 25 for 3 × 25 A. With the connection type below, EMS works out what the house may draw at any moment, and lets no managed appliance or battery charge take it over that, also when the quarter hour has room. EMS answers within 10 to 30 seconds and does not replace the fuse. It watches the total, not each phase: enter less if one phase carries much more than the others. Leave empty for no limit.",
               "connection_type": "How the house is connected; it is on your meter or your grid operator's contract. Only used with a main fuse.",
@@ -132,7 +132,7 @@
               "cost_peak": "Sensor or number entity with the price you pay per kWh imported during peak hours. Leave empty to use the default (0.40 €/kWh).",
               "cost_offpeak": "Sensor or number entity with the price you pay per kWh imported during off-peak hours. Leave empty to use the default (0.20 €/kWh).",
               "gain_peak": "Sensor or number entity with what you receive per kWh exported during peak hours; leave empty for the default (0.10 €/kWh). Read every cycle, so dynamic tariffs work. Together with the two import prices it drives the off_peak-mode breakeven decision.",
-              "gain_offpeak": "Sensor or number entity with what you receive per kWh exported during off-peak hours; leave empty for the default (0.10 €/kWh). Use the same entity as the peak one when your contract pays a single injection price."
+              "gain_offpeak": "Sensor or number entity with what you receive per kWh exported during off-peak hours; leave empty for the default (0.10 €/kWh). Use the same entity as the peak one when your contract pays a single injection price. Not used on a single tariff."
             }
           },
           "advanced": {
@@ -144,7 +144,7 @@
               "record_cycles": "Record control cycles to ems_cycles.jsonl"
             },
             "data_description": {
-              "voltage": "Voltage (or a number entity) used to convert watts to amps. Defaults to 230 V.",
+              "voltage": "Sensor or number entity with the grid voltage, used to convert watts to amps. Leave empty for 230 V.",
               "record_cycles": "Writes one line per 10-second cycle with the controller's inputs and decisions, for turning a real quarter into a regression test. Rotating, about 40 MB at most. Leave off unless you are capturing a scenario."
             }
           }
@@ -173,7 +173,7 @@
           "data_description": {
             "priority": "Lower numbers run first when surplus is limited.",
             "fixed_amps": "Optional. Number entity the optimizer sets based on available excess, for an appliance whose current can be throttled; its own min/max become the appliance's amp limits. Leave empty for an on/off appliance and fill in 'Fixed current' instead.",
-            "fixed_current": "For an appliance that can only be switched on and off: the current it draws. Used when no 'Ampere to use' entity is selected; the appliance then starts only when this much is available and is never throttled. Leave empty for an appliance with a setpoint entity.",
+            "fixed_current": "For an appliance that can only be switched on and off: the current it draws. Used when no 'Ampere to use' entity is selected; it then counts as both the minimum and the maximum, and the appliance is never throttled. Leave empty for an appliance with a setpoint entity.",
             "power_sensor": "Optional sensor reporting the appliance's real power draw (W); used for budgeting instead of an estimate."
           },
           "sections": {
@@ -202,9 +202,9 @@
               },
               "data_description": {
                 "connected_sensor": "Optional binary sensor that says whether something is connected, such as a car at the charger; the appliance is skipped while it is off.",
-                "ev_soc_sensor": "Optional. State-of-charge sensor (%) of the car this charger serves. Setting it makes the appliance an EV charger: while the car is plugged in (connected sensor on) and its SoC is below the 'Force charge below' threshold, it charges from the grid as in the Always on mode (peak protection still applies). An unknown/unavailable SoC never forces.",
+                "ev_soc_sensor": "Optional. State-of-charge sensor (%) of the car this charger serves. Setting it makes the appliance an EV charger: while the car is plugged in (connected sensor on) and its SoC is below the 'Force charge below' threshold, it charges from the grid as in the Always on mode (peak protection still applies). While the car stays plugged in, the last reading is kept over a dropout of the sensor; without any reading it never forces.",
                 "ev_car_sensor": "Optional, for a charger that serves several cars. An entity whose state is the name of the car that is plugged in (a template sensor or an input_select). EMS shows the name with the appliance's status and treats a change of name as another car: what it learnt about the previous car (the held state of charge, how far it charges under its setpoint) is dropped, also when the charger never reported \"not connected\" in between.",
-                "is_battery": "The home battery then does not discharge for it, except in a one-off charge with the battery. Switch on for a second home battery, or for a charger without a car battery sensor. An appliance with a car battery sensor counts as one already."
+                "is_battery": "The home battery then does not discharge for it, except in a one-off charge with the battery or while this appliance is unmanaged. Switch on for a second home battery, or for a charger without a car battery sensor. An appliance with a car battery sensor counts as one already."
               }
             },
             "timing": {
@@ -236,7 +236,7 @@
           "data_description": {
             "priority": "Lower numbers run first when surplus is limited.",
             "fixed_amps": "Optional. Number entity the optimizer sets based on available excess, for an appliance whose current can be throttled; its own min/max become the appliance's amp limits. Leave empty for an on/off appliance and fill in 'Fixed current' instead.",
-            "fixed_current": "For an appliance that can only be switched on and off: the current it draws. Used when no 'Ampere to use' entity is selected; the appliance then starts only when this much is available and is never throttled. Leave empty for an appliance with a setpoint entity.",
+            "fixed_current": "For an appliance that can only be switched on and off: the current it draws. Used when no 'Ampere to use' entity is selected; it then counts as both the minimum and the maximum, and the appliance is never throttled. Leave empty for an appliance with a setpoint entity.",
             "power_sensor": "Optional sensor reporting the appliance's real power draw (W); used for budgeting instead of an estimate."
           },
           "sections": {
@@ -265,9 +265,9 @@
               },
               "data_description": {
                 "connected_sensor": "Optional binary sensor that says whether something is connected, such as a car at the charger; the appliance is skipped while it is off.",
-                "ev_soc_sensor": "Optional. State-of-charge sensor (%) of the car this charger serves. Setting it makes the appliance an EV charger: while the car is plugged in (connected sensor on) and its SoC is below the 'Force charge below' threshold, it charges from the grid as in the Always on mode (peak protection still applies). An unknown/unavailable SoC never forces.",
+                "ev_soc_sensor": "Optional. State-of-charge sensor (%) of the car this charger serves. Setting it makes the appliance an EV charger: while the car is plugged in (connected sensor on) and its SoC is below the 'Force charge below' threshold, it charges from the grid as in the Always on mode (peak protection still applies). While the car stays plugged in, the last reading is kept over a dropout of the sensor; without any reading it never forces.",
                 "ev_car_sensor": "Optional, for a charger that serves several cars. An entity whose state is the name of the car that is plugged in (a template sensor or an input_select). EMS shows the name with the appliance's status and treats a change of name as another car: what it learnt about the previous car (the held state of charge, how far it charges under its setpoint) is dropped, also when the charger never reported \"not connected\" in between.",
-                "is_battery": "The home battery then does not discharge for it, except in a one-off charge with the battery. Switch on for a second home battery, or for a charger without a car battery sensor. An appliance with a car battery sensor counts as one already."
+                "is_battery": "The home battery then does not discharge for it, except in a one-off charge with the battery or while this appliance is unmanaged. Switch on for a second home battery, or for a charger without a car battery sensor. An appliance with a car battery sensor counts as one already."
               }
             },
             "timing": {
@@ -376,7 +376,7 @@
                 "min_discharge_w": "Minimum discharge power (W)"
               },
               "data_description": {
-                "capacity_kwh": "Optional. Used for the reserve in kWh and for leaving room for the sun.",
+                "capacity_kwh": "Optional. Used for the reserve in kWh, leaving room for the sun, Smart discharging, learning the efficiency and keeping what the stored energy was bought for.",
                 "max_charge_w": "Optional. Lower than the power entity's own maximum, to charge with less.",
                 "max_discharge_w": "Optional. Lower than the power entity's own maximum: for example 800 W on an ordinary socket.",
                 "floor_soc": "The state of charge the device itself never discharges below. What lies between it and the reserve is what a peak can draw on.",
@@ -395,8 +395,8 @@
               },
               "data_description": {
                 "efficiency": "What comes back out of what goes in. With the prices from the set-up it decides whether storing and discharging pay.",
-                "charge_energy_sensor": "Optional. The battery's own lifetime counter of what it charged (kWh). With the discharge counter below, EMS learns the round-trip efficiency from them and uses it instead of the figure above, once the battery has charged three times its capacity. What it loses standing by is left out.",
-                "discharge_energy_sensor": "Optional. The battery's own lifetime counter of what it discharged (kWh).",
+                "charge_energy_sensor": "Optional. Lifetime counter of what the battery took from the house (kWh), preferably measured on its AC side: a counter of the cells leaves out the conversion losses. With the discharge counter below, EMS learns the round-trip efficiency from them and uses it instead of the figure above, once the battery has charged three times its capacity. What it loses standing by is left out.",
+                "discharge_energy_sensor": "Optional. Lifetime counter of what the battery gave to the house (kWh), measured on the same side as the charge counter.",
                 "cycle_cost": "The wear of the battery per kWh discharged, in the currency of your prices: purchase price ÷ (capacity × number of cycles). 0 leaves it out."
               }
             }
@@ -471,7 +471,7 @@
                 "min_discharge_w": "Minimum discharge power (W)"
               },
               "data_description": {
-                "capacity_kwh": "Optional. Used for the reserve in kWh and for leaving room for the sun.",
+                "capacity_kwh": "Optional. Used for the reserve in kWh, leaving room for the sun, Smart discharging, learning the efficiency and keeping what the stored energy was bought for.",
                 "max_charge_w": "Optional. Lower than the power entity's own maximum, to charge with less.",
                 "max_discharge_w": "Optional. Lower than the power entity's own maximum: for example 800 W on an ordinary socket.",
                 "floor_soc": "The state of charge the device itself never discharges below. What lies between it and the reserve is what a peak can draw on.",
@@ -490,8 +490,8 @@
               },
               "data_description": {
                 "efficiency": "What comes back out of what goes in. With the prices from the set-up it decides whether storing and discharging pay.",
-                "charge_energy_sensor": "Optional. The battery's own lifetime counter of what it charged (kWh). With the discharge counter below, EMS learns the round-trip efficiency from them and uses it instead of the figure above, once the battery has charged three times its capacity. What it loses standing by is left out.",
-                "discharge_energy_sensor": "Optional. The battery's own lifetime counter of what it discharged (kWh).",
+                "charge_energy_sensor": "Optional. Lifetime counter of what the battery took from the house (kWh), preferably measured on its AC side: a counter of the cells leaves out the conversion losses. With the discharge counter below, EMS learns the round-trip efficiency from them and uses it instead of the figure above, once the battery has charged three times its capacity. What it loses standing by is left out.",
+                "discharge_energy_sensor": "Optional. Lifetime counter of what the battery gave to the house (kWh), measured on the same side as the charge counter.",
                 "cycle_cost": "The wear of the battery per kWh discharged, in the currency of your prices: purchase price ÷ (capacity × number of cycles). 0 leaves it out."
               }
             }
@@ -514,7 +514,7 @@
   "issues": {
     "no_grid_sensor": {
       "title": "No grid power sensor is configured",
-      "description": "EMS reads the solar surplus from a grid power sensor. This installation has none: it ran on the estimate solar minus house load, which EMS no longer makes. Until a grid sensor is selected EMS holds the running appliances at their minimum and starts nothing.\n\nSelect a *Grid power sensor* in the EMS options: the net power at the meter, positive when importing and negative when exporting. This issue clears by itself once one is set."
+      "description": "EMS reads the solar surplus from a grid power sensor. This installation has none, so there is no surplus to go by. Until a grid sensor is selected EMS holds the running appliances at their minimum and starts nothing.\n\nSelect a *Grid power sensor* in the EMS options: the net power at the meter, positive when importing and negative when exporting. This issue clears by itself once one is set."
     },
     "grid_stale": {
       "title": "Grid sensors have stopped reporting",

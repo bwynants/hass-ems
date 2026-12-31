@@ -77,7 +77,7 @@ Then:
 
 ### Anker SOLIX Solarbank Max AC
 
-Not tested on the device. The preset was written from the source of the official integration (`anker-charging/ha-anker-solix-official`, version 1.5.1) and has to be confirmed on your unit.
+The preset is for the official integration (`anker-charging/ha-anker-solix-official`) and is in daily use on a Solarbank Max AC with version 1.6.0 of it.
 
 - Use that integration, which talks to the battery locally over Modbus, and switch on third-party control in the Anker app.
 - **The preset fills in:** the state of charge, the battery charging and discharging power, the battery power setpoint, the battery power direction (*charge* / *discharge*), and the operating mode, with *third-party control* as the mode that obeys the setpoint and *self-consumption* as the mode to give the battery back in. The capacity and the device's two charge limits are read from the device.

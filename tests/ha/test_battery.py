@@ -484,11 +484,11 @@ def set_demand(hass: HomeAssistant, average: float, power: float, month_max: flo
         )
 
 
-async def test_the_margins_that_were_settings_are_fixed_and_what_is_stored_is_ignored(
+async def test_the_shed_and_aim_margins_are_fixed_whatever_is_stored(
     hass, freezer, calls, batt_calls
 ):
-    """Up to 0.17 the shed and the aim margin were settings. Month peak
-    5.0 kW and the default High margin of 0.4: High is 4.6 kW, and both
+    """The shed and the aim margin are not settings. Month peak 5.0 kW
+    and the default High margin of 0.4: High is 4.6 kW, and both
     limits are 0.1 kW under it, whatever the entry still holds."""
     set_sources(hass)
     set_demand(hass, 1.0, 1.0, 5.0)

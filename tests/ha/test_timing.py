@@ -1,9 +1,7 @@
 """The peak scenarios, with the meter late.
 
 Every scenario runs for each lag of the meter (see ``timing.py``), and is
-judged on rules that must hold whatever the timing. Until 0.18.4 the
-demand side ran on a timer of its own and the scenarios also ran for each
-phase between the two; there is one loop now.
+judged on rules that must hold whatever the timing.
 """
 from datetime import datetime, timezone
 

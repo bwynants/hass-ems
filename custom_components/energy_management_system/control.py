@@ -127,7 +127,7 @@ def build_energy_input(
         is_peak = read_peak_tariff(hass, config)
     if is_peak is None:
         is_peak = True
-    # Pre-0.5 entries hold one export price under gain_export; it backs both
+    # An older entry may hold one export price under gain_export; it backs both
     # per-period prices until the options flow is saved with the new fields.
     legacy_gain = config.get(CONF_GAIN_EXPORT)
     return EnergyInput(

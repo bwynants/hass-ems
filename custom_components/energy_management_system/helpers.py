@@ -76,8 +76,8 @@ def sensors_stale(hass: HomeAssistant, entity_ids, max_age_seconds: float, now) 
 
     Detects a *frozen* source — an integration that is still present but no
     longer updating (``last_reported`` stops advancing). A missing/unset entity
-    is NOT reported stale here (that case is handled by the caller's own
-    fallback, e.g. grid → solar−house); only present-but-frozen ones are.
+    is NOT reported stale here (the caller handles that case itself); only
+    present-but-frozen ones are.
 
     Freshness is taken across *all* the given sources, so the grid picture is
     judged on both directions of flow: a net/export sensor and the meter's

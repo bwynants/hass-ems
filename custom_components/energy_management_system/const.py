@@ -54,9 +54,8 @@ def get_battery(entry: ConfigEntry) -> dict[str, Any] | None:
 # Global configuration
 CONF_SOLAR_PRODUCTION = "solar_production_sensor"
 CONF_GRID_EXPORT = "grid_export_sensor"
-# Up to 0.17 a house load sensor stood in for a missing grid sensor
-# (surplus = solar − house). It is no longer read; the key is dropped from
-# the stored config when the options are next saved.
+# A key an older entry may still hold. Not read; dropped from the stored
+# config when the options are next saved.
 LEGACY_CONF_HOUSE_LOAD = "house_load_sensor"
 CONF_PEAK_TARIFF_SENSOR = "peak_tariff_sensor"
 # Optional: a Workday binary sensor (on = working day). Tells the learned house
@@ -76,7 +75,7 @@ CONF_COST_PEAK = "cost_peak"
 CONF_COST_OFFPEAK = "cost_offpeak"
 CONF_GAIN_PEAK = "gain_peak"
 CONF_GAIN_OFFPEAK = "gain_offpeak"
-# Legacy single export price (pre-0.5). Still read as the fallback for both
+# Legacy single export price. Still read as the fallback for both
 # gain_peak and gain_offpeak; the options flow retires it on the next save.
 CONF_GAIN_EXPORT = "gain_export"
 
@@ -87,11 +86,10 @@ CONF_DEMAND_MONTH_MAX_SENSOR = "demand_month_max_sensor"
 CONF_MINIMAL_PEAK_WARNING = "minimal_peak_warning"
 CONF_PEAK_HIGH_SAFETY = "peak_high_safety"
 CONF_PEAK_CRITICAL_SAFETY = "peak_critical_safety"
-# A setting up to 0.17; the shed limit is now the aim limit. Dropped from
-# the stored config when the options are next saved.
+# Keys an older entry may still hold. Not read (the margin is fixed, see
+# ems_core.const.PEAK_AIM_SAFETY); dropped from the stored config when the
+# options are next saved.
 LEGACY_CONF_PEAK_SHED_SAFETY = "peak_shed_safety"
-# A setting up to 0.17; now fixed (ems_core.const.PEAK_AIM_SAFETY). Dropped
-# from the stored config when the options are next saved.
 LEGACY_CONF_PEAK_AIM_SAFETY = "peak_aim_safety"
 
 CONF_RUNTIME_MODES = "runtime_modes"

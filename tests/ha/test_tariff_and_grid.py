@@ -103,9 +103,8 @@ async def test_grid_power_starts_nothing_in_a_short_gap_either(hass, freezer, ca
 async def test_an_entry_without_a_grid_sensor_starts_nothing_and_says_why(
     hass, freezer, calls
 ):
-    """An entry from before the grid sensor was required ran on solar minus
-    house load. That estimate is gone: nothing is started, and a repair asks
-    for a grid sensor. The house load sensor it still names is not read."""
+    """Without a grid sensor in the entry nothing is started, and a repair
+    asks for one. A house load sensor the entry still names is not read."""
     set_sources(hass, solar=6000, house=500)
     coordinator = await setup(hass, make_entry(
         "full_solar", entry_data={"grid_export_sensor": None, "house_load_sensor": "sensor.house"},

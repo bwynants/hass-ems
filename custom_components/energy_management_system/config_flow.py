@@ -230,7 +230,7 @@ def _global_schema(current: dict | None) -> vol.Schema:
         # Unset ⇒ the built-in defaults.
         _suggest_marker(CONF_COST_PEAK, current): SENSOR_ENTITY_SELECTOR,
         _suggest_marker(CONF_COST_OFFPEAK, current): SENSOR_ENTITY_SELECTOR,
-        # Export compensation per tariff period; a pre-0.5 entry's single
+        # Export compensation per tariff period; an older entry's single
         # gain_export seeds both until the form is saved once.
         _suggest_marker(CONF_GAIN_PEAK, current, legacy_key=CONF_GAIN_EXPORT): SENSOR_ENTITY_SELECTOR,
         _suggest_marker(CONF_GAIN_OFFPEAK, current, legacy_key=CONF_GAIN_EXPORT): SENSOR_ENTITY_SELECTOR,

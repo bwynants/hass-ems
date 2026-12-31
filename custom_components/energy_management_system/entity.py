@@ -11,9 +11,8 @@ class EMSEntity(CoordinatorEntity):
     """Base entity binding all EMS entities to the single "EMS" device.
 
     Provides the shared ``device_info`` so every platform entity attaches to the
-    one device keyed on the config entry. ``_attr_has_entity_name`` is enabled by
-    default; entities that supply their own full name (e.g. the per-appliance
-    mode select) set it back to ``False``.
+    one device keyed on the config entry. An entity's name is its own part only;
+    Home Assistant puts the device's name before it.
     """
 
     _attr_has_entity_name = True

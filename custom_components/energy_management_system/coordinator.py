@@ -766,8 +766,8 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
                     "minutes": str(ISSUE_SOURCE_UNAVAILABLE_SECONDS // 60),
                 },
             )
-        # No grid sensor: an entry from before it was required, which ran on
-        # the solar − house estimate. There is nothing to control on.
+        # No grid sensor (an entry stored without one): there is nothing to
+        # control on.
         if not config.get(CONF_GRID_EXPORT):
             wanted[self.issues.issue_id(ISSUE_NO_GRID_SENSOR)] = (ISSUE_NO_GRID_SENSOR, {})
         # A mode that waits for a cheap period the contract does not have.
@@ -902,7 +902,7 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
 
     def _grid_lost(self, config, energy, now) -> bool:
         """True once the grid sensor has been unreadable for a while, and at
-        once when none is configured (an entry from before it was required)."""
+        once when none is configured (an entry stored without one)."""
         if not config.get(CONF_GRID_EXPORT):
             return True
         if energy.grid_w is not None:
@@ -1642,8 +1642,7 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         self._verify_commands(inputs, now)
         self._update_issues(config, inputs, raw_by_uid, now, grid_stale)
         # The grid sensor itself unreadable (not merely quiet) for a while:
-        # the budget below would rest on the solar − house fallback, which
-        # knows nothing of the base load. Running appliances are then held at
+        # there is no surplus to go by. Running appliances are then held at
         # their minimum and nothing is started (see ems_core `_hold_at_min`).
         measurement_lost = self._grid_lost(config, energy, now)
 
@@ -1759,10 +1758,9 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
         # Roll the excess into the averaging history on EVERY cycle — critical
         # and disabled ones included — so the rolling average stays continuous
         # and the first post-critical cycle doesn't act on stale samples.
-        # Not while the grid measurement is lost: the fallback estimate would
-        # sit in the averaging windows long after the reading is back.
-        # Nor for a cycle without a grid reading: the estimate is what
-        # stands in for it until it counts as lost.
+        # Not in a cycle without a grid reading, lost or not yet: the 0 that
+        # stands in for it would sit in the averaging windows long after the
+        # reading is back.
         if not measurement_lost and not grid_unknown:
             if claim_priority is None:
                 ems_core.record_excess(inputs, self.appliance_states, excess_amps)

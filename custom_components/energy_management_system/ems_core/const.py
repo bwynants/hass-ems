@@ -134,8 +134,8 @@ DECISION_REASONS = [
 DECISION_LOG_MAXLEN = 300
 
 # Lost grid measurement. Once the configured grid sensor has been unavailable
-# for this long, the controller stops trusting its budget (the solar − house
-# fallback knows nothing of the base load): running appliances are held at
+# for this long, the controller stops deciding on a budget (there is no
+# surplus to go by): running appliances are held at
 # min_amps and nothing is started, until the reading is back. Not switched
 # off: a meter that is silent does not show an overload. Shorter than the
 # start-up grace on purpose — an appliance at full current on a blind budget
@@ -277,8 +277,7 @@ SHED_SETTLE_MAX_SECONDS = 60
 # instantaneous High ceiling. Setpoints are lowered against it first; the
 # shed is the last resort. The margin is PEAK_AIM_SAFETY, further down: one
 # fixed margin under the High limit for on/off appliances and setpoints
-# alike. (Up to 0.17 it was a setting of its own, 0.3 kW by default; how
-# careful EMS is, is now set with the High safety margin alone.)
+# alike. How careful EMS is, is set with the High safety margin alone.
 # The projection is skipped this long into a quarter: the current-average
 # source resets a few seconds after the boundary, and a stale value with
 # ~900 s remaining projects a ceiling that is nonsense in either direction.
@@ -330,7 +329,7 @@ PEAK_BUDGET_MIN_HORIZON_SECONDS = 180
 # over where it was aimed. Whether such an appliance may stay on is judged
 # on the High limit itself; an on/off appliance keeps the shed limit.
 # Not a setting: what it covers is the lag between a write and the meter,
-# which is EMS's own and not the house's. (It was one up to 0.17.) It is
+# which is EMS's own and not the house's. It is
 # the shed margin as well: what an on/off appliance is kept on against,
 # and what a start is judged on.
 PEAK_AIM_SAFETY = 0.1
