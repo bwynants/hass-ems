@@ -261,6 +261,25 @@ def test_off_peak_breakeven_uses_peak_period_export_gain():
     assert res.active == []
 
 
+def test_off_peak_waits_while_exporting_beats_the_off_peak_price():
+    # Peak hours with plenty of sun: sold at 0.25 now and bought back at 0.20
+    # tonight, so not even a full solar run is worth it.
+    def run(gain, mode=MODE_OFF_PEAK, is_on=False):
+        st = ApplianceState()
+        st.is_on = is_on
+        st.last_change = T0 - timedelta(seconds=3600)
+        st.excess_history.extend([12.0] * 18)
+        app = _app(mode=mode, min_amps=6, entity_on=is_on)
+        return optimize([app], {"a": st}, excess_amps=12.0, peak_amps=None,
+                        energy=_energy(off_peak=False, gain_peak=gain), now=T0).active
+
+    assert run(0.25) == []
+    assert run(0.25, is_on=True) == []      # one that runs is stopped
+    assert run(0.20) == ["a"]               # no difference: use the sun
+    assert run(0.10) == ["a"]
+    assert run(0.25, mode=MODE_PARTIAL_SOLAR) == ["a"]  # a solar mode ignores prices
+
+
 def test_energy_input_gain_now_follows_tariff_period():
     e = _energy(off_peak=False, gain_peak=0.06, gain_offpeak=0.04)
     assert e.gain_now == 0.06

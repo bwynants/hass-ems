@@ -70,10 +70,15 @@ def breakeven(min_amps, cost_peak, cost_offpeak, gain_export):
     ``EnergyInput.gain_now`` — the peak-period rate, since this gate only
     runs during peak hours.
 
+    Infinite while exporting earns more than the off-peak price: selling the
+    sun now and buying back later is then cheaper, however much sun there is.
+
     Fails CLOSED on a degenerate or negative denominator (export gain at or
     above the peak cost): running at peak can then never beat waiting, so the
     threshold saturates to infinity instead of 0 ("always run").
     """
+    if gain_export > cost_offpeak:
+        return float("inf")
     denom = cost_peak - gain_export
     if denom > 0.001:
         return min_amps * (cost_peak - cost_offpeak) / denom

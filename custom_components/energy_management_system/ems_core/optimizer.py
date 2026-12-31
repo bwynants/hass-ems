@@ -399,7 +399,11 @@ def _basic_condition(
             return why(True, REASON_SOLAR)
         return why(False, REASON_SOLAR_SPIKE if spike else REASON_NO_SURPLUS)
 
-    if remaining >= required_a:
+    # off_peak mode chooses on price. While a kWh exported now earns more than
+    # it costs in the off-peak period, waiting beats even a full solar run.
+    # (Only peak hours get here in that mode.)
+    waiting_pays = mode == MODE_OFF_PEAK and energy.gain_now > energy.cost_offpeak
+    if remaining >= required_a and not waiting_pays:
         _LOGGER.debug("%s mode=%s, remaining=%s, required_a=%s", name, mode, remaining, required_a)
         return why(True, REASON_SOLAR)
 

@@ -20,7 +20,7 @@ Each appliance gets a **Select** entity to change its mode from the HA UI. Modes
 | `partial_solar` | Runs when averaged excess solar ≥ `partial_min_excess_amps` A, or when the excess of the moment covers `min_amps` by itself *(default)*. **Start/stop are asymmetric** with the same 0.5 A deadband as the `min_amps` gate (`ON_OFF_HYSTERESIS_AMPS`): to *start*, the averaged excess must clear the threshold by that margin; once *on* it holds down to the threshold itself, so an average hovering at the threshold can't flip it each time the time hysteresis expires |
 | `full_solar` | Solar-only — never imports from the grid, no partial-coverage or off-peak fallback. **Start/stop are asymmetric:** to *start*, both the current *and* the averaged solar excess must cover the appliance (`remaining ≥ min_amps` **and** `avg_excess ≥ min_amps`), so a momentary spike won't commit it to a run it can't sustain; to *stay on*, only the averaged excess must still cover it (`avg_excess ≥ min_amps`), so a short solar dip won't drop a long-running appliance the next cycle |
 | `forced` | Runs whenever it can reach `min_amps`. Solar surplus and grid peak-headroom are **additive**: solar is used *on top of* grid power, scaling the setpoint up to `max_amps` (the grid-imported part stays bounded by the High/peak limit). An adjustable charger steers the quarter to the aim limit (`High limit − 0.1 kW`), which keeps it steadily below the demand cap. Without the quarter-hour sensors there is no such room to scale into: it runs at `min_amps`, more only on solar surplus |
-| `off_peak` | Runs freely during the **cheapest** tariff period. That is normally the off-peak window; but with dynamic tariffs, when the peak price drops **below** the off-peak price the peak window becomes the cheap one and it runs freely there too. Otherwise (peak hours, peak dearer) it runs when the excess of the moment covers `min_amps`, or when the averaged excess passes a breakeven calculated from the import and export prices. During off-peak hours **at sundown** (solar ≤ `SUNDOWN_SOLAR_W`) it scales up on cheap grid like `forced` — additive budget up to the peak limit — instead of running at `min_amps`. (Eligibility only — the quarter-hour demand cap still applies.) |
+| `off_peak` | Runs freely during the **cheapest** tariff period. That is normally the off-peak window; but with dynamic tariffs, when the peak price drops **below** the off-peak price the peak window becomes the cheap one and it runs freely there too. Otherwise (peak hours, peak dearer) it runs when the excess of the moment covers `min_amps`, or when the averaged excess passes a breakeven calculated from the import and export prices. While exporting earns more than the off-peak price it does not run on the sun at all: see [When exporting pays more](#when-exporting-pays-more). During off-peak hours **at sundown** (solar ≤ `SUNDOWN_SOLAR_W`) it scales up on cheap grid like `forced` — additive budget up to the peak limit — instead of running at `min_amps`. (Eligibility only — the quarter-hour demand cap still applies.) |
 | `unmanaged` | EMS ignores the appliance entirely: it neither switches it on/off nor adjusts its amps, and its draw is treated as base load. A [home battery](battery.md#discharging) that discharges for the house therefore also discharges for it, a car included. This is how an appliance is taken out of EMS's hands |
 
 ## Off-peak by day
@@ -34,6 +34,14 @@ In the cheap hours an `off_peak` appliance always runs. How fast depends on the 
 
 - **It needs the quarter-hour sensors.** Without them there is no limit to scale up to, and the setting does nothing.
 - **It changes the cheap hours only.** In the dear hours the condition in the table above applies.
+
+## When exporting pays more
+
+In the dear hours an `off_peak` appliance runs on the sun because that costs only the export compensation you miss. When that compensation (`gain_peak`) is **higher than the off-peak import price** (`cost_offpeak`), waiting is cheaper: the sun is sold now and the energy bought back in the cheap hours. EMS then does not start the appliance in the dear hours, however much sun there is, and the status reads *Off – peak tariff, surplus below breakeven*. One that is running stops after its usual delay.
+
+- With compensation of 0.30 and an off-peak price of 0.20 €/kWh, waiting saves 0.10 €/kWh.
+- When the peak price is the lower of the two import prices, the appliance runs freely as described above.
+- To charge on the sun by day whatever the prices are, choose `partial_solar` or `full_solar`.
 
 ## A single tariff
 

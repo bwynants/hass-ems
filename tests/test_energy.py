@@ -65,6 +65,10 @@ def test_breakeven():
     # CLOSED: running at peak can never beat waiting, threshold saturates.
     assert breakeven(6, 0.10, 0.20, 0.10) == float("inf")
     assert breakeven(6, 0.10, 0.20, 0.20) == float("inf")
+    # Exporting earns more than the off-peak price: no amount of sun is enough.
+    assert breakeven(6, 0.40, 0.20, 0.25) == float("inf")
+    # As much as the off-peak price: worth it once the sun covers it all.
+    assert abs(breakeven(6, 0.40, 0.20, 0.20) - 6) < 1e-9
 
 
 def test_actual_amps_priority_measured_then_fixed_then_min():
