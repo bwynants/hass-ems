@@ -177,6 +177,10 @@ async def test_below_the_reserve_the_battery_comes_before_everything(
     set_sources(hass, grid=-2000.0, solar=3000.0, house=1000.0)
     set_battery(hass, soc=10.0)
     coordinator = await setup(hass, make_entry(battery_priority=150))
+    await run_cycles(hass, freezer, calls, 1)
+    # It does: the meter reads zero and its own meter 2 kW.
+    set_sources(hass, grid=0.0, solar=3000.0, house=1000.0)
+    set_battery(hass, soc=10.0, charge=2000.0)
     await run_cycles(hass, freezer, calls, 2)
 
     assert batt_calls.power[-1] == 2000.0
@@ -298,6 +302,10 @@ async def test_unloading_stops_the_battery(hass, freezer, calls, batt_calls):
     set_battery(hass)
     entry = make_entry()
     await setup(hass, entry)
+    await run_cycles(hass, freezer, calls, 1)
+    # It does: the meter reads zero and its own meter 2 kW.
+    set_sources(hass, grid=0.0, solar=3000.0, house=1000.0)
+    set_battery(hass, charge=2000.0)
     await run_cycles(hass, freezer, calls, 2)
     assert batt_calls.power[-1] == 2000.0
 

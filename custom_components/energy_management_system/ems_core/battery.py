@@ -58,17 +58,19 @@ CRITICAL_BAND_SOC = 5.0
 RESUME_HYSTERESIS_SOC = 2.0
 # A setpoint is written only when it differs this much from the one in
 # force: WRITE_DEADBAND_W, or WRITE_DEADBAND_SHARE of it when that is more.
-# Going to zero and a peak discharge are always written. While charging
-# the band is CHARGE_DEADBAND_W: each write is a write to the device, and
-# 100 W either way of the sun costs next to nothing. A discharge keeps the
-# narrow band: what it gives too much goes out to the grid at export price.
+# Going to zero and a peak discharge are always written.
 WRITE_DEADBAND_W = 50.0
-CHARGE_DEADBAND_W = 100.0
 WRITE_DEADBAND_SHARE = 0.03
-# A setpoint that follows the sun or the house goes up at most once per this
-# many seconds; it comes down every cycle. Fewer writes, and a battery that
-# does more than it should is corrected at once.
+# A setpoint that follows the house or charges from the grid goes up at most
+# once per this many seconds; it comes down every cycle. Right after a write
+# the setpoint is counted as what the battery does (see SETTLE_SECONDS); a
+# meter that does not show it yet reads as more room, and raised on that it
+# would go over the connection or quarter-hour limit, or feed the grid.
 WRITE_UP_SECONDS = 20
+# Charging on the sun it goes up every cycle: too much costs a little from
+# the grid for a cycle. Just under a cycle, so a refresh between two cycles
+# does not raise it a second time.
+WRITE_UP_SOLAR_SECONDS = 8
 # A setpoint that follows the sun or the house moves this share of the way
 # to what is wanted per write, so a reading that lags the battery (its own
 # meter is polled more slowly than the grid's) cannot make it swing. A step
@@ -95,12 +97,13 @@ DEFICIT_CYCLES = 6
 # not the one of a single cycle: a kettle switched on for ten seconds, or a
 # cloud, does not stop it, and the start of a few tens of watts does not
 # start it. It starts once that average reaches SOLAR_START_W and stops when
-# it falls under half of it. Each start and stop is a write to the device.
-SURPLUS_CYCLES = 6
+# it falls under half of it. Half a minute: longer goes on charging from the
+# grid after a cloud, and shorter swings when the meter reads a cycle late.
+SURPLUS_CYCLES = 3
 SOLAR_START_W = 100.0
 # A decision this soon (s) after the last sample replaces it instead of
 # adding one: a refresh between two cycles (a trigger entity changed) does
-# not make the minute shorter.
+# not make the average shorter.
 SURPLUS_SAMPLE_SECONDS = 8
 # A peak is answered once the need reaches this share of the battery's
 # discharge power, not before. The need is what the house is over, spread
@@ -903,7 +906,7 @@ def _wanted(batt: BatteryInput, state: BatteryState, ctx: BatteryContext,
             # Exporting it pays more than storing it will save.
             charge = 0.0
         else:
-            # On the minute's average (see SURPLUS_CYCLES): started at
+            # On the average (see SURPLUS_CYCLES): started at
             # SOLAR_START_W, kept down to half of it.
             room = sum(state.surpluses) / len(state.surpluses)
             charging = (state.power_w or 0.0) > 0
@@ -1021,12 +1024,13 @@ def _gate(batt: BatteryInput, state: BatteryState, target: float, reason: str,
         or reason in (REASON_PEAK, REASON_HELD)
     )
     if not urgent:
-        band = CHARGE_DEADBAND_W if target > 0 else WRITE_DEADBAND_W
-        if abs(target - previous) < max(band, WRITE_DEADBAND_SHARE * abs(previous)):
+        if abs(target - previous) < max(WRITE_DEADBAND_W, WRITE_DEADBAND_SHARE * abs(previous)):
             return previous, False, reason
-        # Up at most once per WRITE_UP_SECONDS; down at once.
+        # Up at most once per WRITE_UP_SECONDS (on the sun: every cycle);
+        # down at once.
+        wait = WRITE_UP_SOLAR_SECONDS if reason == REASON_CHARGING_SOLAR else WRITE_UP_SECONDS
         if abs(target) > abs(previous) and state.written_at is not None and (
-            now - state.written_at < timedelta(seconds=WRITE_UP_SECONDS)
+            now - state.written_at < timedelta(seconds=wait)
         ):
             return previous, False, reason
     return target, True, reason

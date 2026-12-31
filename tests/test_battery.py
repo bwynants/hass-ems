@@ -414,23 +414,44 @@ def test_a_few_tens_of_watts_do_not_start_it():
         d, _ = run(batt(), ctx(80.0), state, NOW + timedelta(seconds=10 * i))
         assert d.power_w == 0.0
     d, _ = run(batt(), ctx(400.0), state, NOW + timedelta(seconds=100))
-    # (5 x 80 + 400) / 6
-    assert (d.power_w, d.reason) == (pytest.approx(133.0, abs=1), battery.REASON_CHARGING_SOLAR)
+    # (2 x 80 + 400) / 3
+    assert (d.power_w, d.reason) == (pytest.approx(186.0, abs=1), battery.REASON_CHARGING_SOLAR)
 
 
 def test_one_cycle_of_import_does_not_stop_it():
-    """A kettle for ten seconds: the charge dips, it does not stop and start."""
+    """A kettle for ten seconds: the charge dips, it does not stop and start.
+    On a surplus that is small next to the kettle it does stop."""
+    for sun, stops in ((1000.0, False), (400.0, True)):
+        state = BatteryState()
+        for i in range(battery.SURPLUS_CYCLES):
+            run(batt(), ctx(sun), state, NOW + timedelta(seconds=10 * i))
+        t = NOW + timedelta(seconds=10 * battery.SURPLUS_CYCLES)
+        d, _ = run(batt(), ctx(sun - 1600.0), state, t)
+        assert (d.power_w == 0.0) is stops
+        if not stops:
+            assert d.reason == battery.REASON_CHARGING_SOLAR
+            d, _ = run(batt(), ctx(sun), state, t + timedelta(seconds=10))
+            assert d.power_w > 0
+
+
+def test_on_the_sun_a_rise_is_written_every_cycle_but_not_between_two():
     state = BatteryState()
-    for i in range(battery.SURPLUS_CYCLES):
-        run(batt(), ctx(400.0), state, NOW + timedelta(seconds=10 * i))
-    t = NOW + timedelta(seconds=10 * battery.SURPLUS_CYCLES)
-    d, _ = run(batt(), ctx(-1200.0), state, t)
-    assert d.power_w > 0 and d.reason == battery.REASON_CHARGING_SOLAR
-    d, _ = run(batt(), ctx(400.0), state, t + timedelta(seconds=10))
-    assert d.power_w > 0
+    run(batt(), ctx(1000.0), state)
+    d, _ = run(batt(), ctx(1400.0), state, NOW + timedelta(seconds=3))
+    assert not d.write
+    d, _ = run(batt(), ctx(1400.0), state, NOW + timedelta(seconds=10))
+    assert d.write and d.power_w > 1000.0
+    # A step of 60 W is written too, one of 40 W is not.
+    for i in (2, 3, 4):
+        run(batt(), ctx(1400.0), state, NOW + timedelta(seconds=10 * i))
+    before = state.power_w
+    d, _ = run(batt(), ctx(1400.0 + 3 * 40.0), state, NOW + timedelta(seconds=50))
+    assert not d.write and d.power_w == before
+    d, _ = run(batt(), ctx(1400.0 + 3 * 40.0), state, NOW + timedelta(seconds=60))
+    assert d.write and d.power_w == before + 80.0
 
 
-def test_a_refresh_between_two_cycles_does_not_shorten_the_minute():
+def test_a_refresh_between_two_cycles_does_not_shorten_the_average():
     """A trigger entity changing calls the battery again a few seconds after
     a cycle: that call replaces the cycle's sample instead of adding one."""
     state = BatteryState()
@@ -441,7 +462,7 @@ def test_a_refresh_between_two_cycles_does_not_shorten_the_minute():
     t = NOW + timedelta(seconds=10 * battery.SURPLUS_CYCLES)
     run(batt(), ctx(-1000.0), state, t)
     d, _ = run(batt(), ctx(400.0), state, t + timedelta(seconds=3))
-    # The -1000 W of the cycle was replaced: the minute is all 400 W again.
+    # The -1000 W of the cycle was replaced: the average is all 400 W again.
     assert list(state.surpluses) == [400.0] * battery.SURPLUS_CYCLES
     assert d.power_w > 0
 
@@ -807,9 +828,9 @@ def test_nothing_new_is_written_while_its_power_cannot_be_read():
     assert (d.reason, d.write, d.power_w) == (battery.REASON_UNAVAILABLE, False, 1500.0)
 
 
-def test_following_writes_are_few():
+def test_going_up_on_the_sun_is_written_once_per_cycle():
     """A surplus that wanders by 100-400 W every cycle: going up is written
-    at most once per WRITE_UP_SECONDS."""
+    at most once per cycle."""
     state = BatteryState()
     ups = []
     previous = None
@@ -820,7 +841,26 @@ def test_following_writes_are_few():
             ups.append(i)
         previous = d.power_w
     gaps = [b - a for a, b in zip(ups, ups[1:])]
-    assert all(gap * 10 >= battery.WRITE_UP_SECONDS for gap in gaps)
+    assert all(gap * 10 >= battery.WRITE_UP_SOLAR_SECONDS for gap in gaps)
+
+
+@pytest.mark.parametrize("mode, first, second", [
+    ("forced", dict(ceiling_w=500.0), dict(ceiling_w=1200.0)),    # from the grid
+    ("full_solar", dict(surplus=-500.0), dict(surplus=-1200.0)),  # for the house
+])
+def test_off_the_sun_a_rise_waits_twenty_seconds(mode, first, second):
+    """The meter may not show the last write yet: more room is not believed."""
+    def context(values):
+        values = dict(values)
+        return ctx(values.pop("surplus", 0.0), **values)
+    state = BatteryState()
+    d, _ = run(batt(mode=mode), context(first), state)
+    start = d.power_w
+    assert start
+    d, _ = run(batt(mode=mode), context(second), state, NOW + timedelta(seconds=10))
+    assert (d.power_w, d.write) == (start, False)
+    d, _ = run(batt(mode=mode), context(second), state, NOW + timedelta(seconds=20))
+    assert abs(d.power_w) > abs(start) and d.write
 
 
 def test_going_down_is_written_at_once():
