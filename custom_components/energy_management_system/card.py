@@ -76,6 +76,7 @@ _BATTERY_ENTITIES = (
     ("mode", "select", "battery_mode"),
     ("charge_once", "select", "charge_once"),
     ("reserve", "number", "battery_reserve_soc"),
+    ("critical_reserve", "number", "battery_critical_soc"),
     ("room_for_sun", "select", "battery_room_for_sun"),
     ("expected_sun", "sensor", "battery_expected_sun"),
     ("offpeak_discharge", "select", "battery_offpeak_discharge"),

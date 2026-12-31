@@ -30,6 +30,7 @@
   // What the battery's reasons look like on a timeline.
   const BATTERY_TONES = {
     charging_solar: "charge", charging_grid: "charge", charging_once: "charge", restoring: "charge",
+    restoring_critical: "charge",
     discharging: "discharge", boost: "discharge",
     peak: "peak", peak_wait: "wait", switch_delay: "wait", reserve_wait: "wait",
     unmanaged: "idle", unavailable: "idle", held: "idle", grid_unknown: "idle",

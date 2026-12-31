@@ -433,6 +433,30 @@ async def test_setting_the_reserve_is_applied_without_a_reload(
     assert hass.data[DOMAIN][entry.entry_id] is coordinator
 
 
+async def test_the_critical_reserve_charges_in_the_peak_period(
+    hass, freezer, calls, batt_calls
+):
+    """Off by default; set, it is applied without a reload."""
+    set_sources(hass, grid=900.0, solar=0.0, house=900.0)
+    set_battery(hass, soc=14.0)
+    entry = make_entry()
+    coordinator = await setup(hass, entry)
+    await run_cycles(hass, freezer, calls, 2)
+    critical = battery_entity(hass, entry, "number", "battery_critical_soc")
+    assert float(hass.states.get(critical).state) == 0
+    assert coordinator.battery_data["reason"] == "reserve_wait"
+
+    await hass.services.async_call(
+        "number", "set_value", {"entity_id": critical, "value": 15}, blocking=True
+    )
+    await run_cycles(hass, freezer, calls, 2)
+    assert coordinator.battery_data["reason"] == "restoring_critical"
+    assert batt_calls.power[-1] > 0
+    status = hass.states.get(battery_entity(hass, entry, "sensor", "battery_status"))
+    assert status.state == "restoring_critical"
+    assert status.attributes["critical_reserve"] == 15
+
+
 # ---- the quarter-hour peak --------------------------------------------------
 
 AVERAGE = "sensor.quarter_average"

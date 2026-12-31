@@ -628,6 +628,7 @@
           "peak": "Ontlaadt – kwartierpiek",
           "peak_wait": "Wacht – de piek kan later nog opgevangen worden",
           "restoring": "Laadt – reserve herstellen",
+          "restoring_critical": "Laadt – kritieke reserve aanvullen",
           "reserve_wait": "Onder de reserve – wacht op daltarief",
           "charging_solar": "Laadt – zonne-overschot",
           "charging_grid": "Laadt – uit het net",
@@ -777,6 +778,9 @@
       },
       "battery_reserve_soc": {
         "name": "Piekreserve"
+      },
+      "battery_critical_soc": {
+        "name": "Kritieke reserve"
       },
       "battery_boost_soc": {
         "name": "Boost: ontladen tot"

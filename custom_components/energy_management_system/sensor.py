@@ -326,6 +326,7 @@ class BatteryStatusSensor(_BatterySensor):
             "before_appliances": data["first"],
             "peak_need": data["peak_need_w"],
             "reserve": data["reserve_soc"],
+            "critical_reserve": data["critical_soc"],
             "floor": data["floor_soc"],
             "usable_reserve_kwh": data["usable_reserve_kwh"],
             "max_charge_power": data["max_charge_w"],

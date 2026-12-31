@@ -11,7 +11,7 @@ from .const import (
     DOMAIN, CONF_NAME, CONF_EV_SOC_SENSOR, CONF_FORCE_CHARGE_BELOW_SOC,
     DEFAULT_FORCE_CHARGE_BELOW_SOC,
     CONF_CHARGE_ONCE_SOC, CONF_CHARGE_ONCE_HOURS,
-    CONF_BATTERY_RESERVE_SOC, CONF_BATTERY_BOOST_SOC,
+    CONF_BATTERY_RESERVE_SOC, CONF_BATTERY_BOOST_SOC, CONF_BATTERY_CRITICAL_SOC,
     get_appliances, get_battery,
 )
 from .ems_core import battery, charge_once
@@ -38,6 +38,7 @@ async def async_setup_entry(hass, entry: ConfigEntry, async_add_entities):
         async_add_entities(
             [
                 BatteryReserveSocNumber(coordinator, batt),
+                BatteryCriticalSocNumber(coordinator, batt),
                 BatteryBoostSocNumber(coordinator, batt),
                 ChargeOnceHoursNumber(coordinator, batt),
                 ChargeOnceSocNumber(coordinator, batt),
@@ -171,6 +172,24 @@ class BatteryReserveSocNumber(_ChargeOnceNumber):
     def __init__(self, coordinator: SolarApplianceCoordinator, batt):
         super().__init__(coordinator, batt)
         self._attr_unique_id = f"{DOMAIN}_{self._appliance_id}_battery_reserve_soc"
+
+
+class BatteryCriticalSocNumber(BatteryReserveSocNumber):
+    """The state of charge (%) at which the grid charges the battery in the
+    peak tariff period too.
+
+    The reserve is otherwise restored in the cheap period only. 0 (the
+    default): never in the peak period. Of no use on a single tariff.
+    """
+
+    _conf_key = CONF_BATTERY_CRITICAL_SOC
+    _default = 0
+    _attr_translation_key = "battery_critical_soc"
+    _attr_icon = "mdi:battery-alert-variant-outline"
+
+    def __init__(self, coordinator: SolarApplianceCoordinator, batt):
+        super().__init__(coordinator, batt)
+        self._attr_unique_id = f"{DOMAIN}_{self._appliance_id}_battery_critical_soc"
 
 
 class BatteryBoostSocNumber(_ChargeOnceNumber):

@@ -10,7 +10,9 @@ The rules, in the order they are applied:
 * **Below the reserve the battery comes first.** It takes the sun before any
   appliance, and in the cheap tariff period it charges from the grid up to
   the reserve, under the peak limit. Its charging then counts as house load,
-  so the appliances make room for it.
+  so the appliances make room for it. In the dear period it waits for the
+  cheap one, unless it is down at the critical reserve (where one is set):
+  it is then charged a little above that, and no further.
 * **Above the reserve it follows its priority and its mode**, like an
   appliance: the sun the appliances ahead of it leave, and in ``off_peak``
   (cheap period), ``forced`` or a one-off charge also the room under the
@@ -48,6 +50,9 @@ DEFAULT_FULL_SOC = 100
 # Restoring the reserve from the grid starts this far (%) under it and runs
 # up to it, so charging and discharging do not alternate at the boundary.
 RESTORE_HYSTERESIS_SOC = 3.0
+# Down at the critical reserve in the dear tariff period, it is charged from
+# the grid this far (%) above it; the rest waits for the cheap period.
+CRITICAL_BAND_SOC = 5.0
 # Having discharged down to the reserve (or the floor), the battery
 # discharges again only this far (%) above it.
 RESUME_HYSTERESIS_SOC = 2.0
@@ -159,6 +164,7 @@ REASON_HELD = "held"                        # EMS is not controlling: kept at 0 
 REASON_PEAK = "peak"                        # discharging for the quarter-hour peak
 REASON_PEAK_WAIT = "peak_wait"              # over the limit, but it can still be made up later
 REASON_RESTORING = "restoring"              # charging from the grid up to the reserve
+REASON_RESTORING_CRITICAL = "restoring_critical"  # the same in the dear period, off the critical reserve
 REASON_RESERVE_WAIT = "reserve_wait"        # under the reserve, waiting for the cheap period
 REASON_CHARGING_SOLAR = "charging_solar"
 REASON_CHARGING_GRID = "charging_grid"      # the mode charges it from the grid
@@ -177,7 +183,7 @@ REASON_BOOST = "boost"                      # discharging for a one-off charge t
 REASON_GRID_UNKNOWN = "grid_unknown"        # no grid reading this cycle: what it was told stands
 REASONS = [
     REASON_UNMANAGED, REASON_UNAVAILABLE, REASON_HELD, REASON_PEAK, REASON_PEAK_WAIT,
-    REASON_RESTORING,
+    REASON_RESTORING, REASON_RESTORING_CRITICAL,
     REASON_RESERVE_WAIT, REASON_CHARGING_SOLAR, REASON_CHARGING_GRID, REASON_CHARGING_ONCE,
     REASON_DISCHARGING, REASON_FULL, REASON_AT_RESERVE, REASON_ROOM_FOR_SUN, REASON_IDLE,
     REASON_SWITCH_DELAY, REASON_DISCHARGE_NOT_WORTH, REASON_CHARGE_NOT_WORTH,
@@ -275,6 +281,9 @@ class BatteryInput:
     reserve_soc: float = DEFAULT_RESERVE_SOC
     floor_soc: float = DEFAULT_FLOOR_SOC
     full_soc: float = DEFAULT_FULL_SOC
+    # The state of charge (%) at which it is charged from the grid in the
+    # dear tariff period too (see ``critical_soc``). 0: never.
+    critical_reserve_soc: float = 0.0
     # Averaged surplus (W) from which `partial_solar` starts.
     partial_min_excess_w: float = 0.0
     # "Leave room for the sun": the state of charge (%) up to which the mode
@@ -368,6 +377,8 @@ class BatteryState:
     active_at: datetime | None = None
     # The reserve is being restored from the grid (see RESTORE_HYSTERESIS_SOC).
     restoring: bool = False
+    # Down at the critical reserve: charged off it in the dear period too.
+    critical: bool = False
     # Discharged down to the reserve: no discharge until it is well above.
     at_reserve: bool = False
     # Discharged down to the floor for a peak: the same, for the floor.
@@ -406,6 +417,7 @@ class BatteryState:
     def to_dict(self) -> dict:
         return {
             "restoring": self.restoring,
+            "critical": self.critical,
             "at_reserve": self.at_reserve,
             "at_floor": self.at_floor,
             "quarter": self.quarter,
@@ -418,6 +430,7 @@ class BatteryState:
         raw = raw if isinstance(raw, dict) else {}
         state = cls(
             restoring=bool(raw.get("restoring")),
+            critical=bool(raw.get("critical")),
             at_reserve=bool(raw.get("at_reserve")),
             at_floor=bool(raw.get("at_floor")),
         )
@@ -625,6 +638,7 @@ def peak_hold(batt: BatteryInput, decision: BatteryDecision, need_w: float,
 # goes over what the quarter allows (load it can still take off the meter).
 CHARGING_REASONS = (
     REASON_CHARGING_SOLAR, REASON_CHARGING_GRID, REASON_CHARGING_ONCE, REASON_RESTORING,
+    REASON_RESTORING_CRITICAL,
 )
 
 
@@ -777,6 +791,17 @@ def _worth(batt: BatteryInput, ctx: BatteryContext,
     )
 
 
+def critical_soc(batt: BatteryInput) -> float:
+    """The critical reserve (%) in force; 0 when none is set.
+
+    Never nearer to the reserve than where restoring starts: closer, the
+    dear period would restore the reserve as the cheap one does.
+    """
+    if batt.critical_reserve_soc <= 0:
+        return 0.0
+    return max(0.0, min(batt.critical_reserve_soc, batt.reserve_soc - RESTORE_HYSTERESIS_SOC))
+
+
 def _wanted(batt: BatteryInput, state: BatteryState, ctx: BatteryContext,
             now: datetime) -> tuple[float, str, bool]:
     """The power the rules ask for (signed W), why, and whether it comes first."""
@@ -786,6 +811,11 @@ def _wanted(batt: BatteryInput, state: BatteryState, ctx: BatteryContext,
         state.restoring = False
     elif soc < batt.reserve_soc - RESTORE_HYSTERESIS_SOC or soc <= batt.floor_soc:
         state.restoring = True
+    critical = critical_soc(batt)
+    if critical <= 0 or soc >= min(critical + CRITICAL_BAND_SOC, batt.reserve_soc):
+        state.critical = False
+    elif soc <= critical:
+        state.critical = True
     if soc <= batt.reserve_soc:
         state.at_reserve = True
     elif soc >= batt.reserve_soc + RESUME_HYSTERESIS_SOC:
@@ -820,7 +850,8 @@ def _wanted(batt: BatteryInput, state: BatteryState, ctx: BatteryContext,
     boost = ctx.boost_w > 0 and soc > max(
         batt.reserve_soc, batt.boost_floor_soc if batt.boost_floor_soc is not None else 0.0
     )
-    restore_now = state.restoring and (ctx.off_peak or not ctx.dual_tariff)
+    dear = ctx.dual_tariff and not ctx.off_peak
+    restore_now = state.critical if dear else state.restoring
     can_charge = soc < batt.full_soc
     limit = batt.full_soc if batt.grid_soc_limit is None else min(batt.full_soc, batt.grid_soc_limit)
     # A one-off charge is asked for on purpose: it charges past the room
@@ -888,7 +919,7 @@ def _wanted(batt: BatteryInput, state: BatteryState, ctx: BatteryContext,
             charge = 0.0
     if charge > 0:
         if restore_now:
-            return charge, REASON_RESTORING, True
+            return charge, REASON_RESTORING_CRITICAL if dear else REASON_RESTORING, True
         if grid_charge:
             reason = REASON_CHARGING_ONCE if batt.charge_once else REASON_CHARGING_GRID
             return charge, reason, below

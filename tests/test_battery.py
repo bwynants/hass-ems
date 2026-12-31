@@ -234,6 +234,66 @@ def test_restoring_starts_under_the_reserve_and_runs_up_to_it():
     assert d.power_w == 0.0
 
 
+DEAR = dict(ceiling_w=3600.0, off_peak=False, dual_tariff=True)
+
+
+def test_down_at_the_critical_reserve_it_charges_in_the_peak_period_too():
+    b = batt(soc=15.0, reserve_soc=40.0, critical_reserve_soc=15.0)
+    d, _ = run(b, ctx(-500.0, **DEAR))
+    assert (d.power_w, d.reason, d.first) == (3100.0, battery.REASON_RESTORING_CRITICAL, True)
+    assert battery.is_charging(d)
+
+
+def test_above_the_critical_reserve_it_waits_for_the_cheap_period():
+    b = batt(soc=16.0, reserve_soc=40.0, critical_reserve_soc=15.0)
+    d, _ = run(b, ctx(-500.0, **DEAR))
+    assert (d.power_w, d.reason) == (0.0, battery.REASON_RESERVE_WAIT)
+    # The sun it takes as before.
+    d, _ = run(b, ctx(800.0, **DEAR))
+    assert (d.power_w, d.reason) == (800.0, battery.REASON_CHARGING_SOLAR)
+
+
+def test_the_critical_charge_stops_a_little_above_and_the_cheap_period_does_the_rest():
+    state = BatteryState()
+    reasons = []
+    for soc in (15.0, 19.0, 20.0, 16.0, 15.0):
+        b = batt(soc=soc, reserve_soc=40.0, critical_reserve_soc=15.0)
+        reasons.append(run(b, ctx(-500.0, **DEAR), state)[0].reason)
+    charging, waiting = battery.REASON_RESTORING_CRITICAL, battery.REASON_RESERVE_WAIT
+    assert reasons == [charging, charging, waiting, waiting, charging]
+    cheap = ctx(-500.0, **{**DEAR, "off_peak": True})
+    d, _ = run(batt(soc=25.0, reserve_soc=40.0, critical_reserve_soc=15.0), cheap, state)
+    assert d.reason == battery.REASON_RESTORING
+
+
+def test_the_critical_charge_stays_under_the_quarter_limit():
+    b = batt(soc=10.0, reserve_soc=40.0, critical_reserve_soc=15.0)
+    assert run(b, ctx(-3700.0, **DEAR))[0].power_w == 0.0
+    assert run(b, ctx(-500.0, quarter_over=True, **DEAR))[0].power_w == 0.0
+    d, _ = run(b, ctx(-3700.0, peak_need_w=2000.0, **DEAR))
+    assert (d.power_w, d.reason) == (-2000.0, battery.REASON_PEAK)
+
+
+def test_a_critical_reserve_at_the_reserve_starts_where_restoring_does():
+    def reason(soc):
+        b = batt(soc=soc, reserve_soc=40.0, critical_reserve_soc=60.0)
+        return run(b, ctx(-500.0, **DEAR))[0].reason
+    assert battery.critical_soc(batt(reserve_soc=40.0, critical_reserve_soc=60.0)) == 37.0
+    assert reason(38.0) != battery.REASON_RESTORING_CRITICAL
+    assert reason(37.0) == battery.REASON_RESTORING_CRITICAL
+
+
+def test_on_a_single_tariff_the_critical_reserve_changes_nothing():
+    b = batt(soc=10.0, reserve_soc=40.0, critical_reserve_soc=15.0)
+    assert run(b, ctx(-500.0, ceiling_w=3600.0))[0].reason == battery.REASON_RESTORING
+
+
+def test_the_critical_charge_goes_on_after_a_restart():
+    state = BatteryState.from_dict(BatteryState(critical=True).to_dict())
+    b = batt(soc=18.0, reserve_soc=40.0, critical_reserve_soc=15.0)
+    assert run(b, ctx(-500.0, **DEAR), state)[0].reason == battery.REASON_RESTORING_CRITICAL
+
+
 def test_restoring_gives_way_when_the_house_fills_the_limit():
     d, _ = run(batt(soc=10.0), ctx(-3700.0, ceiling_w=3600.0, off_peak=True, dual_tariff=True))
     assert d.power_w == 0.0

@@ -628,6 +628,7 @@
           "peak": "Discharging – quarter-hour peak",
           "peak_wait": "Waiting – the peak can still be made up later",
           "restoring": "Charging – restoring the reserve",
+          "restoring_critical": "Charging – off the critical reserve",
           "reserve_wait": "Under the reserve – waiting for off-peak",
           "charging_solar": "Charging – solar surplus",
           "charging_grid": "Charging – from the grid",
@@ -777,6 +778,9 @@
       },
       "battery_reserve_soc": {
         "name": "Peak reserve"
+      },
+      "battery_critical_soc": {
+        "name": "Critical reserve"
       },
       "battery_boost_soc": {
         "name": "Boost: discharge down to"

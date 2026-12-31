@@ -175,6 +175,9 @@ CONF_BATTERY_FULL_SOC = "full_soc"
 # Runtime settings (entities, persisted in the subentry like the mode): the
 # reserve kept for peaks (%), and whether the forecast limits the grid charge.
 CONF_BATTERY_RESERVE_SOC = "reserve_soc"
+# The state of charge (%) at which the grid charges it in the dear tariff
+# period too; 0 = never.
+CONF_BATTERY_CRITICAL_SOC = "critical_soc"
 CONF_BATTERY_ROOM_FOR_SUN = "room_for_sun"
 # What a stored kWh costs: the round-trip efficiency (%) and the wear per
 # kWh discharged (currency per kWh, 0 = left out); and the deficit (W) under

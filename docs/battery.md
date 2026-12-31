@@ -135,6 +135,7 @@ The **Peak reserve** (default 20 %) is what the battery keeps for a quarter-hour
 
 - **Below it the battery comes first**, whatever its priority: it takes the sun before any appliance.
 - **It is restored from the grid** in the cheap tariff period, up to the reserve and no further. On a single tariff it is restored at any time. Restoring starts 3 % under the reserve, so charging and discharging do not alternate at the boundary.
+- **The Critical reserve** is where it stops waiting for the cheap period. Down at that charge, the battery is charged from the grid in the peak tariff period too, to 5 % above it and no further; the rest of the reserve waits for the cheap period. The default is 0: never in the peak period. The charge stays under the quarter-hour limit like any other, and the appliances make room for it. Set within 3 % of the reserve or above it, it counts as 3 % under it. On a single tariff it does nothing.
 - **What a peak can draw on** is the reserve less the device's discharge floor. With a 7 kWh battery, a reserve of 30 % and a floor of 10 %, that is 1.4 kWh: 24 minutes at 3.5 kW.
 
 ### Charging
@@ -236,10 +237,11 @@ On the battery's own device:
 
 | Entity | Type | |
 |---|---|---|
-| **Status** | Sensor (enum) | What the battery is doing and why. Attributes: `mode`, `power` (the setpoint in force; positive charging), `would_power` and `would_reason` (what EMS would do, while `unmanaged`), `state_of_charge`, `charge_power`, `discharge_power`, `claimed_power` (what the appliances after it must leave), `before_appliances`, `peak_need`, `reserve`, `floor`, `usable_reserve_kwh`, `max_charge_power`, `max_discharge_power`, `charge_once`, `not_followed`, `boost`, `boost_floor`, `offpeak_floor`, `stored_cost` (what a kWh out of the battery costs, from what the energy above the reserve was [bought for](advanced/battery.md#what-a-stored-kwh-is-worth)) and `price_now` |
+| **Status** | Sensor (enum) | What the battery is doing and why. Attributes: `mode`, `power` (the setpoint in force; positive charging), `would_power` and `would_reason` (what EMS would do, while `unmanaged`), `state_of_charge`, `charge_power`, `discharge_power`, `claimed_power` (what the appliances after it must leave), `before_appliances`, `peak_need`, `reserve`, `critical_reserve` (in force; 0 = off), `floor`, `usable_reserve_kwh`, `max_charge_power`, `max_discharge_power`, `charge_once`, `not_followed`, `boost`, `boost_floor`, `offpeak_floor`, `stored_cost` (what a kWh out of the battery costs, from what the energy above the reserve was [bought for](advanced/battery.md#what-a-stored-kwh-is-worth)) and `price_now` |
 | **Helping prevent the peak** | Binary sensor | On while the battery discharges and that keeps the [quarter-hour peak](#the-quarter-hour-peak) down: nothing managed is left to cut and the house alone would end the quarter over the High limit. That is so below the reserve (status *Discharging – quarter-hour peak*) and above it, where it covers the house anyway. Attributes: `covers_peak` (it gives all of what the house is over, so the quarter is held under High; false when it is at its maximum and only lowers the quarter), `peak_need` and `discharge_power` (as on the status sensor) |
 | **Mode** | Select | See [Charging](#charging) |
 | **Peak reserve** | Number (%) | See [The reserve](#the-reserve) |
+| **Critical reserve** | Number (%) | Default 0: off. Down at it, the battery is charged from the grid in the peak tariff period too. See [The reserve](#the-reserve) |
 | **Charge once** | Select | `off`, `now`, `next_off_peak` |
 | **Charge once up to** | Number (%) | Default 100 |
 | **Charge once for at most** | Number (h) | Default 8; 0 = no limit |
@@ -255,6 +257,7 @@ The states of *Status*:
 | `charging_solar` | Charging on the surplus |
 | `charging_grid`, `charging_once` | Charging from the grid: its mode, or a one-off charge |
 | `restoring` | Charging from the grid up to the reserve |
+| `restoring_critical` | Peak tariff period: charging from the grid off the critical reserve |
 | `reserve_wait` | Under the reserve, waiting for the cheap period |
 | `discharging` | Covering the house |
 | `peak` | Discharging for the quarter-hour peak |

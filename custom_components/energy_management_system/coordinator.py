@@ -310,6 +310,7 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             # being written; after a restart the quarter starts clean.
             "battery": {
                 "restoring": self.battery_state.restoring,
+                "critical": self.battery_state.critical,
                 "at_reserve": self.battery_state.at_reserve,
                 "at_floor": self.battery_state.at_floor,
                 # To the cent: it moves a little every cycle while charging,
@@ -1351,6 +1352,7 @@ class SolarApplianceCoordinator(DataUpdateCoordinator):
             "covers_peak": held.covers,
             "reserve_soc": batt.reserve_soc,
             "floor_soc": batt.floor_soc,
+            "critical_soc": battery.critical_soc(batt),
             "usable_reserve_kwh": usable,
             "min_w": batt.min_w,
             "max_charge_w": batt.max_charge_w,
