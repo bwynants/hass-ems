@@ -62,6 +62,7 @@ What they cover, most with one on/off appliance on a switch and sensors set by t
 | `test_forms.py` | The set-up forms: every field in one section and with its text in each language, what is stored stays flat, a cleared field is dropped, an error keeps what was filled in |
 | `test_card.py` | The data behind the dashboard cards: the meter's own sensors in the layout, and today's forecast per hour |
 | `test_climate.py` | An appliance on a `climate` entity, whose state is its mode: switched on once and off again |
+| `test_diagnostics.py` | The diagnostics download lists every configured entity, the battery's included, and is plain JSON |
 | `test_grid_stale.py` | A meter that is quiet on a flat load is not stale while the quarter average moves; with everything silent it is |
 | `test_one_loop.py` | The quarter is measured, decided on and judged in one cycle: the controller decides on that cycle's reading, a refresh between two cycles judges nothing, a control cycle that fails still judges, and so does one with auto-switching off |
 | `test_timing.py` | The peak scenarios with the meter late (`timing.py`: the clock moves a second at a time and the sensors show what was true 0, 10 or 20 s ago). Judged on rules that hold whatever the timing: no High or Critical in a quarter that ends under High, a quarter the house loses is announced, a home battery that can hold the quarter does, raises no flag while it does, and its discharge does not swing, and the ceilings the controller judges on were true a moment ago |

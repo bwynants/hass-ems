@@ -4,11 +4,12 @@ Settings → Devices & services → Energy Management System → ⋮ → Downloa
 diagnostics. Holds what is needed to see why the controller did what it did:
 the configuration, the last cycle's result, each appliance's current decision
 and runtime state, the decision log, and the source entities as the
-controller saw them. Nothing here is secret (entity ids and numbers only), so
-nothing is redacted.
+controller saw them. Nothing here is secret (names, entity ids and
+readings), so nothing is redacted.
 """
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import asdict
 from datetime import datetime
 from typing import Any
@@ -25,7 +26,7 @@ def _plain(value: Any) -> Any:
         return value.isoformat()
     if isinstance(value, dict):
         return {str(key): _plain(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple, set, frozenset)):
+    if isinstance(value, (list, tuple, set, frozenset, deque)):
         return [_plain(item) for item in value]
     return value
 
@@ -80,7 +81,8 @@ async def async_get_config_entry_diagnostics(
         states[names.get(uid) or uid] = raw
 
     config = {"data": dict(entry.data), "options": dict(entry.options)}
-    sources = sorted(_entity_ids(config) | _entity_ids(appliances))
+    battery = get_battery(entry)
+    sources = sorted(_entity_ids(config) | _entity_ids(appliances) | _entity_ids(battery))
 
     return _plain({
         "config": config,
@@ -95,7 +97,7 @@ async def async_get_config_entry_diagnostics(
         "decision_log": list(coordinator.decision_log.entries),
         "solar_forecast": coordinator.sun.diagnostics() if coordinator.sun else None,
         "battery": {
-            "config": get_battery(entry),
+            "config": battery,
             "state": asdict(coordinator.battery_state),
             "result": coordinator.battery_data,
         },
