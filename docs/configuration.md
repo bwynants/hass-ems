@@ -60,7 +60,7 @@ After setup, use **Add appliance** on the integration's page to add appliances o
 | Field | Required | Description |
 |---|---|---|
 | `name` | ✅ | Display name (must be unique) |
-| `entity_id` | ✅ | Switch entity to control |
+| `entity_id` | ✅ | The entity that switches the appliance on and off: a `switch`, `input_boolean`, `light`, `fan` or `climate`. A `climate` entity counts as on in every mode but `off`; which mode it comes back in when EMS switches it on is up to its own integration |
 | `priority` | ✅ | Lower number = higher priority (0–100, default: `100`) |
 | `fixed_amps` ("Ampere to use") | ❌ | For an appliance whose current can be throttled. The number/input_number entity the optimizer dynamically sets based on available excess, scaled between the entity's own **min** and **max**. Those bounds become the appliance's min/max amps (e.g., `input_number.my_amps` with min 6, max 16). Its **step** is used too: the setpoint is quantised to the entity's own step (0.1 A entity → 0.1 A setpoints), falling back to `FIXED_AMPS_STEP` (0.5 A) only when the entity publishes none. Leave empty for an on/off appliance and set `fixed_current` instead; one of the two is required |
 | `fixed_current` ("Fixed current") | ❌ | For an appliance that can only be switched on and off (a plug, a charger without current control): the current it draws, in amps. Used when no `fixed_amps` entity is selected. It counts as both the minimum and the maximum: the appliance is never throttled, and under the peak limit it is judged on its measured draw while running when a `power_sensor` is set |

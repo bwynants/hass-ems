@@ -25,7 +25,7 @@
   const ON_REASONS = new Set([
     "forced", "soc_forced", "charge_once", "off_peak_tariff", "solar", "partial_solar",
     "breakeven", "stop_delayed", "peak_limited", "peak_keep", "peak_throttle",
-    "peak_shed_deferred", "peak_shed_pending", "critical_throttle",
+    "peak_shed_deferred", "peak_shed_pending", "critical_throttle", "idle_kept",
   ]);
   // What the battery's reasons look like on a timeline.
   const BATTERY_TONES = {

@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import logging
 
-from homeassistant.const import STATE_ON
 from homeassistant.core import split_entity_id
 
 from .const import (
@@ -27,7 +26,7 @@ from .const import (
     FIXED_AMPS_STEP, MODE_UNMANAGED,
 )
 from .helpers import (
-    read_text,
+    is_on, read_text,
     read_sensor, read_sensor_optional, read_binary, read_value,
     read_number_bounds, read_number_step, UNAVAILABLE_STATES,
 )
@@ -320,7 +319,7 @@ async def apply_commands(
 
         should_be_on = app.uid in active_set
         domain = split_entity_id(entity_id)[0]
-        currently_on = state.state == STATE_ON
+        currently_on = is_on(state)
 
         # One failing device must not abort the loop — the remaining
         # appliances (e.g. the rest of a critical shed) still get commanded.

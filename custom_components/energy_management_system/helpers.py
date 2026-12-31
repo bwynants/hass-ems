@@ -5,8 +5,8 @@ These touch ``hass.states`` so they live in the integration (not the pure
 """
 from __future__ import annotations
 
-from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
-from homeassistant.core import HomeAssistant
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.core import HomeAssistant, State
 
 from .ems_core.energy import normalise_power
 
@@ -180,6 +180,17 @@ def read_number_step(hass: HomeAssistant, entity_id: str | None) -> float | None
     return step if step > 0 else None
 
 
+def is_on(state: State) -> bool:
+    """Whether an available entity is switched on.
+
+    A climate entity has no ``on``: its state is the mode it is in (``heat``,
+    ``cool``, ``auto``...), and everything but ``off`` is on.
+    """
+    if state.domain == "climate":
+        return state.state != STATE_OFF
+    return state.state == STATE_ON
+
+
 def read_binary(
     hass: HomeAssistant,
     entity_id: str | None,
@@ -200,7 +211,7 @@ def read_binary(
     state = hass.states.get(entity_id)
     if state is None or state.state in UNAVAILABLE_STATES:
         return unavailable
-    return state.state == STATE_ON
+    return is_on(state)
 
 
 def read_kw(hass: HomeAssistant, entity_id: str | None) -> float | None:

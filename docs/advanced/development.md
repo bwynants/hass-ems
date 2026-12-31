@@ -61,6 +61,7 @@ What they cover, most with one on/off appliance on a switch and sensors set by t
 | `test_grid_options.py` | The connection's own limit (a start refused, a switch-off, a battery charge from the grid, set and cleared in the form), `off_peak` at full rate by day, and an appliance that draws nothing at a peak |
 | `test_forms.py` | The set-up forms: every field in one section and with its text in each language, what is stored stays flat, a cleared field is dropped, an error keeps what was filled in |
 | `test_card.py` | The data behind the dashboard cards: the meter's own sensors in the layout, and today's forecast per hour |
+| `test_climate.py` | An appliance on a `climate` entity, whose state is its mode: switched on once and off again |
 | `test_grid_stale.py` | A meter that is quiet on a flat load is not stale while the quarter average moves; with everything silent it is |
 | `test_one_loop.py` | The quarter is measured, decided on and judged in one cycle: the controller decides on that cycle's reading, a refresh between two cycles judges nothing, a control cycle that fails still judges, and so does one with auto-switching off |
 | `test_timing.py` | The peak scenarios with the meter late (`timing.py`: the clock moves a second at a time and the sensors show what was true 0, 10 or 20 s ago). Judged on rules that hold whatever the timing: no High or Critical in a quarter that ends under High, a quarter the house loses is announced, a home battery that can hold the quarter does, raises no flag while it does, and its discharge does not swing, and the ceilings the controller judges on were true a moment ago |
@@ -78,7 +79,7 @@ What they cover, most with one on/off appliance on a switch and sensors set by t
 | The quarter-hour demand: reading the meter, High and Critical, the announcements | `ems_core/demand.py`, `ems_core/demand_alerts.py`, `demand_coordinator.py` | `tests/test_demand.py`, `tests/test_demand_alerts.py`, `tests/ha/` |
 | The solar forecast and the battery's sun plan | `ems_core/forecast.py`, `ems_core/profile.py`, `ems_core/solar_accuracy.py`, `sun.py` | `tests/test_forecast.py`, `tests/test_solar_accuracy.py`, `tests/ha/test_sun.py` |
 | Repairs, the cards' data, the config flow | `issues.py`, `card.py`, `config_flow.py` | `tests/test_issues.py`, `tests/ha/` |
-| The dashboard cards | `www/ems-card.js`, `www/ems-flow-card.js`, `www/ems-more-cards.js` | Not unit-tested |
+| The dashboard cards | `www/ems-card.js`, `www/ems-flow-card.js`, `www/ems-more-cards.js` | Not unit-tested, but for the reasons the decisions card shows as on: `tests/test_card_reasons.py` |
 | The scenario viewer (a development tool) | `tools/scenario_viewer/` | `tests/test_scenario_viewer.py` |
 | The forecast backtest (a development tool) | `tools/forecast_backtest.py` | `tests/test_solar_accuracy.py` |
 
